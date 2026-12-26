@@ -439,6 +439,20 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "'Corridor plan' in layout/CONTRACT.md states its lifetime"
         ),
     ),
+    "_lanes_between": PhaseFieldSpec(
+        name="_lanes_between",
+        writer_stage=CORRIDOR_STAGE,
+        reader_stages=(CORRIDOR_STAGE, POST_LAYOUT),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "per section, the sections a decided corridor run passes under on "
+            "its way over it, cleared with the corridor plan when each "
+            "positioning pass starts and written when the corridor stage reads "
+            "its record inputs; section header placement reads it to fit the "
+            "header beneath those runs' lanes, tolerating the empty default "
+            "before the stage"
+        ),
+    ),
     "_rail_y": PhaseFieldSpec(
         name="_rail_y",
         writer_stage="1.1",

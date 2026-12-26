@@ -1,33 +1,31 @@
-"""Tests for the coincide-pass corner-radius re-derivation.
+"""Tests for the channel-move corner-radius re-derivation.
 
-When a coincide pass moves a vertical leg onto a shared reference X,
-:func:`_set_vchannel_x` re-derives its two flanking corner radii through the
-central :func:`concentric_corner_radius_at` helper at the displacement it moved
-with, rather than hand-set to a fixed value.  Same-line fusion
-(:func:`_coincide_same_line_tracks`) moves at zero displacement, so each corner
-is the base radius; a distinct-line convergent cluster
-(:func:`_stack_distinct_port_descents`) moves each lane at its rank
-displacement, so the outer lanes nest concentrically wider.
+When a pass moves a leg onto a new coordinate, :func:`_set_vchannel_x` (a
+vertical leg) and :func:`_set_htrunk_y` (a horizontal trunk) re-derive its two
+flanking corner radii through the central :func:`concentric_corner_radius_at`
+helper at the displacement it moved with, rather than hand-set to a fixed
+value.  A move at zero displacement leaves each corner at the base radius; a
+move at a lane's rank displacement nests the outer lanes concentrically wider.
 
 The bundle-corner concentricity guard (``check_concentric_bundle_corners``)
 covers every multi-line bundle corner on the final paths.  This coincide
-corner is one place that guard does not reach: it re-derives each fused leg's
-own flanking corners to the zero-offset base radius.
+corner is one place that guard does not reach: it re-derives each moved leg's
+own flanking corners from the displacement it moved with.
 
 A separate turn a fused leg *shares* with a bundle-outer sibling is handled
 downstream by :func:`_unify_coincident_corner_radii` (checked by
 ``check_coincident_corner_radii``), which snaps it to the widest coincident
 radius so the shared stroke reads as one arc.  Those shared corners are
 therefore excluded here; this file locks the per-leg source re-derivation:
-every non-shared corner the coincide pass touches must match the central
-zero-offset derivation for the route's final geometry.
+every non-shared corner a channel move touches must match the central
+derivation for the route's final geometry.
 
 Covers:
 
 * Unit: :func:`_set_vchannel_x` re-derives both flanking corners from the
   moved waypoints via the central helper.
-* Corpus: across every shipped fixture, each non-shared corner the coincide
-  pass snaps matches the central derivation.
+* Corpus: across every shipped fixture, each non-shared corner a channel
+  move snaps matches the central derivation.
 * Meaningfulness: a hand-set radius (instead of re-deriving) makes the corpus
   check fire, so it is not vacuous.
 """
@@ -51,7 +49,6 @@ from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.corners import concentric_corner_radius_at
 from nf_metro.layout.routing.member_geometry import MemberGeometryExecution
 from nf_metro.layout.routing.normalize import (
-    _fan_opening_reference_radii,
     _restack_channel,
     _set_vchannel_x,
     _VChannel,
@@ -68,18 +65,16 @@ _RADIUS_TOLERANCE = 1e-6
 
 # The production re-derivations, captured before any test patches the module so
 # the corpus spy can wrap them (and the meaningfulness test can swap the
-# vertical-channel one out).
+# horizontal-trunk one out).
 _PROD_SET_VCHANNEL_X = normalize._set_vchannel_x
 _PROD_SET_HTRUNK_Y = normalize._set_htrunk_y
 _PROD_RESEAT_CONCENTRIC_FLANKING = normalize._reseat_concentric_flanking
 
-# Fixtures whose layout actually drives the coincide pass; the gallery sweep
+# Fixtures whose layout actually moves a horizontal trunk; the gallery sweep
 # below covers the rest vacuously (no corner snapped -> nothing to check).
-COINCIDE_FIXTURES = [
-    "variantbenchmarking.mmd",
-    "variantbenchmarking_auto.mmd",
-    "topologies/convergence_stacked_sink.mmd",
-    "topologies/divergent_fanout_split.mmd",
+TRUNK_MOVE_FIXTURES = [
+    "genomeassembly.mmd",
+    "topologies/fan_in_merge.mmd",
     "topologies/merge_right_entry.mmd",
     "topologies/merge_around_below_leftmost.mmd",
     "topologies/merge_trunk_out_of_range_section.mmd",
@@ -96,9 +91,9 @@ def _gather_fixtures() -> list[Path]:
 
 
 def _touched_corner_mismatches(
-    path: Path, monkeypatch: pytest.MonkeyPatch, impl=_PROD_SET_VCHANNEL_X
+    path: Path, monkeypatch: pytest.MonkeyPatch, impl=_PROD_SET_HTRUNK_Y
 ) -> list[tuple[str, int, float, float]]:
-    """Route *path*, recording every corner a coincide/reseat pass snaps.
+    """Route *path*, recording every corner a channel move snaps.
 
     Both channel entry points re-derive their flanking corners through the same
     central helper: :func:`_set_vchannel_x` moves a vertical channel and reseats
@@ -158,7 +153,7 @@ def _touched_corner_mismatches(
         base_radius: float = CURVE_RADIUS,
         base_radius_out: float | None = None,
     ) -> None:
-        impl(
+        _PROD_SET_VCHANNEL_X(
             ch,
             new_x,
             offset,
@@ -184,7 +179,7 @@ def _touched_corner_mismatches(
         base_radius: float = CURVE_RADIUS,
         base_radius_out: float | None = None,
     ) -> None:
-        _PROD_SET_HTRUNK_Y(
+        impl(
             rp,
             k,
             new_y,
@@ -306,31 +301,6 @@ def test_set_vchannel_x_rederives_flanking_corners_from_waypoints() -> None:
     assert route.curve_radii == [CURVE_RADIUS, CURVE_RADIUS]
 
 
-def test_terminal_fan_descent_derives_only_its_opening_corner() -> None:
-    """A route ending after its opening descent has no outgoing corner."""
-    route = RoutedPath(
-        edge=Edge(source="s", target="t", line_id="l"),
-        line_id="l",
-        points=[(0.0, 0.0), (20.0, 0.0), (20.0, 100.0)],
-        is_inter_section=True,
-        offset_regime=OffsetRegime.BAKED,
-        curve_radii=[CURVE_RADIUS],
-    )
-    channel = _VChannel(
-        route=route,
-        idx=1,
-        x=20.0,
-        y_lo=0.0,
-        y_hi=100.0,
-        down=True,
-    )
-
-    assert _fan_opening_reference_radii([(channel, 16.0, -4.0)], CURVE_RADIUS) == (
-        14.0,
-        CURVE_RADIUS,
-    )
-
-
 def test_leftward_up_channel_restack_preserves_concentric_radii() -> None:
     routes = [
         RoutedPath(
@@ -391,7 +361,7 @@ def test_leftward_up_channel_restack_preserves_concentric_radii() -> None:
 def test_coincide_pass_corners_match_central_derivation(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every corner the coincide pass snaps matches the central derivation."""
+    """Every corner a channel move snaps matches the central derivation."""
     mismatches = _touched_corner_mismatches(path, monkeypatch)
     assert not mismatches, (
         f"{path.name}: {len(mismatches)} coincided corner(s) disagree with the "
@@ -399,42 +369,27 @@ def test_coincide_pass_corners_match_central_derivation(
     )
 
 
-@pytest.mark.parametrize("fixture", COINCIDE_FIXTURES)
-def test_named_coincide_fixtures_snap_at_least_one_corner(
+@pytest.mark.parametrize("fixture", TRUNK_MOVE_FIXTURES)
+def test_named_fixtures_move_at_least_one_trunk(
     fixture: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The named fixtures genuinely drive the coincide pass.
+    """The named fixtures genuinely drive the trunk move.
 
     Guards the corpus check against silently going vacuous if a layout change
-    stops these fixtures from fusing same-line tracks.
+    stops these fixtures from moving a horizontal trunk.
     """
-    touched: list[object] = []
+    touched: list[int] = []
 
-    def spy(
-        ch: _VChannel,
-        new_x: float,
-        offset: float = 0.0,
-        *,
-        offset_out: float | None = None,
-        base_radius: float = CURVE_RADIUS,
-        base_radius_out: float | None = None,
-    ) -> None:
-        _PROD_SET_VCHANNEL_X(
-            ch,
-            new_x,
-            offset,
-            offset_out=offset_out,
-            base_radius=base_radius,
-            base_radius_out=base_radius_out,
-        )
-        touched.append(ch)
+    def spy(rp: RoutedPath, k: int, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        _PROD_SET_HTRUNK_Y(rp, k, *args, **kwargs)
+        touched.append(k)
 
-    monkeypatch.setattr(normalize, "_set_vchannel_x", spy)
+    monkeypatch.setattr(normalize, "_set_htrunk_y", spy)
     graph = parse_metro_mermaid_file(EXAMPLES / fixture)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     route_edges(graph, station_offsets=offsets)
-    assert touched, f"{fixture} no longer exercises the coincide pass"
+    assert touched, f"{fixture} does not exercise the trunk move"
 
 
 @pytest.mark.parametrize(
@@ -451,19 +406,17 @@ def test_reintroduced_hand_clobber_is_detected(
     """
 
     def clobber(
-        ch: _VChannel,
-        new_x: float,
-        offset: float = 0.0,
-        *,
-        offset_out: float | None = None,
+        rp: RoutedPath,
+        k: int,
+        new_y: float,
+        offset_in: float = 0.0,
+        offset_out: float = 0.0,
         base_radius: float = CURVE_RADIUS,
         base_radius_out: float | None = None,
     ) -> None:
-        rp = ch.route
         pts = rp.points
-        k = ch.idx
-        pts[k] = (new_x, pts[k][1])
-        pts[k + 1] = (new_x, pts[k + 1][1])
+        pts[k] = (pts[k][0], new_y)
+        pts[k + 1] = (pts[k + 1][0], new_y)
         if rp.curve_radii is None:
             return
         for radius_idx in (k - 1, k):

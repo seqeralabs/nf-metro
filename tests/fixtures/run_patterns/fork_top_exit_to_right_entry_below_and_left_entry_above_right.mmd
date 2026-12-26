@@ -1,0 +1,24 @@
+%%metro title: Fork top exit to right entry below and left entry above right
+%%metro line: a | A | #e41a1c
+%%metro grid: s | 2,1
+%%metro grid: t | 2,2
+%%metro grid: u | 3,0
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: BT
+        %%metro exit: top | a
+        s1 -->|a| s2
+    end
+    subgraph t [Target]
+        %%metro direction: RL
+        %%metro entry: right | a
+        t1 -->|a| t2
+    end
+    subgraph u [Second target]
+        %%metro direction: LR
+        %%metro entry: left | a
+        u1 -->|a| u2
+    end
+    s2 -->|a| t1
+    s2 -->|a| u1

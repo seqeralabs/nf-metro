@@ -26,6 +26,7 @@ from nf_metro.layout.route_reservations import (
     CorridorOrientation,
     RouteReservationId,
     RowGapRegion,
+    _diagnostics,
 )
 from nf_metro.layout.routing import compute_station_offsets, observe_route_edges
 from nf_metro.layout.routing.common import Direction
@@ -34,9 +35,9 @@ from nf_metro.layout.routing.families import RouteFamilyId
 ROOT = Path(__file__).parents[1]
 REPORT_HO = ROOT / "tests" / "fixtures" / "route_reservations" / "reportho.metro"
 TOPOLOGIES = ROOT / "examples" / "topologies"
-# A shortfall record exists only where a corridor exceeds the unsettled
-# geometry's capacity, which is what the diagnostic checks below mutate.
-DEFICIT_MAP = TOPOLOGIES / "convergence_sink_fold.mmd"
+# Carries a corridor measured over its whole grid span between connector
+# crossings, which the region check below moves off that span.
+TOPOLOGY_SPAN_MAP = TOPOLOGIES / "around_section_below.mmd"
 
 
 def _plan(path: Path = REPORT_HO):
@@ -46,6 +47,45 @@ def _plan(path: Path = REPORT_HO):
         return observe_route_edges(
             graph, station_offsets=compute_station_offsets(graph)
         ).plan
+
+
+def _short_of_room(realised, extra: float):
+    """*realised* owing *extra* more clearance each side, every slack consistent."""
+    negative = realised.negative_side_clearance + extra
+    positive = realised.positive_side_clearance + extra
+    required = realised.required_width + 2 * extra
+    return replace(
+        realised,
+        negative_side_clearance=negative,
+        positive_side_clearance=positive,
+        required_width=required,
+        capacity_slack=realised.available_width - required,
+        negative_side_slack=realised.occupied_start
+        - (realised.region_start + negative),
+        positive_side_slack=realised.region_end - positive - realised.occupied_end,
+    )
+
+
+def _deficit_plan():
+    """A settled plan whose first two corridors cannot hold what they carry.
+
+    Each shortfall is published as a diagnostic in reservation order, so the
+    plan validates as drawn and every mutation below is the only fault.
+    """
+    plan = _plan()
+    first, second, *rest = plan.realised_reservations
+    realised = (
+        _short_of_room(first, first.available_width),
+        _short_of_room(second, second.available_width),
+        *rest,
+    )
+    deficit = replace(
+        plan,
+        realised_reservations=realised,
+        reservation_diagnostics=_diagnostics(plan.reservations, realised),
+    )
+    build_route_plan_query(deficit)
+    return deficit
 
 
 def _replace_record(records, replacement, *, id_field: str = "id"):
@@ -293,7 +333,7 @@ def test_query_rejects_a_noncanonical_reservation_identity() -> None:
 
 
 def test_topology_reservation_rejects_a_gap_outside_connector_crossings() -> None:
-    plan = _plan()
+    plan = _plan(TOPOLOGY_SPAN_MAP)
     reservation = next(
         item
         for item in plan.reservations
@@ -461,7 +501,7 @@ def test_query_rejects_realisation_axes_that_disagree_with_orientation() -> None
     ),
 )
 def test_query_rejects_inconsistent_diagnostic_values(field, mutate) -> None:
-    plan = _plan(DEFICIT_MAP)
+    plan = _deficit_plan()
     diagnostic = plan.reservation_diagnostics[0]
     malformed = replace(diagnostic, **{field: mutate(diagnostic)})
 
@@ -479,7 +519,7 @@ def test_query_rejects_inconsistent_diagnostic_values(field, mutate) -> None:
 
 
 def test_query_rejects_duplicate_reservation_diagnostics() -> None:
-    plan = _plan(DEFICIT_MAP)
+    plan = _deficit_plan()
     diagnostic = plan.reservation_diagnostics[0]
 
     with pytest.raises(ValueError, match="duplicate reservation diagnostics"):
@@ -489,7 +529,7 @@ def test_query_rejects_duplicate_reservation_diagnostics() -> None:
 
 
 def test_query_rejects_reservation_diagnostics_out_of_order() -> None:
-    plan = _plan(DEFICIT_MAP)
+    plan = _deficit_plan()
     assert len(plan.reservation_diagnostics) > 1
 
     with pytest.raises(ValueError, match="not in reservation order"):

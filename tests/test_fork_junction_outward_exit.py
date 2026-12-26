@@ -25,10 +25,14 @@ from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.geometry import segment_intersects_bbox
 from nf_metro.layout.lane_plan import recorded_lane_plan
-from nf_metro.layout.pass_metrics import inter_row_header_clearance
+from nf_metro.layout.pass_metrics import (
+    graph_layout_context,
+    inter_row_edge_clearance,
+)
 from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.routing.common import (
     right_normal_axis_sign,
+    section_header_extent,
     segments_properly_cross,
 )
 from nf_metro.parser.model import PortSide
@@ -58,17 +62,19 @@ def _render(path: Path):
     ).plan
     drawn = list(zip(plan.routes, plan.route_polylines, strict=True))
     _RECORDS[path] = recorded_lane_plan(graph)
-    return _DrawnGraph(plan.graph, graph.junction_ids), drawn
+    return _DrawnGraph(plan.graph, graph), drawn
 
 
 _RECORDS: dict[Path, object] = {}
 
 
 class _DrawnGraph:
-    """The render plan's graph, in the frame its polylines are drawn in."""
+    """The render plan's graph, in the frame its polylines are drawn in, and
+    the graph it was laid out as."""
 
-    def __init__(self, graph, junction_ids) -> None:
-        self._graph, self.junction_ids = graph, junction_ids
+    def __init__(self, graph, laid_out) -> None:
+        self._graph, self.laid_out = graph, laid_out
+        self.junction_ids = laid_out.junction_ids
 
     def __getattr__(self, name):
         return getattr(self._graph, name)
@@ -178,29 +184,45 @@ def test_the_leg_into_a_fork_junction_continues_the_exit_lanes(
 def test_a_branch_back_across_the_exit_row_clears_the_header_badges(
     fixture: Path,
 ) -> None:
+    """Each level stretch of such a branch keeps the inter-row clearance over
+    what it passes: the header of a section of the exit's row where the
+    stretch runs over it, and the section's box elsewhere."""
     graph, drawn = _render(fixture)
     forks = _perp_forks(graph)
     checked = 0
-    for route, line in drawn:
-        exit_id = forks.get(route.edge.source)
-        if exit_id is None or graph.ports[exit_id].side is not PortSide.TOP:
-            continue
-        exit_row = graph.sections[graph.ports[exit_id].section_id].grid_row
-        row_top = min(
-            s.bbox_y for s in graph.sections.values() if s.grid_row == exit_row
-        )
-        traverse = [
-            a[1]
-            for a, b in pairwise(line)
-            if abs(a[1] - b[1]) <= COORD_TOLERANCE and a[1] < row_top
-        ]
-        if not traverse:
-            continue
-        checked += 1
-        assert max(traverse) <= row_top - inter_row_header_clearance(), (
-            route.line_id,
-            line,
-        )
+    laid_out = graph.laid_out
+    with graph_layout_context(laid_out):
+        clearance = inter_row_edge_clearance()
+        for route, line in drawn:
+            exit_id = forks.get(route.edge.source)
+            if exit_id is None or graph.ports[exit_id].side is not PortSide.TOP:
+                continue
+            exit_row = graph.sections[graph.ports[exit_id].section_id].grid_row
+            for a, b in pairwise(line):
+                if abs(a[1] - b[1]) > COORD_TOLERANCE:
+                    continue
+                lo, hi = sorted((a[0], b[0]))
+                for section in graph.sections.values():
+                    if section.grid_row != exit_row or section.bbox_y <= a[1]:
+                        continue
+                    left, right = section.bbox_x, section.bbox_x + section.bbox_w
+                    if min(hi, right) - max(lo, left) <= COORD_TOLERANCE:
+                        continue
+                    passed = section.bbox_y
+                    placed = laid_out.sections[section.id]
+                    header = section_header_extent(laid_out, placed)
+                    if header is not None and (
+                        min(hi - left, header[1] - placed.bbox_x)
+                        - max(lo - left, header[0] - placed.bbox_x)
+                        > COORD_TOLERANCE
+                    ):
+                        passed -= placed.bbox_y - header[2]
+                    checked += 1
+                    assert a[1] <= passed - clearance + COORD_TOLERANCE, (
+                        route.line_id,
+                        section.id,
+                        line,
+                    )
     assert checked
 
 

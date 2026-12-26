@@ -21,13 +21,17 @@ import warnings
 from pathlib import Path
 
 import pytest
-from conftest import curve_abort_softened, known_curve_abort
+from conftest import known_curve_abort
 
 import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
-from nf_metro.layout.routing.common import RoutedPath
-from nf_metro.layout.routing.normalize import _fanout_descent_order_key, _VChannel
-from nf_metro.parser.model import Edge, is_bypass_v
+from nf_metro.layout.constants import graph_offset_step
+from nf_metro.layout.pass_metrics import active_curve_radius
+from nf_metro.layout.routing.common import (
+    NO_LANDING_ORDERS,
+    iter_eligible_destination_tail_bundles,
+)
+from nf_metro.parser.model import is_bypass_v
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -131,39 +135,6 @@ def test_over_top_joiner_rides_inside_the_loop(
     assert landing[inner] < landing[outer]
 
 
-def _channel(points: list[Point], *, down: bool) -> _VChannel:
-    route = RoutedPath(edge=Edge("a", "b", "l"), line_id="l", points=points)
-    ys = (points[1][1], points[2][1])
-    return _VChannel(
-        route=route, idx=1, x=points[1][0], y_lo=min(ys), y_hi=max(ys), down=down
-    )
-
-
-@pytest.mark.parametrize("turn", [-1, 1], ids=["turns_left", "turns_right"])
-def test_ascent_ranks_turns_in_the_mirror_of_a_descent(turn: int) -> None:
-    """The earliest turn sits outermost on the side it turns to, either way up."""
-
-    def keys(down: bool) -> tuple[tuple[int, float], tuple[int, float]]:
-        sign = 1 if down else -1
-        early, late = (
-            _channel(
-                [
-                    (0.0, 0.0),
-                    (10.0, 0.0),
-                    (10.0, sign * depth),
-                    (10 + turn * 20.0, sign * depth),
-                ],
-                down=down,
-            )
-            for depth in (40.0, 80.0)
-        )
-        return _fanout_descent_order_key(early), _fanout_descent_order_key(late)
-
-    for down in (True, False):
-        early, late = keys(down)
-        assert (early < late) == (turn < 0), (down, early, late)
-
-
 def test_blocked_turn_order_nests_the_fan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -223,49 +194,58 @@ graph LR
 """
 
 
-def test_unfused_blocked_fan_keeps_its_peel_off_band(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "path",
+    [OVER_TOP_FAN, REPO / "examples" / "topologies" / "peeloff_riser_respace.mmd"],
+    ids=lambda p: p.stem,
+)
+def test_fan_keeps_its_peel_off_band(
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A blocked fan already a step apart is not re-nested across its peel-off.
-
-    Most of the fan drops into one entry port, whose peel-off band nests by trunk
-    depth; packing the fan into its standing order instead would braid that band.
-    """
+    """A bundle whose lines peel off into one entry port draws the band the
+    port owes it, nested by trunk depth."""
+    bundles: list[int] = []
     found: list[str] = []
     check = invariants.check_peeloff_concentric
 
-    def spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - forwards the check
-        violations = check(*args, **kwargs)
+    def spy(graph, routes, radius=None, orders=NO_LANDING_ORDERS):  # noqa: ANN001, ANN202 - forwards the check
+        bundles.extend(
+            len(trunks)
+            for _bundle, trunks, _targets in iter_eligible_destination_tail_bundles(
+                routes,
+                graph,
+                graph_offset_step(graph),
+                active_curve_radius() if radius is None else radius,
+            )
+        )
+        violations = check(graph, routes, radius, orders)
         found.extend(v.message() for v in violations)
         return violations
 
     monkeypatch.setattr(invariants, "check_peeloff_concentric", spy)
-    with warnings.catch_warnings(), curve_abort_softened():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(PEELOFF_FAN_MMD)
-        render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
+    _render(path)
+    assert max(bundles, default=0) >= 2
     assert found == []
 
 
 def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
     """An RL leg into a bypass V seats its diagonal clear of the bypassed label
     on its far end's side, so the leg runs leftward all the way."""
-    with warnings.catch_warnings(), curve_abort_softened():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(PEELOFF_FAN_MMD)
-        plan = render_graph_result(
-            graph, resolve_theme(graph, "light"), RenderConfig()
-        ).plan
+    graph, polylines = _render(REPO / "examples" / "variantbenchmarking.mmd")
     legs = [
         points
-        for route, points in zip(plan.routes, plan.route_polylines)
+        for route, points in polylines
         if is_bypass_v(route.edge.target)
         and not is_bypass_v(route.edge.source)
         and graph.sections[graph.stations[route.edge.source].section_id].direction
         == "RL"
     ]
-    assert legs, "fixture lost its RL leg into a bypass V"
+    assert legs
     for points in legs:
+        assert any(
+            abs(b[0] - a[0]) > 0.5 and abs(b[1] - a[1]) > 0.5
+            for a, b in zip(points, points[1:])
+        ), points
         xs = [x for x, _y in points]
         assert all(b <= a + 0.5 for a, b in zip(xs, xs[1:])), points
 

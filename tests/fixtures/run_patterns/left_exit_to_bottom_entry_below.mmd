@@ -1,0 +1,18 @@
+%%metro title: Left exit to bottom entry below
+%%metro line: a | A | #e41a1c
+%%metro line: b | B | #377eb8
+%%metro grid: s | 2,1
+%%metro grid: t | 2,2
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: RL
+        %%metro exit: left | a,b
+        s1 -->|a,b| s2
+    end
+    subgraph t [Target]
+        %%metro direction: BT
+        %%metro entry: bottom | a,b
+        t1 -->|a,b| t2
+    end
+    s2 -->|a,b| t1

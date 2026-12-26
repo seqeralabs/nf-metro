@@ -27,12 +27,14 @@ from nf_metro.layout.geometry import (
     lanes_run_along_x,
     lanes_run_along_y,
     packed_section_visual_order,
+    section_bbox_span,
     section_column_span,
     section_row_span,
     spans_share_corridor,
 )
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
+    active_metrics,
     bypass_clearance,
     inter_row_edge_clearance,
     inter_row_header_clearance,
@@ -426,41 +428,6 @@ def gap_above_row(graph: MetroGraph, row: int) -> tuple[float, float]:
     return row_bottom_edge(graph, row - 1, default=max(above)), bottom
 
 
-def lowest_section_bottom_crossing_span(
-    graph: MetroGraph,
-    span_lo: float,
-    span_hi: float,
-    *,
-    above_y: float,
-    exclude: frozenset[str] = frozenset(),
-) -> float | None:
-    """Lowest bbox bottom edge among sections that cross a horizontal span.
-
-    A section crosses the span when its (label-grown) x-range overlaps
-    ``[span_lo, span_hi]``.  Only sections lying entirely above ``above_y`` are
-    considered, so this answers "how far down does the row above dip into the
-    band a horizontal run at some Y just above ``above_y`` would occupy" -- the
-    caller drops the run below the returned edge to clear it.  Sections in
-    ``exclude`` and zero-width (unplaced) sections are skipped.  ``None`` when
-    no section crosses the span.  Unlike :func:`row_bottom_edge` this keys on
-    geometric x-overlap rather than a grid column, so it also catches a box
-    grown past its cell by an angled label.
-    """
-    lowest: float | None = None
-    for sec in graph.sections.values():
-        if sec.id in exclude or sec.bbox_w <= 0:
-            continue
-        s_bottom = sec.bbox_y + sec.bbox_h
-        if s_bottom > above_y + COORD_TOLERANCE:
-            continue
-        s_left = sec.bbox_x
-        s_right = s_left + sec.bbox_w
-        if s_right <= span_lo + COORD_TOLERANCE or s_left >= span_hi - COORD_TOLERANCE:
-            continue
-        lowest = s_bottom if lowest is None else max(lowest, s_bottom)
-    return lowest
-
-
 def iter_inter_row_gaps(graph: MetroGraph) -> Iterator[tuple[int, float, float]]:
     """Yield ``(upper_row, top, bottom)`` for each inter-row gap, top to bottom.
 
@@ -483,8 +450,8 @@ def inter_row_gap_upper_row(graph: MetroGraph, y: float) -> int | None:
     Returns the upper of the two rows bounding the gap whose
     ``[row_bottom, next_row_top]`` band holds *y*; ``None`` when *y* falls in no
     gap (e.g. a deep dive below every row).  A handler declares this row-pair
-    identity on a :class:`TrunkSlot` so the materialization pass groups trunks
-    by gap without re-deriving it from their Ys.
+    identity on a :class:`TrunkSlot` so the trunk band checks group trunks by
+    gap without re-deriving it from their Ys.
     """
     for upper, top, bottom in iter_inter_row_gaps(graph):
         if top - COORD_TOLERANCE <= y <= bottom + COORD_TOLERANCE:
@@ -923,10 +890,10 @@ class GapSlot:
 
     A handler declares *where* a vertical run intends to sit -- which line of
     which bundle, in which inter-column corridor, travelling which way -- without
-    committing to a concrete X coordinate.  A single materialization pass later
-    resolves the slot to final geometry, replacing the compute-then-renormalize
-    chain in which handlers emit ``_get_offset`` Xs that a post-pass discards and
-    re-derives.
+    committing to a concrete X coordinate.  The slot names the leg's gap for
+    the member geometry plan, the reservation regions and
+    :func:`~nf_metro.layout.routing.invariants.check_gap_channels_materialized`;
+    the leg's X is its own.
 
     The corridor is the inter-column gap bounded by the adjacent grid columns
     ``gap_lo_col`` and ``gap_hi_col`` (``gap_hi_col == gap_lo_col + 1``); the run
@@ -943,6 +910,10 @@ class GapSlot:
     direction: Direction
     slot_index: int
     n_slots: int
+    segment: int | None = None
+    """The index of the route segment the slot is, where the route states it
+    (a route drawn on its corridor record); else the segment is the one whose
+    drawn x lies in the gap."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -951,17 +922,15 @@ class TrunkSlot:
 
     The trunk twin of :class:`GapSlot`.  A U-shaped bypass route runs its
     interior horizontal leg through an inter-row gap; a handler declares *which*
-    gap without committing to a concrete Y, and :func:`_materialize_trunk_slots`
-    groups every declared trunk by gap and fans the co-travelling lines into a
-    concentric band.
+    gap, not a Y, and the trunk band checks group declared trunks by that gap.
 
     ``gap_upper_row`` is the grid row directly above the gap (the gap separates
     rows ``gap_upper_row`` and ``gap_upper_row + 1``), or ``None`` for a deep
     cross-row dive that clears every row and so sits in no single inter-row gap.
     A present-but-``None`` slot thus distinguishes a trunk in no gap from a route
     with no trunk at all (``trunk_slot is None``).  The trunk's traversal
-    direction and its rank within the band are read from the routed geometry at
-    materialization, so they are not declared here.
+    direction and its rank within the band are read from the routed geometry by
+    the band checks, so they are not declared here.
     """
 
     gap_upper_row: int | None
@@ -984,21 +953,18 @@ class RoutedPath:
     Set by wrap / around-section / TOP-entry handlers whose vertical
     channels follow a special concentric loop (all corners share one
     radius) that the standard L-shape re-stacking would break."""
-    seats_in_gap: bool = False
-    """The gap allocation seats this exempt route's declared channel with the
-    gap's other channels."""
     gap_slots: list[GapSlot] = field(default_factory=list)
     """Symbolic gap-relative slots for this route's vertical channel runs.
 
     Empty until a handler declares placement symbolically.  A route may own
     more than one (a U-shaped bypass declares both its descent and its ascent
-    channel); :func:`_materialize_gap_slots` resolves each to a concrete X."""
+    channel).  Each names the gap a leg occupies, not its X."""
     trunk_slot: TrunkSlot | None = None
     """Symbolic inter-row gap for this route's horizontal bypass trunk.
 
     ``None`` until a handler that emits a U-shaped bypass declares which gap its
-    trunk runs in; :func:`_materialize_trunk_slots` resolves it to a concrete Y.
-    A route owns at most one trunk, so this is a single slot, not a list."""
+    trunk runs in; it names the gap, not a Y.  A route owns at most one trunk,
+    so this is a single slot, not a list."""
     exit_turn_plan_id: str | None = None
     """Pre-routing plan that owns this route's source turn, when applicable."""
     exit_turn_member_id: str | None = None
@@ -1084,15 +1050,15 @@ class RoutedPath:
         direction: Direction,
         slot_index: int,
         n_slots: int,
+        segment: int | None = None,
     ) -> None:
         """Record that one of this route's vertical legs runs in a gap bundle.
 
         Handlers call this where they place a vertical channel; ``slot_index``
         / ``n_slots`` are the line's provisional rank among the siblings the
-        handler can see.  :func:`_materialize_gap_slots` groups every declared
-        slot by ``(lo_col, row, direction)`` and assigns the final concentric X,
-        re-ranking each gap bundle from the routed geometry rather than from the
-        provisional rank.
+        handler can see.  The slot names the leg's gap for the member geometry
+        plan, the reservation regions and :func:`check_gap_channels_materialized`;
+        it does not move the leg.
         """
         self.gap_slots.append(
             GapSlot(
@@ -1102,15 +1068,15 @@ class RoutedPath:
                 direction=direction,
                 slot_index=slot_index,
                 n_slots=n_slots,
+                segment=segment,
             )
         )
 
     def declare_trunk_slot(self, *, gap_upper_row: int | None) -> None:
         """Record the inter-row gap this route's horizontal bypass trunk runs in.
 
-        :func:`_materialize_trunk_slots` groups every declared trunk by
-        ``gap_upper_row`` and assigns the final concentric Y, reading each
-        trunk's direction and band rank from the routed geometry.
+        The slot names the gap, not a Y; the trunk band checks group declared
+        trunks by ``gap_upper_row``.
         """
         self.trunk_slot = TrunkSlot(gap_upper_row=gap_upper_row)
 
@@ -1824,21 +1790,18 @@ def feasible_same_destination_approach_proposals(
     slots: Mapping[str, PeeloffSlot],
     *,
     movable_route_ids: frozenset[int] | None = None,
-    segment_move_is_blocked: Callable[[RoutedPath, int, float], bool] | None = None,
     replannable_exit_turn_plan_ids: frozenset[str] = frozenset(),
 ) -> tuple[SameDestinationApproachProposal, ...] | None:
     """Return an atomic tail move when it introduces no ownership or geometry defect."""
     proposals: list[SameDestinationApproachProposal] = []
     proposed_points: dict[int, Sequence[tuple[float, float]]] = {}
 
-    def tail_segment_is_held(
-        route: RoutedPath, segment_rank: int, target_x: float
-    ) -> bool:
+    def tail_segment_is_held(route: RoutedPath, segment_rank: int) -> bool:
         """Whether some frozen decision forbids moving this tail's riser.
 
         Held by the caller's own movable set, by an exit-turn plan that no
-        replan may disturb, by the route system's segment ownership, by a
-        reservation, or by the caller's own veto.
+        replan may disturb, by the route system's segment ownership, or by a
+        reservation.
         """
         return (
             (movable_route_ids is not None and id(route) not in movable_route_ids)
@@ -1853,17 +1816,13 @@ def feasible_same_destination_approach_proposals(
             )
             or route_system_owns_segment_boundary(route, segment_rank)
             or bool(route.route_reservation_ids)
-            or (
-                segment_move_is_blocked is not None
-                and segment_move_is_blocked(route, segment_rank, target_x)
-            )
         )
 
     for route, tail in bundle.entries:
         segment_rank = len(route.points) - 3
         target_x = slots[route.line_id].peel_x
         moves = abs(tail.peel_x - target_x) > COORD_TOLERANCE
-        if moves and tail_segment_is_held(route, segment_rank, target_x):
+        if moves and tail_segment_is_held(route, segment_rank):
             return None
         own_sections = {
             graph.section_for_station(route.edge.source),
@@ -2422,19 +2381,6 @@ def tail_on_slot(tail: PeeloffTail, slot: PeeloffSlot) -> bool:
     )
 
 
-def seat_peeloff_port_y(rp: RoutedPath, port_y: float) -> None:
-    """Move a peel-off riser's port lead onto *port_y*.
-
-    The riser turn and the lead into the port -- the last two waypoints of a
-    :func:`port_peeloff_tail` (``... -> (peel_x, port_y) -> (ex, port_y)``) --
-    drop to *port_y*, keeping their Xs.  Owns the tail's waypoint layout so a
-    caller re-seating the port slot need not index into the points.
-    """
-    pts = rp.points
-    pts[-2] = (pts[-2][0], port_y)
-    pts[-1] = (pts[-1][0], port_y)
-
-
 def _vert_horiz_cross(
     vx: float, vy0: float, vy1: float, hy: float, hx0: float, hx1: float
 ) -> bool:
@@ -2500,8 +2446,6 @@ class ExemptDoglegLanes(NamedTuple):
     admits it.
     """
 
-    below_y: float
-    above_y: float
     below_ok: bool
     above_ok: bool
     below_crossing: tuple[float, float] | None
@@ -2520,8 +2464,7 @@ def exempt_dogleg_lanes(
     The two candidate placements sit one *separation* either side of the exempt
     run at ``exempt.y``; *band* clamps each to the inter-row gap so a placement
     that would foul the next row's header badge is marked infeasible.
-    ``_dogleg_off_exempt_trunks`` picks the crossing-free side from this, and the
-    dogleg-crossing invariant reads it to tell a forced transit (both sides
+    The dogleg-crossing invariant reads it to tell a forced transit (both sides
     cross) from an avoidable wrong-side landing.
     """
     below = exempt.y + separation
@@ -2539,8 +2482,6 @@ def exempt_dogleg_lanes(
         above, movable.xa, movable.xb, movable.before_y, movable.after_y
     )
     return ExemptDoglegLanes(
-        below_y=below,
-        above_y=above,
         below_ok=below_ok,
         above_ok=above_ok,
         below_crossing=trunk_segments_cross(below_seg, exempt),
@@ -2920,15 +2861,58 @@ def point_on_polyline(
     return None
 
 
-def section_header_top(section: Section) -> float:
-    """Y of a section's header badge top, which protrudes above the bbox."""
-    return section.bbox_y - SECTION_HEADER_PROTRUSION
+def section_header_extent(
+    graph: MetroGraph, section: Section, full_wrap: bool = False
+) -> tuple[float, float, float] | None:
+    """The x extent of a section's header where it stands above its bbox, and
+    the top Y of the room it takes there, or None where it cannot stand there
+    (:func:`~nf_metro.render.section_header.upward_header_extent`).  The
+    header's reach is the renderer's in every row: the badge band and the
+    lines a wrapped title adds, with *full_wrap* all the lines its box's width
+    asks for."""
+    from nf_metro.render.section_header import (
+        HeaderLettering,
+        header_lettering_context,
+        upward_header_extent,
+    )
+
+    metrics = active_metrics()
+    scale = metrics.font_scale
+    lettering = HeaderLettering(
+        metrics.uppercase_section_labels, metrics.section_label_letter_spacing
+    )
+    with header_lettering_context(lettering):
+        extent = upward_header_extent(
+            graph,
+            section,
+            metrics.section_label_font_size * scale,
+            metrics.number_sections,
+            full_wrap,
+        )
+    if extent is None:
+        return None
+    x_lo, x_hi, reach = extent
+    top = section_bbox_span(section, "y")[0]
+    return x_lo, x_hi, top - reach
 
 
-def section_header_safe_cap(section: Section) -> float:
+def section_header_top(
+    graph: MetroGraph, section: Section, full_wrap: bool = False
+) -> float:
+    """Y of the top of a section's header band above its bbox: the badge band
+    ``SECTION_HEADER_PROTRUSION``, raised by the extra lines a wrapped title
+    takes where it can stand there (:func:`section_header_extent`)."""
+    extent = section_header_extent(graph, section, full_wrap)
+    return min(
+        section.bbox_y - SECTION_HEADER_PROTRUSION,
+        section.bbox_y if extent is None else extent[2],
+    )
+
+
+def section_header_safe_cap(graph: MetroGraph, section: Section) -> float:
     """Lowest Y a routing channel may occupy that clears the section's header
     badge by ``HEADER_CLEARANCE``."""
-    return section_header_top(section) - HEADER_CLEARANCE
+    return section_header_top(graph, section) - HEADER_CLEARANCE
 
 
 def section_ids_of_stations(graph: MetroGraph, *stations: Station) -> tuple[str, ...]:
@@ -3054,9 +3038,9 @@ def bypass_bottom_y(
     if src_row is not None:
         for s in graph.sections.values():
             if s.bbox_w > 0 and lo <= s.grid_col <= hi and s.grid_row > src_row:
-                header_top = section_header_top(s)
+                header_top = section_header_top(graph, s)
                 row_bottom = candidate - clearance
-                safe_cap = section_header_safe_cap(s)
+                safe_cap = section_header_safe_cap(graph, s)
                 if candidate > safe_cap:
                     if safe_cap >= row_bottom:
                         candidate = safe_cap
@@ -3124,7 +3108,7 @@ def merge_trunk_force_cross_row(
         s.bbox_w > 0
         and s.grid_row > src_row
         and lo <= s.grid_col <= hi
-        and shallow > section_header_safe_cap(s) + COORD_TOLERANCE
+        and shallow > section_header_safe_cap(graph, s) + COORD_TOLERANCE
         for s in graph.sections.values()
     )
 
@@ -3367,7 +3351,7 @@ def inter_row_channel_y(
             )
 
         # Multi-row crossing: an intervening row sits between source and
-        # target. Keep the midpoint so ``_route_around_section_below``
+        # target. Keep the midpoint so the around-section-below route
         # still detects the section in the channel's path and routes around
         # it rather than the run being lifted into a gap it can't reach.
         if dy > 0:
@@ -3569,8 +3553,7 @@ def planner_owns_segment(route: RoutedPath, rank: int) -> bool:
     here reaches a boundary beside *rank*, because a trunk axis states a run
     whose two corners it fixes as well; a member plan and an exit turn each
     enumerate the segments they own, so those arms match *rank* exactly.  A
-    caller wanting the widening on one side only says which side, as
-    ``_corridor_run_band`` does for the leg feeding a planned turn.
+    caller wanting the widening on one side only says which side.
     """
     return (
         convergence_owns_segment_boundary(route, rank)
@@ -3683,17 +3666,6 @@ class CorridorLane:
         """Whether a pre-routing plan fixes this track's coordinate."""
         return any(planner_owns_segment(run.route, run.idx) for run in self.runs)
 
-    @property
-    def handler_owned(self) -> bool:
-        """Whether every run on this track carries the coordinate its handler set.
-
-        A track that also carries a normalisation-owned run is a shared channel
-        the normalisation stage already places, so it is not handler-owned --
-        the rule trunk-slot materialisation applies when an exempt trunk shares
-        a channel with a non-exempt one.
-        """
-        return all(run.route.normalize_exempt for run in self.runs)
-
     def _corridor_run_pairs(
         self, other: CorridorLane
     ) -> Iterator[tuple[CorridorRun, CorridorRun]]:
@@ -3730,17 +3702,6 @@ class CorridorLane:
             ),
             key=lambda span: span[1] - span[0],
             default=None,
-        )
-
-    def fuses_with(self, other: CorridorLane, step: float) -> bool:
-        """Whether the two lanes' strokes close into one over a shared corridor."""
-        return self.fused_span(other, step) is not None
-
-    def shares_corridor_with(self, other: CorridorLane) -> bool:
-        """Whether any run pair between the two lanes overlaps in the same corridor."""
-        return any(
-            spans_share_corridor(*mine.span, *theirs.span)
-            for mine, theirs in self._corridor_run_pairs(other)
         )
 
 

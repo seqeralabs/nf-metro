@@ -1,7 +1,7 @@
 """Same-line legs fused onto one channel must share their turn radius.
 
-:func:`_coincide_same_line_tracks` snaps several same-line vertical legs onto
-one reference X, so they read as a single stroke.  Each leg carries the
+Several same-line vertical legs can share one X, so they read as a single
+stroke.  Each leg carries the
 flanking-corner radius its own handler assigned: a plain solo leg gets the base
 radius, while a leg that is the outer member of a concentric multi-line bundle
 gets a wider one.  Where the fused legs share a turn vertex the two arcs draw

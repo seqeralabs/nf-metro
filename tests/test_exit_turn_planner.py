@@ -20,7 +20,12 @@ import nf_metro.layout.routing.exit_turns as exit_turns
 import nf_metro.layout.routing.inter_section_handlers as inter_handlers
 import nf_metro.layout.routing.normalize as normalize
 from nf_metro.api import prepare_graph, render_string
-from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
+from nf_metro.layout.constants import (
+    CURVE_RADIUS,
+    DIAGONAL_RUN,
+    OFFSET_STEP,
+    graph_offset_step,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import AxisFrame
 from nf_metro.layout.route_plan import (
@@ -45,12 +50,16 @@ from nf_metro.layout.routing import (
     observe_route_edges,
     route_edges,
 )
+from nf_metro.layout.routing.centrelines import drawn_on_record, run_seats
 from nf_metro.layout.routing.common import (
     Direction,
     OffsetRegime,
     apply_route_offsets,
 )
-from nf_metro.layout.routing.context import _build_routing_context
+from nf_metro.layout.routing.context import (
+    _build_routing_context,
+    build_active_routing_context,
+)
 from nf_metro.layout.routing.corners import (
     concentric_corner_radius_at,
     resolve_curve_radii,
@@ -100,6 +109,14 @@ def _observe(path: Path, stale: Mapping[tuple[str, str], float] | None = None):
     offsets.update(stale or {})
     observation = observe_route_edges(graph, station_offsets=offsets)
     return graph, offsets, observation
+
+
+def _record_seats(graph, offsets, route) -> list[float | None]:
+    """*route*'s record run seats, placed as the render's routing places them."""
+    ctx = build_active_routing_context(graph, offsets)
+    key = (route.edge.source, route.edge.target, route.line_id)
+    assert drawn_on_record(ctx, key), f"{key} is not drawn on its record"
+    return run_seats(ctx, key)
 
 
 def _build_execution(
@@ -234,9 +251,13 @@ def test_three_family_exit_bundle_has_one_complete_turn_plan() -> None:
     assert axes["report"].fixed_anchor_offset == pytest.approx(
         offsets[("__merge_e__entry_left__report", "report")]
     )
+    report = next(
+        route
+        for route in observation.routes
+        if route.edge.source == plan.source_id and route.line_id == "report"
+    )
     assert axes["report"].coordinate == pytest.approx(
-        graph.stations["__merge_e__entry_left__report"].x
-        + offsets[("__merge_e__entry_left__report", "report")]
+        _record_seats(graph, offsets, report)[1]
     )
     assert axes["main"].coordinate > axes["report"].coordinate
     plan_query = build_route_plan_query(observation.plan)
@@ -930,10 +951,10 @@ def test_genomeassembly_fan_plan_states_each_emitted_member_column() -> None:
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert sorted({_turn_x(route, offsets) for route in routes}) == pytest.approx(
-        [246.0, 250.0, 254.0]
+        [272.0, 276.0, 280.0]
     )
     assert sorted(axis.coordinate for axis in plan.axes) == pytest.approx(
-        [246.0, 250.0, 254.0]
+        [272.0, 276.0, 280.0]
     )
 
 
@@ -951,11 +972,7 @@ def test_gap_plan_validator_rejects_a_changed_corner_radius(
             if item.edge.source == "__junction_raw_asm__exit_right"
             and item.exit_turn_segment_rank is not None
             and item.curve_radii is not None
-            and (item.edge.source, item.edge.target, item.line_id)
-            in ctx.settled_exit_turns
-            and ctx.settled_exit_turns[
-                (item.edge.source, item.edge.target, item.line_id)
-            ].validate_corner_radii
+            and drawn_on_record(ctx, (item.edge.source, item.edge.target, item.line_id))
         )
         radius_index = route.exit_turn_segment_rank + flank
         route.curve_radii[radius_index] += 1.0
@@ -970,8 +987,16 @@ def test_gap_plan_validator_rejects_a_changed_corner_radius(
         _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
 
 
+# A graph with no corridor record: every route is checked as a settled exit turn
+# only, and no member-geometry freeze is consulted.
+_OFF_RECORD_GRAPH = SimpleNamespace(_corridor_plan=None)
+_NO_MEMBER_GEOMETRY = SimpleNamespace()
+
+
 def test_gap_plan_radius_validator_skips_without_exit_turn_planning() -> None:
-    normalize._validate_planned_exit_turn_radii([], SimpleNamespace(exit_turns=None))
+    normalize.assert_planned_exit_turn_radii(
+        [], SimpleNamespace(exit_turns=None), _NO_MEMBER_GEOMETRY
+    )
 
 
 @pytest.mark.parametrize(
@@ -994,11 +1019,13 @@ def test_gap_plan_radius_validator_skips_members_owned_elsewhere(
         {} if settled is None else {(edge.source, edge.target, edge.line_id): settled}
     )
     ctx = SimpleNamespace(
+        graph=_OFF_RECORD_GRAPH,
+        seats=None,
         exit_turns=object(),
         settled_exit_turns=settled_by_edge,
     )
 
-    normalize._validate_planned_exit_turn_radii([route], ctx)
+    normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
 
 
 @pytest.mark.parametrize(
@@ -1054,6 +1081,8 @@ def test_gap_plan_radius_validator_rejects_incomplete_ownership(
     )
     membership = None if failure == "membership" else object()
     ctx = SimpleNamespace(
+        graph=_OFF_RECORD_GRAPH,
+        seats=None,
         exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: membership),
         settled_exit_turns={
             (edge.source, edge.target, edge.line_id): SimpleNamespace(
@@ -1072,7 +1101,7 @@ def test_gap_plan_radius_validator_rejects_incomplete_ownership(
     )
 
     with pytest.raises(ExitTurnInvariantError):
-        normalize._validate_planned_exit_turn_radii([route], ctx)
+        normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
 
 
 def _settled_turn_validation(
@@ -1103,6 +1132,8 @@ def _settled_turn_validation(
         concentric_corner_bases_by_segment={channel_rank: allocated_bases},
     )
     ctx = SimpleNamespace(
+        graph=_OFF_RECORD_GRAPH,
+        seats=None,
         exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: object()),
         settled_exit_turns={
             (edge.source, edge.target, edge.line_id): SimpleNamespace(
@@ -1115,7 +1146,7 @@ def _settled_turn_validation(
         "planned_exit_turn_corner_offsets",
         lambda _membership: (0.0, 0.0),
     )
-    normalize._validate_planned_exit_turn_radii([route], ctx)
+    normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
 
 
 def test_landing_settled_later_family_skips_the_absent_landing_corner(
@@ -1171,21 +1202,28 @@ def test_gap_allocated_turns_hold_each_destination_to_its_own_ladder(
     assert min(abs(technical_qc[0] - lane) for lane in interpretation) > OFFSET_STEP
 
 
-def test_opposed_travel_on_one_column_uses_whole_group_legacy() -> None:
-    """Two groups running one line both ways down a column keep neither."""
-    _graph, _offsets, _original_offsets, execution = _build_execution(
+def test_opposed_travel_takes_two_columns() -> None:
+    """Two groups running one line both ways are planned on separate columns,
+    so no vertical of one overlaps a vertical of the other."""
+    _graph, offsets, observation = _observe(
         FIXTURES / "ambiguous_exit_continuation.mmd"
     )
-    contested = tuple(
-        item
-        for item in execution.plans
-        if item.source_id in {"__junction_s1__exit_right", "__junction_s2__exit_right"}
-    )
-
-    assert len(contested) == 2
-    for plan in contested:
-        assert plan.disposition is ExitTurnDisposition.LEGACY
-        assert plan.legacy_reason == "overlapping-planned-turn-axes"
+    contested = {
+        source: _plan_for_source(observation, source)
+        for source in ("__junction_s1__exit_right", "__junction_s2__exit_right")
+    }
+    columns = {}
+    for source, plan in contested.items():
+        assert plan.disposition is ExitTurnDisposition.PLANNED
+        assert plan.legacy_reason is None
+        columns[source] = {axis.coordinate for axis in plan.axes}
+        assert {
+            _turn_x(route, offsets)
+            for route in observation.routes
+            if route.edge.source == source and route.exit_turn_axis_id is not None
+        } == columns[source]
+    first, second = columns.values()
+    assert min(abs(a - b) for a in first for b in second) >= 2 * OFFSET_STEP
 
 
 def test_branches_gathering_on_one_column_keep_their_plans() -> None:
@@ -1308,17 +1346,10 @@ def test_straight_requirement_rejects_a_perpendicular_source_run(
         Direction.D,
         horizontal_ctx,
     )
-    vertical = exit_turns._source_turn_requirement(
-        horizontal_edge,
-        RouteFamilyId.SAME_X_VERTICAL_DROP,
-        Direction.R,
-        horizontal_ctx,
-    )
 
     assert horizontal.legacy_reason == (
         "unsupported-subshape:straight-across-its-run-axis"
     )
-    assert vertical.legacy_reason == "unsupported-subshape:straight-across-its-run-axis"
 
 
 @pytest.mark.parametrize(
@@ -1360,7 +1391,7 @@ def test_wrap_family_requirement_states_the_corner_its_emitter_draws(
     The requirement and the drawn route therefore open on one run: the launch
     coordinate is the port the run leaves.  Where the loop's column is a
     reservation seat the plan takes at binding time -- the far-side wrap, which
-    reads it through ``seated_left_exit_under_target_descent`` -- the drawn
+    reads it through the far-side wrap's seated descent -- the drawn
     column is the pre-seat one, so only the run is common.
     """
     graph, offsets, observation = _observe(path)
@@ -1626,7 +1657,7 @@ def test_one_unsupported_member_keeps_the_whole_group_on_legacy(
 
 def test_route_plan_query_rejects_an_inexact_legacy_diagnostic() -> None:
     _graph, _offsets, observation = _observe(
-        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
+        TOPOLOGIES / "bottom_entry_two_feeders_own_lanes.mmd"
     )
     diagnostic = next(
         item for item in observation.plan.diagnostics if item.code == "exit-turn-legacy"
@@ -1669,159 +1700,103 @@ def test_unclassifiable_member_has_an_explicit_whole_group_fallback(
 
 
 def test_a_left_exit_drop_is_built_on_the_column_it_is_drawn_on() -> None:
-    """The drop's descent takes its corridor seat where the route is built.
+    """The drop's descent is drawn on its record seat, and the turn is stated.
 
-    An axis a plan states has to be the one the map ends with, and the column
-    derived from the two boxes' left edges is not: the corridor-clearance pass
-    travels it inward afterwards.  Seating it at build is what lets the turn be
-    stated, so the built column and the drawn column are one coordinate and the
+    The column derived from the two boxes' left edges is not the one the map
+    ends with; the record seat is, so the plan states the turn there and the
     system carries no compatibility verdict.
     """
-    path = TOPOLOGIES / "stacked_left_exit_drop.mmd"
-    built: list[list[tuple[float, float]]] = []
-    original = inter_handlers._route_left_exit_left_entry_drop
-
-    def record(edge, src, tgt, ctx):
-        route = original(edge, src, tgt, ctx)
-        if route is not None:
-            built.append([(x, y) for x, y in route.points])
-        return route
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(inter_handlers, "_route_left_exit_left_entry_drop", record)
-        _graph, _offsets, observation = _observe(path)
-
-    drawn = [
-        [(x, y) for x, y in route.points]
-        for route in observation.routes
-        if route.edge.source == "sec1__exit_left"
+    graph, offsets, observation = _observe(TOPOLOGIES / "stacked_left_exit_drop.mmd")
+    (route,) = [
+        route for route in observation.routes if route.edge.source == "sec1__exit_left"
     ]
-    assert built and drawn == built[-1:]
+    assert route.points[1][0] == _record_seats(graph, offsets, route)[1] == 14.0
+    assert route.points[2][0] == route.points[1][0]
     assert all(
         system.disposition is RouteSystemDisposition.PLANNED
         for system in observation.plan.systems
     )
 
 
-@pytest.mark.parametrize("closer", [0.0, 4.0])
-def test_a_seated_u_bypass_descent_opens_where_its_plan_launches_it(
-    closer: float,
-) -> None:
-    """A U-bypass descent seat moved toward its junction opens where its plan
-    launches it.
-
-    ``riboseq_metro`` seats one junction's descent exactly a corner radius
-    from the junction; *closer* moves that seat toward the junction so its
-    lead-in is too short for the corner.
-    """
+def test_a_seated_u_bypass_descent_opens_on_its_record_seat() -> None:
+    """Every U-bypass descent leaving ``riboseq_metro``'s alignment junction
+    opens on the column its corridor record seats, a corner radius or more
+    from the junction."""
     junction = "__junction_alignment__exit_right"
-    seated_descent = inter_handlers.seated_bypass_descent
-
-    def seat(edge, geometry, ctx):  # noqa: ANN001, ANN202
-        seated = seated_descent(edge, geometry, ctx)
-        if seated is None or edge.source != junction:
-            return seated
-        toward_source = -geometry.seam.run_direction.sign * closer
-        return seated._replace(column=seated.column + toward_source)
-
-    drawn: list[tuple[tuple[str, str, str], float, float | None]] = []
-    seat_descent = inter_handlers._seat_bypass_descent
-
-    def record(route, edge, geometry, ctx):  # noqa: ANN001, ANN202
-        seat_descent(route, edge, geometry, ctx)
-        membership = ctx.exit_turns and ctx.exit_turns.membership_for_edge(edge)
-        if (
-            membership
-            and membership.plan.disposition is ExitTurnDisposition.PLANNED
-            and membership.assignment is not None
-        ):
-            drawn.append(
-                (
-                    (edge.source, edge.target, edge.line_id),
-                    route.points[0][0],
-                    membership.assignment.launch_coordinate,
-                )
-            )
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(inter_handlers, "seated_bypass_descent", seat)
-        patch.setattr(exit_turns, "seated_bypass_descent", seat)
-        patch.setattr(inter_handlers, "_seat_bypass_descent", record)
-        _observe(ROOT / "examples" / "riboseq_metro.mmd")
-
-    assert any(key[0] == junction for key, _start, _launch in drawn)
-    mismatched = [
-        entry for entry in drawn if entry[2] is None or abs(entry[1] - entry[2]) > 0.5
-    ]
-    assert not mismatched, mismatched
+    graph, offsets, observation = _observe(ROOT / "examples" / "riboseq_metro.mmd")
+    opened = {
+        (route.edge.target, route.line_id): (
+            route.points[0][0],
+            route.points[1][0],
+            _record_seats(graph, offsets, route)[1],
+        )
+        for route in observation.routes
+        if route.edge.source == junction and len(route.points) > 3
+    }
+    assert len(opened) == 3, opened
+    assert all(
+        start == seat and abs(seat - launch) >= CURVE_RADIUS
+        for launch, start, seat in opened.values()
+    ), opened
 
 
-def test_a_chained_trunk_descent_is_seated_off_the_column_it_is_built_on() -> None:
-    """The chained trunk is planned on the column the gap allocator chooses.
+def test_a_chained_trunk_descent_is_drawn_on_its_record_seat() -> None:
+    """Both U-bypass descents stand on the columns the corridor record seats.
 
-    Both U-bypass descents are built one offset step outboard of where the map
-    draws them: the gap they stand in also carries a third line's rise, and the
-    allocator centres that whole population before the plan freezes either
-    descent.
+    The gap they stand in also carries a third line's rise, and the record
+    seats that whole population before either descent is drawn.
     """
-    path = TOPOLOGIES / "disjoint_sameline_trunks.mmd"
-    built: dict[str, float] = {}
-    original = inter_handlers._route_bypass
-
-    def record(edge, *args, **kwargs):
-        route = original(edge, *args, **kwargs)
-        if route is not None and route.edge.source == "secC__exit_right":
-            built[route.line_id] = route.points[1][0]
-        return route
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(inter_handlers, "_route_bypass", record)
-        _graph, _offsets, observation = _observe(path)
-
+    graph, offsets, observation = _observe(TOPOLOGIES / "disjoint_sameline_trunks.mmd")
     drawn = {
         route.line_id: route.points[1][0]
         for route in observation.routes
         if route.edge.source == "secC__exit_right"
     }
-    assert built == {"a": 556.0, "b": 560.0}
-    assert drawn == {"a": 552.0, "b": 556.0}
+    seated = {
+        route.line_id: _record_seats(graph, offsets, route)[1]
+        for route in observation.routes
+        if route.edge.source == "secC__exit_right"
+    }
+    assert drawn == seated == {"a": 552.0, "b": 556.0}
 
 
 def test_a_gap_seated_axis_uses_the_allocated_coordinate() -> None:
-    """The planned axis uses the seat that clears the allocated channel.
+    """The planned axis is the record seat every descent is drawn on.
 
-    The fan's axes are derived from the grid edges its handler has to hand;
-    ``normalize._materialize_gap_slots`` then seats the whole gap at once and
-    lands each line on the column the exempt around-stack handler owns for it.
-    The seat the plan states is the one every line is finally drawn on.
+    The fan's descents and the around-stack climb share one gap; the record
+    seats both populations, and each line's planned axis is its own seat.
     """
-    _graph, _offsets, observation = _observe(
+    graph, offsets, observation = _observe(
         FIXTURES / "planned_compatibility_channel_collision.mmd"
     )
     plan = _plan_for_source(observation, "__junction_src__exit_right")
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.legacy_reason is None
 
-    def descent_x(source: str, line_id: str) -> float:
-        (route,) = [
-            route
+    (descents, around_stack) = (
+        {
+            route.line_id: route
             for route in observation.routes
-            if route.edge.source == source
-            and route.line_id == line_id
-            and route.edge.target == "branch_b__entry_left"
-        ]
-        return route.points[1][0]
-
-    around_stack = {
-        route.line_id: route.points[2][0]
-        for route in observation.routes
-        if route.edge.source == "branch_a__exit_bottom"
+            if route.edge.source == source and route.edge.target == target
+        }
+        for source, target in (
+            ("__junction_src__exit_right", "branch_b__entry_left"),
+            ("branch_a__exit_bottom", "sink__entry_top"),
+        )
+    )
+    axes = {axis.line_id: axis.coordinate for axis in plan.axes}
+    drawn = {line_id: route.points[1][0] for line_id, route in descents.items()}
+    seated = {
+        line_id: _record_seats(graph, offsets, route)[1]
+        for line_id, route in descents.items()
     }
-    assert around_stack == {"alpha": 226.0, "beta": 222.0, "gamma": 218.0}
-    assert {
-        line_id: descent_x("__junction_src__exit_right", line_id)
-        for line_id in around_stack
-    } == around_stack
+    assert drawn == seated == axes == {"alpha": 246.0, "beta": 242.0, "gamma": 238.0}
+    climb = {line_id: route.points[2][0] for line_id, route in around_stack.items()}
+    assert climb == {
+        line_id: _record_seats(graph, offsets, route)[2]
+        for line_id, route in around_stack.items()
+    }
+    assert climb == {"alpha": 278.0, "beta": 274.0, "gamma": 270.0}
 
 
 def test_planned_turn_owns_the_channel_seat() -> None:
@@ -1838,47 +1813,6 @@ def test_planned_turn_owns_the_channel_seat() -> None:
         for route in observation.routes
     )
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
-
-
-@pytest.mark.parametrize("fold", [1, 2, 3])
-def test_planned_claim_matches_the_emitted_channel_span(fold: int) -> None:
-    source = (
-        (TOPOLOGIES / "shared_sink_parallel.mmd")
-        .read_text()
-        .replace(
-            "graph LR",
-            f"%%metro fold_threshold: {fold}\ngraph LR",
-            1,
-        )
-    )
-    graph = prepare_graph(source, source_dir=str(TOPOLOGIES))
-    offsets = compute_station_offsets(graph)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-    checked = 0
-    for edge in graph.edges:
-        source_station, target_station = graph.edge_endpoints(edge)
-        family = inter_handlers.classify_inter_section_family(
-            edge, source_station, target_station, ctx
-        )
-        if family is not RouteFamilyId.TB_BOTTOM_EXIT_AROUND_STACK:
-            continue
-        facts = inter_handlers._build_inter_facts(
-            edge, source_station, target_station, ctx
-        )
-        geometry = inter_handlers._around_stack_geometry(facts)
-        route = inter_handlers._route_around_stack(facts)
-        assert route is not None
-        channel_start, channel_end = route.points[2:4]
-        assert channel_start[0] == pytest.approx(geometry.channel_x)
-        assert channel_end[0] == pytest.approx(geometry.channel_x)
-        assert min(channel_start[1], channel_end[1]) == pytest.approx(
-            geometry.channel_y_lo
-        )
-        assert max(channel_start[1], channel_end[1]) == pytest.approx(
-            geometry.channel_y_hi
-        )
-        checked += 1
-    assert checked
 
 
 def test_disjoint_compatibility_channel_does_not_force_fallback(
@@ -2042,7 +1976,7 @@ def test_cross_plan_station_lane_slots_are_checked_after_all_compaction(
 
 def test_mixed_disposition_member_ownership_is_rejected_before_dispatch() -> None:
     _graph, _offsets, observation = _observe(
-        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
+        TOPOLOGIES / "bottom_entry_two_feeders_own_lanes.mmd"
     )
     legacy = next(
         item
@@ -2409,7 +2343,7 @@ def test_route_plan_query_rejects_incomplete_system_membership() -> None:
 
 def test_route_plan_query_rejects_an_omitted_exit_group_member() -> None:
     _graph, _offsets, observation = _observe(
-        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
+        TOPOLOGIES / "bottom_entry_two_feeders_own_lanes.mmd"
     )
     plan = next(
         item
@@ -2831,21 +2765,20 @@ def test_exit_turn_plan_is_built_once_per_routing_run(
     assert len(calls) == 1
 
 
+# Spacing stated on the graph: the corridor record and routing both read the
+# graph's lane step, so a wider step is stated as a stroke scale.
+_WIDE_STEP_SCALE = "%%metro stroke_scale: 2.5\n"
+
+
 def test_custom_spacing_is_shared_by_offsets_plan_and_routes() -> None:
     path = TOPOLOGIES / "exit_run_three_drop_columns.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph, offset_step=10.0)
-    observation = observe_route_edges(
-        graph,
-        station_offsets=offsets,
-        offset_step=10.0,
+    graph = prepare_graph(
+        _WIDE_STEP_SCALE + path.read_text(), source_dir=str(path.parent)
     )
-    _raw_graph, _raw_offsets, _original_offsets, execution = _build_execution(
-        path, offset_step=10.0
-    )
-    plan = next(
-        item for item in execution.plans if item.source_id == "__junction_c__exit_right"
-    )
+    assert graph_offset_step(graph) == pytest.approx(10.0)
+    offsets = compute_station_offsets(graph)
+    observation = observe_route_edges(graph, station_offsets=offsets)
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
 
     assert plan.spacing == pytest.approx(10.0)
     assert all(
@@ -2854,10 +2787,9 @@ def test_custom_spacing_is_shared_by_offsets_plan_and_routes() -> None:
     )
     # ``sheets`` runs straight between the two turning lanes and takes no
     # column, so the turning columns sit one spacing apart.
-    assert {axis.line_id: axis.coordinate for axis in plan.axes} == {
-        "main": pytest.approx(830.0),
-        "report": pytest.approx(820.0),
-    }
+    axes = {axis.line_id: axis.coordinate for axis in plan.axes}
+    assert set(axes) == {"main", "report"}
+    assert axes["main"] - axes["report"] == pytest.approx(10.0)
     system = next(
         item for item in observation.plan.systems if item.id == plan.system_id
     )
@@ -2868,23 +2800,16 @@ def test_custom_spacing_is_shared_by_offsets_plan_and_routes() -> None:
 
 def test_custom_spacing_is_observer_neutral() -> None:
     path = TOPOLOGIES / "exit_run_three_drop_columns.mmd"
-    source = path.read_text()
+    source = _WIDE_STEP_SCALE + path.read_text()
     plain_graph = prepare_graph(source, source_dir=str(path.parent))
-    plain_offsets = compute_station_offsets(plain_graph, offset_step=10.0)
-    plain_routes = route_edges(
-        plain_graph,
-        station_offsets=plain_offsets,
-        offset_step=10.0,
-    )
+    plain_offsets = compute_station_offsets(plain_graph)
+    plain_routes = route_edges(plain_graph, station_offsets=plain_offsets)
 
     observed_graph = prepare_graph(source, source_dir=str(path.parent))
-    observed_offsets = compute_station_offsets(observed_graph, offset_step=10.0)
-    observation = observe_route_edges(
-        observed_graph,
-        station_offsets=observed_offsets,
-        offset_step=10.0,
-    )
+    observed_offsets = compute_station_offsets(observed_graph)
+    observation = observe_route_edges(observed_graph, station_offsets=observed_offsets)
 
+    assert graph_offset_step(observed_graph) == pytest.approx(10.0)
     assert plain_offsets == observed_offsets
     assert freeze_render_value(plain_routes) == freeze_render_value(observation.routes)
 
@@ -3094,19 +3019,28 @@ graph LR
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 
 
-def test_structural_peeloff_without_curve_runway_uses_whole_group_legacy() -> None:
+def test_structural_peeloff_at_a_wide_radius_draws_formed_corners() -> None:
+    """At radius 20 the near-wall peel-off is planned and every corner of its
+    turning members is drawn at the full radius."""
     path = TOPOLOGIES / "peeloff_straight_drop_near_wall.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-    observation = observe_route_edges(
-        graph,
-        curve_radius=20.0,
-        station_offsets=offsets,
+    graph = prepare_graph(
+        "%%metro curve_radius_ratio: 6.6667\n" + path.read_text(),
+        source_dir=str(path.parent),
     )
+    offsets = compute_station_offsets(graph)
+    observation = observe_route_edges(graph, station_offsets=offsets)
     plan = _plan_for_source(observation, "__junction_alignment__exit_right")
 
-    assert plan.disposition is ExitTurnDisposition.LEGACY
-    assert plan.legacy_reason == "insufficient-structural-runway"
+    assert plan.disposition is ExitTurnDisposition.PLANNED
+    turning = [
+        route
+        for route in observation.routes
+        if route.edge.source == plan.source_id and route.curve_radii
+    ]
+    assert turning
+    assert all(
+        radius >= 20.0 - 1e-6 for route in turning for radius in route.curve_radii
+    ), [route.curve_radii for route in turning]
 
 
 def test_fixed_merge_without_curve_runway_uses_whole_group_legacy(

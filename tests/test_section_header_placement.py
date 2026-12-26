@@ -37,6 +37,7 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph, Section
 from nf_metro.render.constants import (
     SECTION_HEADER_ROUTE_PAD,
+    SECTION_HEADER_SIDE_GAP,
     SECTION_NUM_CIRCLE_R_LARGE,
 )
 from nf_metro.render.section_header import (
@@ -75,7 +76,7 @@ def _polylines_and_font(path: Path):
     routes = route_edges_centred(graph, station_offsets=offsets)
     polylines = [apply_route_offsets(route, offsets) for route in routes]
     theme = resolve_theme(graph)
-    return graph, polylines, theme.section_label_font_size, theme.title_font_size
+    return graph, polylines, theme.section_label_font_size
 
 
 @per_map_cache
@@ -85,7 +86,7 @@ def _placed_headers(path: Path):
     polylines = [apply_route_offsets(route, offsets) for route in routes]
     theme = resolve_theme(graph)
     placements = resolve_all_section_headers(
-        graph, theme.section_label_font_size, polylines, theme.title_font_size
+        graph, theme.section_label_font_size, polylines
     )
     return graph, polylines, placements
 
@@ -105,10 +106,8 @@ def test_default_above_placement_would_clash(
     """Pinning every header to its default above-left position reintroduces the
     clash on the relocation fixtures, so the chain is doing real work."""
     monkeypatch.setattr(section_header, "_placement_clear", lambda *a, **k: True)
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, font_size = _polylines_and_font(path)
+    placements = resolve_all_section_headers(graph, font_size, polylines)
     clashes = check_section_headers_clear_routes(placements, polylines)
     assert clashes, "expected an above-left header to clash with the route"
 
@@ -137,7 +136,7 @@ def test_nudge_clears_a_route_to_the_right_of_the_box() -> None:
     polylines = [trunk, right_route]
 
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=polylines, title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=polylines
     )
     assert placement.mode == "nudge"
     clashes = check_section_headers_clear_routes({"s": placement}, polylines)
@@ -317,7 +316,6 @@ def test_a_contested_band_loses_to_the_roomier_bottom_edge() -> None:
         section,
         label_font_size=13.0,
         polylines=[left_riser, right_riser],
-        title_font_size=13.0,
     )
 
     assert placement.mode == "below"
@@ -341,7 +339,7 @@ def test_a_band_slot_clear_of_an_over_top_loop_beats_a_roomier_bottom_edge() -> 
     loop = [(-100.0, 200.0), (-100.0, loop_y), (700.0, loop_y), (700.0, 200.0)]
     polylines = [riser, loop]
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=polylines, title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=polylines
     )
 
     assert placement.mode == "nudge"
@@ -374,13 +372,68 @@ def test_a_band_slot_clear_of_an_over_top_loop_beats_a_roomier_bottom_edge() -> 
 def test_an_over_top_loop_keeps_the_caption_above_its_box(
     path: Path, section_id: str
 ) -> None:
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placement = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )[section_id]
+    graph, polylines, font_size = _polylines_and_font(path)
+    placement = resolve_all_section_headers(graph, font_size, polylines)[section_id]
     assert placement.mode in ("above", "nudge"), (
         f"{section_id} caption dropped {placement.mode} its box"
     )
+
+
+def test_a_title_wider_than_its_box_beside_a_cell_mate_is_given_no_room_above() -> None:
+    """``Novel transcripts`` is wider than its box and stands packed beside
+    ``Quantification``.  The layout keeps no room for it over the gap between
+    them, where a line runs down, so the title is drawn elsewhere."""
+    from nf_metro.layout.routing.common import section_header_extent
+
+    path = FIXTURE_TOPOLOGIES / "novel_transcripts_repro.mmd"
+    graph, polylines, font_size = _polylines_and_font(path)
+    section = graph.sections["novel_transcripts"]
+    assert section_header_extent(graph, section) is None
+    placement = resolve_all_section_headers(graph, font_size, polylines)[
+        "novel_transcripts"
+    ]
+    assert placement.mode not in ("above", "nudge")
+    mate = graph.sections["quantification"]
+    over = min(
+        a[1]
+        for poly in polylines
+        for a, b in zip(poly, poly[1:])
+        if a[1] == b[1]
+        and a[1] < section.bbox_y
+        and min(a[0], b[0]) < section.bbox_x + section.bbox_w
+        and max(a[0], b[0]) > section.bbox_x
+    )
+    owed = section_header_extent(graph, mate)
+    assert owed is not None
+    two_lanes = 8.0
+    assert over >= owed[2] - SECTION_HEADER_PROTRUSION - two_lanes
+
+
+def _title_beside_a_cell_mate(mate_x: float) -> section_header.SectionHeaderPlacement:
+    graph = MetroGraph(title="A map")
+    for number, (section_id, x) in enumerate((("a", 0.0), ("b", mate_x)), start=1):
+        section = Section(id=section_id, name="Read trimming", number=number)
+        section.bbox_x, section.bbox_y = x, 70.0
+        section.bbox_w, section.bbox_h = 100.0, 80.0
+        section.grid_col, section.grid_row = 0, 0
+        graph.sections[section_id] = section
+    graph.cell_packs[0, 0] = ["a", "b"]
+    return resolve_section_header_placement(
+        graph, graph.sections["a"], label_font_size=13.0, polylines=[]
+    )
+
+
+def test_a_title_stands_over_the_gap_to_a_cell_mate_it_keeps_clear_of() -> None:
+    """A title wider than its box, with no line over the gap beside it, stands
+    above its box unless it would come within ``SECTION_HEADER_SIDE_GAP`` of
+    the section packed next to it."""
+    far = _title_beside_a_cell_mate(1000.0)
+    nearest = far.keepout[2] + SECTION_HEADER_SIDE_GAP
+
+    assert far.mode == "above"
+    assert far.keepout[2] > 100.0
+    assert _title_beside_a_cell_mate(nearest).mode == "above"
+    assert _title_beside_a_cell_mate(nearest - 0.5).mode == "below"
 
 
 def test_a_roomy_band_slot_keeps_the_caption_above_its_box() -> None:
@@ -394,7 +447,7 @@ def test_a_roomy_band_slot_keeps_the_caption_above_its_box() -> None:
 
     riser = [(10.0, 60.0), (10.0, 140.0)]
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=[riser], title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=[riser]
     )
 
     assert placement.mode == "nudge"
@@ -446,10 +499,8 @@ def test_the_band_guard_reports_a_caption_deeper_than_its_gap(
 def test_narrow_section_header_wraps_onto_multiple_lines() -> None:
     """A title wider than its box splits onto multiple lines."""
     path = EXAMPLE_TOPOLOGIES / "narrow_section_header_wrap.mmd"
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, font_size = _polylines_and_font(path)
+    placements = resolve_all_section_headers(graph, font_size, polylines)
     placement = placements["wide_name"]
     assert len(placement.label_lines) > 1
     for line in placement.label_lines:
@@ -543,7 +594,7 @@ def test_unnumbered_header_title_starts_at_the_box_edge() -> None:
     graph.sections["s"] = section
 
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=[], title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=[]
     )
     assert placement.mode == "above"
     assert placement.label_x == section.bbox_x
@@ -580,7 +631,6 @@ def test_rotated_header_title_offset_follows_the_badge(
         section,
         label_font_size=13.0,
         polylines=[above_route, below_route],
-        title_font_size=13.0,
     )
 
     reading_start = {
@@ -635,7 +685,7 @@ def test_horizontal_header_title_offset_and_extent_follow_the_badge(
     graph.sections["s"] = section
 
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=routes, title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=routes
     )
 
     assert placement.mode == mode
@@ -661,7 +711,7 @@ def test_wrap_budget_gives_the_whole_box_width_to_an_unnumbered_title(
     graph.sections["s"] = section
 
     placement = resolve_section_header_placement(
-        graph, section, label_font_size=13.0, polylines=[], title_font_size=13.0
+        graph, section, label_font_size=13.0, polylines=[]
     )
 
     assert len(placement.label_lines) == expected_lines
@@ -712,3 +762,67 @@ def test_wrapped_title_centres_on_its_badge_like_a_one_line_title() -> None:
     assert wrapped[1] - badge_cy["s2"] == pytest.approx(
         one_line[1] - badge_cy["s1"], abs=0.01
     )
+
+
+def _two_box_graph(map_top: float, title: str) -> MetroGraph:
+    """A topmost box at ``map_top`` and a box 45 px lower beside it, both
+    titled too wide for their box."""
+    graph = MetroGraph()
+    graph.title = title
+    name = "Alignment and deduplication of reads"
+    top = Section(id="top", name=name, number=1)
+    top.bbox_x, top.bbox_y, top.bbox_w, top.bbox_h = 0.0, map_top, 160.0, 60.0
+    low = Section(id="low", name=name, number=2)
+    low.bbox_x, low.bbox_y, low.bbox_w, low.bbox_h = 300.0, map_top + 45.0, 160.0, 60.0
+    graph.sections.update(top=top, low=low)
+    return graph
+
+
+def _two_boxes_with_nothing_above(
+    map_top: float, title: str
+) -> dict[str, section_header.SectionHeaderPlacement]:
+    """The headers drawn on :func:`_two_box_graph`."""
+    graph = _two_box_graph(map_top, title)
+    return {
+        section.id: resolve_section_header_placement(
+            graph, section, label_font_size=13.0, polylines=[]
+        )
+        for section in graph.sections.values()
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "lines"), [("A map", (1, 3)), ("", (3, 3))], ids=["titled", "untitled"]
+)
+@pytest.mark.parametrize("map_top", [0.0, 30.0, 400.0])
+def test_a_title_with_no_box_above_wraps_into_the_maps_own_frame(
+    map_top: float, title: str, lines: tuple[int, int]
+) -> None:
+    """A title with no box above it wraps up to the ceiling of the map's own
+    frame: under a map title the topmost box's keeps to one line, without one
+    it takes the top margin, and a lower box's also takes the height between.
+    None of it reads where the map stands."""
+    placed = _two_boxes_with_nothing_above(map_top, title)
+
+    assert [p.mode for p in placed.values()] == ["above", "above"]
+    assert tuple(len(p.label_lines) for p in placed.values()) == lines
+    assert placed["top"].height_capped is bool(title)
+    assert [round(p.keepout[1] - map_top, 6) for p in placed.values()] == [
+        round(p.keepout[1], 6)
+        for p in _two_boxes_with_nothing_above(0.0, title).values()
+    ]
+
+
+def test_the_layout_keeps_every_line_a_header_draws_with_or_without_a_title() -> None:
+    """The room the layout keeps above a box holds the header drawn there, and
+    a map title does not change that room."""
+    kept: dict[str, list[float]] = {}
+    for title in ("A map", ""):
+        graph = _two_box_graph(0.0, title)
+        drawn = _two_boxes_with_nothing_above(0.0, title)
+        for section in graph.sections.values():
+            extent = section_header.upward_header_extent(graph, section, 13.0, True)
+            assert extent is not None
+            assert section.bbox_y - drawn[section.id].keepout[1] <= extent[2]
+            kept.setdefault(section.id, []).append(extent[2])
+    assert all(titled == untitled for titled, untitled in kept.values())

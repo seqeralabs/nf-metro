@@ -19,7 +19,6 @@ import pytest
 from conftest import (
     LANE_REACH_ABORT,
     LANE_REACH_STEMS,
-    RIGHT_ENTRY_WRAP_LANE_ABORT,
     content_corpus,
 )
 from corpus_sweep import corpus_check
@@ -118,8 +117,9 @@ STRESS_MAPS: tuple[object, ...] = (
     ("f8401830.mmd", {}),
     ("f8402199.mmd", {}),
     ("f8402349.mmd", {}),
+    ("f8403686.mmd", {}),
     ("f8403899.mmd", {}),
-    pytest.param("f8404507.mmd", {}, marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
+    ("f8404507.mmd", {}),
     ("f8404589.mmd", {}),
     ("f8404703.mmd", {}),
     ("f8500171.mmd", {}),
@@ -299,11 +299,18 @@ def _numbers(value: object, where: str = "") -> Iterator[tuple[str, float]]:
 # coordinate: member geometry, accepted cohort owners and their control
 # recipes, convergence trunks, landings and continuations, exit-turn axes and
 # lane transitions, corridor claims, realised reservations and settlement
-# translations.
-RECORD_MAPS = (
-    ROOT / "examples/topologies/merge_trunk_over_low_section.mmd",
-    ROOT / "examples/diagonal_labels.mmd",
-    CANVAS_DATA / "f8400149.mmd",
+# translations.  The settlement moves something only where the sections stand
+# closer than their corridors need.
+RECORD_MAPS: tuple[tuple[Path, dict[str, object]], ...] = (
+    (ROOT / "examples/topologies/merge_trunk_over_low_section.mmd", {}),
+    (ROOT / "examples/diagonal_labels.mmd", {}),
+    (ROOT / "examples/showcase/seqinspector.mmd", {}),
+    (CANVAS_DATA / "f8400149.mmd", {}),
+    (CANVAS_DATA / "bypass_split_rl_fan_beyond.mmd", {}),
+    (
+        ROOT / "examples/topologies/bypass_left_entry_colspan_intervener.mmd",
+        {"section_x_gap": 0.0},
+    ),
 )
 
 
@@ -315,8 +322,8 @@ def test_the_canvas_move_carries_every_settled_record() -> None:
     another frame than the one they are drawn in.
     """
     moved_fields: set[str] = set()
-    for path in RECORD_MAPS:
-        before, after, expected = _settled_numbers(path, {})
+    for path, options in RECORD_MAPS:
+        before, after, expected = _settled_numbers(path, options)
         assert after.keys() == expected.keys()
         assert [key for key in expected if abs(after[key] - expected[key]) > 1e-6] == []
         moved_fields |= {
@@ -328,9 +335,6 @@ def test_the_canvas_move_carries_every_settled_record() -> None:
         ".route_plan.member_geometry_plans.points",
         ".route_plan.member_geometry_plans.gap_channels.start",
         ".route_plan.accepted_corridor_cohort_plan.owners.accepted_coordinate",
-        ".route_plan.accepted_corridor_cohort_plan.owners.recipe.fixed_points.coordinate",
-        ".route_plan.accepted_corridor_cohort_plan.owners.recipe.directed_runways"
-        ".anchor_coordinate",
         ".route_plan.convergence_plans.trunk_axis.coordinate",
         ".route_plan.convergence_plans.landings.cross_run_start_coordinate",
         ".route_plan.convergence_plans.outgoing_continuations.start_point",

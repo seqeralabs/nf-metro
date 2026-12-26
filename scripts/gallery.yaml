@@ -2079,8 +2079,8 @@ gallery:
     description:
       "Cross-row route to a LEFT-entry target past an intervening section: the feed
       runs its horizontal in the clear band abutting the target row and drops into the
-      LEFT port, rather than diving below the whole stack. Exercises
-      `_route_left_entry_via_gap_above` (collector-fan-in geometry)."
+      LEFT port, rather than diving below the whole stack (collector-fan-in
+      geometry)."
   - id: entry_hint_shared_edge
     source_dir: examples/topologies
     category: Inter-section Routing
@@ -2161,7 +2161,7 @@ gallery:
     category: Inter-section Routing
     description:
       A single line wrapping from an LR exit into a cross-row RL section's RIGHT
-      entry, with no junction siblings (the solo `_route_right_entry_wrap` lead-in).
+      entry, with no junction siblings (a solo wrap lead-in).
   - id: right_entry_wrap_bundle
     source_dir: examples/topologies
     category: Inter-section Routing
@@ -2183,7 +2183,7 @@ gallery:
     category: Inter-section Routing
     description:
       A two-line bundle wrapping up-and-left from a source below-and-right into a
-      cross-row section's LEFT entry (the `_route_left_entry_wrap` up-riser path); the bundle
+      cross-row section's LEFT entry (the up-riser wrap path); the bundle
       order is preserved concentrically around the wrap.
   - id: around_below_ep_col_gt0
     source_dir: examples/topologies
@@ -2782,9 +2782,9 @@ render_only:
   # tests/test_corridor_cohort_integration.py holds this map to what the
   # fixtures actually do.
   expected_aborts:
-    # seed_15's render aborts on two lines sharing one channel (#2041).
+    # seed_15's render aborts on a line crossing its bundle-mate.
     hash_seed_determinism/seed_15: nf_metro.layout.routing.invariants.CurveInvariantError
-    hash_seed_determinism/seed_41: nf_metro.layout.routing.convergences.ConvergenceInvariantError
+    hash_seed_determinism/seed_41: nf_metro.layout.routing.invariants.CurveInvariantError
     hash_seed_determinism/seed_77: nf_metro.layout.routing.invariants.CurveInvariantError
   # Every .mmd under these roots that nothing else in this file renders goes
   # into the "Unlisted Fixtures" render-diff section, so a committed fixture

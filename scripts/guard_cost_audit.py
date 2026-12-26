@@ -25,6 +25,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import sys
 import time
@@ -81,6 +82,19 @@ def _time_call(fn: Callable[..., Any], repeats: int) -> tuple[float, bool]:
     return best, raised
 
 
+def _dispatchable_from_pool(fn: Callable[..., Any], pool: dict[str, Any]) -> bool:
+    """Whether *pool* holds every input *fn* requires.
+
+    The render plan's checks also require the drawn geometry, which only the
+    render plan holds, so the audit does not time them.
+    """
+    return all(
+        name in pool
+        for name, param in inspect.signature(fn).parameters.items()
+        if param.default is inspect.Parameter.empty
+    )
+
+
 def audit(fixtures: list[Path], repeats: int) -> dict[str, dict[str, Any]]:
     """Accumulate per-guard / per-check timings across the fixture corpus."""
     stats: dict[str, dict[str, Any]] = {}
@@ -123,6 +137,8 @@ def audit(fixtures: list[Path], repeats: int) -> dict[str, dict[str, Any]]:
 
         for spec in CHECK_REGISTRY:
             if "routes" in spec.needs and routes is None:
+                continue
+            if not _dispatchable_from_pool(spec.fn, pool):
                 continue
             kwargs = {n: pool[n] for n in spec.needs}
             seconds, raised = _time_call(lambda f=spec.fn, k=kwargs: f(**k), repeats)

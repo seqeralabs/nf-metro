@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
+from conftest import route_graph
 from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
@@ -79,6 +79,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "examples/variantbenchmarking.mmd",
             "examples/variantbenchmarking_auto.mmd",
             "tests/fixtures/bt_entry_bypass_wide_diagonal_run.mmd",
+            "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
             "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
             "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd",
             "tests/fixtures/da_pipeline.mmd",
@@ -101,13 +102,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
     ): (
         "#2140 S3, #2130: l2 rides l3's lane through s2n2 because its helper sits "
         "a layer early"
-    ),
-    (
-        "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
-        "marker_strike",
-    ): (
-        f"{_ONE_LINE_TWO_PATHS} (l1 past s2n1); #2140: l2 runs from its entry port "
-        "through s1n1, which it does not stop at, with no bypass helper"
     ),
     **{
         (path, "loop_off_centre"): (
@@ -248,10 +242,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
                 "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd",
                 "marker_strike",
             ),
-            (
-                "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd",
-                "marker_strike",
-            ),
         )
     },
     (
@@ -301,11 +291,11 @@ def _fixture_graph(path: Path) -> MetroGraph:
 
 # Maps whose routing aborts before there is a drawing to judge; each abort is
 # pinned where named.
-_ROUTING_ABORTS = ROUTE_EMISSION_ABORT_FIXTURES | {
+_ROUTING_ABORTS = {
     # test_hash_seed_determinism.py
     "tests/fixtures/hash_seed_determinism/seed_41.mmd",
     # test_known_curve_aborts.py
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
+    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
 }
 
 

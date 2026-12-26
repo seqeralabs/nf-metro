@@ -1,9 +1,8 @@
 """Symbolic gap slots (#845-B).
 
 ``GapSlot`` lets a handler declare *where* a vertical channel run sits in a gap
-bundle -- which inter-column corridor, which row, travelling which way -- and the
-single :func:`_materialize_gap_slots` pass groups the declared slots by ``(gap,
-row, direction)`` and assigns the concentric X.
+bundle -- which inter-column corridor, which row, travelling which way -- so the
+guards can tell a declared channel from an undeclared one.
 """
 
 from __future__ import annotations
@@ -220,15 +219,6 @@ def test_a_leg_between_rows_reads_the_gap_of_the_rows_beside_it(wide_row, expect
     graph = _three_row_gap_graph(wide_row)
 
     assert normalize.gap_lo_for_x(graph, 150.0, 120.0, 180.0) == expected
-
-
-def test_normalize_gap_channels_is_gone():
-    """The geometric-rediscovery pass is fully replaced by materialization."""
-    assert not hasattr(normalize, "_normalize_gap_channels")
-    assert not hasattr(normalize, "_collect_vchannels")
-    assert not hasattr(normalize, "_match_channel_gap")
-    assert not hasattr(normalize, "_bucket_gap_channels")
-    assert hasattr(normalize, "_materialize_gap_slots")
 
 
 def _route_corpus(fixture):

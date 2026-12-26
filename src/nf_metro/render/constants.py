@@ -109,9 +109,10 @@ used to extend the header keep-out band above/below the text baseline."""
 
 HEADER_WRAP_CLEARANCE: float = 8.0
 """Minimum visible gap a wrapped header's extra lines leave before whatever
-is nearest in their growth direction (the map title, another section's box,
-or the canvas edge).  Matches ``TITLE_BAND_HEADER_GAP``, the gap the layout
-leaves between the canvas-top band and a single-line header."""
+is nearest in their growth direction (another section's box,
+the map title, or the top edge of the map's own frame).  Matches
+``TITLE_BAND_HEADER_GAP``, the gap the layout leaves between the canvas-top
+band and a header."""
 
 TEXT_VCENTER_EM: float = 0.3
 """Baseline drop, in ems below a graphic's centre line, that visually centres

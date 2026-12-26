@@ -1,11 +1,11 @@
 """Mutants of the corridor order record, one per rule element.
 
 Each is a context that changes one element of
-:mod:`nf_metro.layout.inactive.corridor_order`: a vote kind's sign, a tier,
+:mod:`nf_metro.layout.corridor_order`: a vote kind's sign, a tier,
 the chain links, the block side, the items, the position model or the
 merge's weights and their count per chain.  ``test_corridor_order_witnesses``
-shows each one makes a clean witness map's record state other rows than the
-census.
+shows each one makes a witness map's record state another order than the map
+draws.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-import nf_metro.layout.inactive.corridor_order as order_module
-from nf_metro.layout.inactive.corridor_order import VoteKind, _Rule
+import nf_metro.layout.corridor_order as order_module
+from nf_metro.layout.corridor_order import VoteKind, _Rule
 
 Mutant = Callable[[], AbstractContextManager[None]]
 
@@ -36,10 +36,10 @@ def flipped_votes(kind: VoteKind) -> Mutant:
     """Every vote of *kind* cast for the other relation."""
     real = _Rule.votes
 
-    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+    def votes(self: _Rule, cos: Any, linked: Any, item: Any) -> dict[Any, Any]:
         return {
             k: v._replace(relation=-v.relation) if v.kind is kind else v
-            for k, v in real(self, cos, linked).items()
+            for k, v in real(self, cos, linked, item).items()
         }
 
     return _patched(_Rule, "votes", votes)
@@ -55,9 +55,9 @@ def _reversed_priority() -> Mutant:
     """T4 by reversed declaration order."""
     real = order_module.decide_orders
 
-    def decide(entries: Any, priority: Any, rank_of: Any, turn: Any) -> Any:
+    def decide(entries: Any, priority: Any, rank_of: Any, turn: Any, *args: Any) -> Any:
         flipped = {lid: -place for lid, place in priority.items()}
-        return real(entries, flipped, rank_of, turn)
+        return real(entries, flipped, rank_of, turn, *args)
 
     return _patched(order_module, "decide_orders", decide)
 
@@ -78,13 +78,13 @@ def _unlinked() -> Mutant:
 
 def _other_block_low() -> Mutant:
     """Each two-way strip's other travel block on its low side."""
-    real = _Rule._low_block
+    real = _Rule._low_travel
 
-    def low_block(self: _Rule, pair: Sequence[Any], orders: Any, rels: Any) -> Any:
-        low = real(self, pair, orders, rels)
-        return next(key for key in pair if key != low)
+    def low_travel(self: _Rule, pairs: Sequence[Any], *args: Any) -> Any:
+        low = real(self, pairs, *args)
+        return next(k.travel for k in pairs[0] if k.travel is not low)
 
-    return _patched(_Rule, "_low_block", low_block)
+    return _patched(_Rule, "_low_travel", low_travel)
 
 
 def _visit_items(merge: bool) -> Mutant:
@@ -152,8 +152,9 @@ def _per_cooccurrence_weight() -> Mutant:
 MUTANTS: dict[str, Mutant] = {
     **{kind.value: flipped_votes(kind) for kind in VoteKind},
     "T1": without_tier(0),
-    "T2": without_tier(1),
-    "T3": without_tier(2),
+    "Toff": without_tier(2),
+    "T2": without_tier(3),
+    "T3": without_tier(4),
     "T4": _reversed_priority(),
     "chain-carry": _unlinked(),
     "block-side": _other_block_low(),

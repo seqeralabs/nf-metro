@@ -16,6 +16,7 @@ from pathlib import Path
 from corpus_sweep import corpus_check, corpus_routed
 from riboseq_map import RIBOSEQ_MMD
 
+from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.common import port_peeloff_tail
@@ -79,7 +80,9 @@ def test_the_outer_line_stays_outer_from_band_through_port_fan() -> None:
     arrival_y = {
         rp.line_id: rp.points[-1][1]
         for rp in routes
-        if rp.is_inter_section and rp.edge.target == PORT
+        if rp.is_inter_section
+        and _terminal_entry_port_id(graph, rp) == PORT
+        and rp.points[-1][0] >= graph.stations[PORT].x - COORD_TOLERANCE
     }
 
     assert set(band_y) == {"annotation", "riboseq"}

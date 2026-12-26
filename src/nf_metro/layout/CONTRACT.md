@@ -353,6 +353,11 @@ runtime check either:
   router, label placement and the rail guards; empty when rail mode is off.
 - `graph._corridor_plan` - the layout's corridor plan, decided at the corridor
   stage that closes each positioning pass (see "Corridor plan").
+- `graph._lanes_between` - per section, the sections a decided corridor run
+  passes under on its way over it. Cleared with the corridor plan when each
+  positioning pass starts and written when the corridor stage reads its
+  record inputs; section header placement reads it so a header sits beneath
+  those runs' lanes.
 - `graph._rail_lay` - each per-section rail panel's stations, rails, rail
   spans and box size relative to its box, as the rail owner laid them at
   Stage 1.1, joined by its boundary ports at Stage 3.1; cleared when each
@@ -368,8 +373,10 @@ runtime check either:
   observed route plan carries boundary clearance requirements or reservations,
   so the routes the final route guards would judge are not settled yet.
   `compute_layout(validate=True)` then builds the settled render plan itself and
-  re-raises a curve, fan, convergence, corridor-cohort compile, exit-turn, or
-  section-header failure as `SettledRouteValidationError`, clearing the flag either way. `render/svg.py`
+  re-raises any of `render/svg.py`'s `ROUTING_ABORTS` (the corridor record's
+  stage, seam and seat checks, curve, fan, convergence, corridor-cohort compile,
+  exit-turn, drawn run clearance, section-header and title-band failures) as
+  `SettledRouteValidationError`, clearing the flag either way. `render/svg.py`
   reads the same flag, passing `include_deferred_final` and forcing strict
   judgement so those guards run on the geometry the renderer is handed.
 
@@ -1809,8 +1816,9 @@ through the record's draw accessors (`planned_offsets` in
   section's content, so the bundle sizing of Stages 6.13 and 6.15a cannot move
   its inputs.  Stages 6.14 and 6.15a and envelope settlement never
   re-decide the side; routing reads it (the RIGHT- and LEFT-entry gap-above
-  traverses, the far-left U-turn wrap, `draws_over_top_loop` and the exit turn
-  it opens with) with no fallback of its own.  Linked U-turns (opposite runs
+  traverses, the far-left U-turn wrap, the corridor record's legs, which
+  loop a RIGHT entry wrap over its target or round below it, and the exit
+  turn it opens with) with no fallback of its own.  Linked U-turns (opposite runs
   of one line with interleaving legs) never share a screen side: a direct
   turn-round partner keeps its own side, a group no assignment separates takes
   the turn-round side (`PortOrderPlan.turn_round_fallbacks`), and
@@ -1824,9 +1832,7 @@ through the record's draw accessors (`planned_offsets` in
   the far-left U-turn wrap, the RIGHT entry loop, the row-level bottom-row
   climb), the perpendicular-entry crossing
   (`_planned_entry_crossing` in `routing/perp.py`), the seam turn facts of
-  `_InterFacts`, the gap counter-runners (`gap_counter_runners`) that
-  `routing/inter_section_handlers.py` and `routing/exit_turns.py` read, the
-  draw sign and run port `routing/normalize.py` reads, the record
+  `_InterFacts`, the draw sign and run port `routing/normalize.py` reads, the record
   `routing/member_geometry.py` reads, the recorded crossing pairs
   `routing/corridor_cohort_integration.py` reads, and the invariants
   `check_exit_inherits_entry_bundle_order`, `check_merge_port_approach_side`
@@ -1864,21 +1870,26 @@ through the record's draw accessors (`planned_offsets` in
   convergence state) from the placement and the decided lane plan, classifies
   each connection and runs its family's chooser (`_CORRIDOR_CHOOSERS`), then
   its family's level chooser (`_LEVEL_CHOOSERS`), which reads the chosen shape.
-  `CorridorPlan`, `corridor_path`, `decided_shape`, `decided_level`,
-  `decided_rise_direction` and `turns_at_fan_corner`
-  live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
+  It then builds the corridor record from the decided paths
+  (`corridor_record`, `layout/corridor_order.py`) and widens each row and
+  column gap by what the record's seat groups are short of in it
+  (`widen_gaps_for_seats`, `layout/envelope_settlement.py`), its one write to
+  the placement.
+  `CorridorPlan`, `corridor_path`, `decided_shape`, `decided_level`
+  and `turns_at_fan_corner` live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
   pass's plan at the top of `_layout_once`.
 - **Precondition**: Placement is complete: no station, port, junction or box
-  moves after it within the pass.  The lane plan and the fan plans are decided
-  and are read, never written.  Nothing has routed in this pass.
+  moves after it within the pass but by the stage's own gap widening, a
+  whole-row or whole-column translation that carries the junctions it
+  re-anchors.  The lane plan and the fan plans are decided and are read,
+  never written.  Nothing has routed in this pass.
 - **Postcondition**: `graph._corridor_plan` holds a `CorridorPlan` until the
   next pass starts; it is read-only and shared, never copied, by a deep copy
   of the graph.  `classify_inter_section_family` returns the recorded family;
   every handler and planner that reaches one of the choices reads the recorded
   shape, and one reading a path that names no option of its choice fails
-  closed.  Every handler that draws a level reads it with `decided_level`, and
-  the exit-turn plan reads a merge branch's first vertical travel with
-  `decided_rise_direction`; none measures the channel again to choose one.  A
+  closed.  Every handler that draws a level reads it with `decided_level`;
+  none measures the channel again to choose one.  A
   packed-cell hand-over holds no level of its own: it reads its carrier's.  `corridor_path` raises `CorridorPlanNotDecided` before the
   decision, and `try_route_edges` (the routing call of every probe that
   tolerates a routing failure) re-raises it.
@@ -1886,8 +1897,7 @@ through the record's draw accessors (`planned_offsets` in
 - **Not decided here**: the seat of a perpendicular entry's staircase (the
   collapsed drop where the lead-in reaches the landing column, and the single
   turn of a source standing past its channel), which reads the reserved bands
-  and the planned turn axis; and the seat anchor `_fan_has_corridor_sibling`
-  takes, a viability probe of a sibling's corridor rather than its choice.
+  and the planned turn axis.
 - **Readers**: every routing call after the stage within the pass (the
   closing `after final` validation and the placement-time probes run on a
   finished pass) and the render, which routes the settled, translated copy of
@@ -1895,13 +1905,27 @@ through the record's draw accessors (`planned_offsets` in
 - **Related tests**: `tests/test_corridor_plan.py`, and
   `_the_corridor_stage_leaves_the_record_unchanged` in
   `tests/test_lane_plan.py`.
-- **Inactive records**: `layout/inactive/corridor_membership.py` states each
-  decided path's corridor keys and legs, and `layout/inactive/corridor_order.py`
-  each key's order (`corridor_orders`), each two-way strip's low side
-  (`gap_sides`, held as `low_travel`) and the crossings they force
-  (`corridor_crossings`), from the stage's stated inputs only: no box extent,
-  gap leg, route or polyline.  Nothing reads them.  Tests build them in the
-  corridor-stage hook of `tests/corpus_sweep.py`.
+- **Record**: `CorridorPlan.record` is the `CorridorRecord`, built from the
+  stage's stated inputs only (decided paths, grid cells, packs, port sides,
+  the signs of each connection's own port difference, and each line's lane at
+  the pin nodes): `layout/corridor_membership.py` states each connection's
+  legs through the corridors between grid neighbours, and
+  `layout/corridor_order.py` the order of the runs sharing each corridor, the
+  crossings that order forces, each connection's runs in travel order, and the
+  seats: which legs share a lane, the blocks they stand in at lane pitch, and
+  the spacing two neighbouring blocks owe by what the pair is.  It states no
+  coordinate.  Each routing pass places the seats against its own boxes and
+  lanes (`CorridorRecord.place`, `seat_inputs`); `place_group` raises
+  `SeatError` where no placement holds a group.  A connection the record
+  states as a turn or more, or as one run of any family but the five in
+  `_SINGLE_RUN_BUILDER_FAMILIES`, is drawn on its record (`drawn_on_record`,
+  `_route_on_record`); a connection between two sections the record leaves
+  out raises `SeamError`.  `assert_seats_hold` runs on the settled render and
+  refuses seats that break a decided relation, a record route that leaves
+  its seat, and a builder that draws a seated leg off the record's lateral.
+- **Related tests (record)**: `tests/test_corridor_membership.py`,
+  `tests/test_corridor_order.py`, `tests/test_corridor_record_statements.py`,
+  `tests/test_corridor_record_rules.py`.
 
 ## Post-layout routing boundary: exit-turn planning
 
@@ -1909,24 +1933,27 @@ through the record's draw accessors (`planned_offsets` in
   inter-section exit group before route emission.
 - **Helpers**: `compute_station_offsets` produces the planned offset map.
   `_route_edges` prepares exit-turn execution immediately before emission. A
-  turn that needs a shared gap seat enters member-geometry allocation as a
-  movable claim. The allocated axis and signed corner offsets are then supplied
-  to `build_exit_turn_execution`, which publishes the complete group.
+  turn that shares a gap is drawn on its corridor-record seat, and the axis and
+  signed corner offsets read from where it is drawn (`_settled_exit_turns`)
+  are supplied to `build_exit_turn_execution`, which publishes the complete
+  group.
 - **Precondition**: Layout coordinates and topology resolution are settled and
   remain immutable. The offset map is the lane plan's.
 - **Postcondition**: Each supported exit group has one assignment per outbound
   member, its source lanes read from the record at the exit port, and any
   needed ordered turn axes with their nest order, lane transitions,
-  references, and runway demands. Gap-allocated axes are fixed in
+  references, and runway demands. Gap-seated axes are fixed in
   the plan before emission. Any unsupported member records a declined child
   verdict; the route system must obtain complete ownership elsewhere or fail.
 - **Invariants preserved**: Station, port, junction, and section coordinates,
   and every station offset: the planner computes no lane.  Downstream
   passes may change unowned route geometry but cannot move, remove, or replace
-  a planner-owned source-turn segment or lane transition. The general gap pass
-  validates a gap-allocated plan's exact axis and derives its expected radius
-  with `concentric_corner_radius_at`; it does not allocate that axis. Re-seating a planned
-  axis derives the opening corner from the source-lane displacement; the corner
+  a planner-owned source-turn segment or lane transition.
+  `assert_planned_exit_turn_radii` checks a gap-seated plan's corners against
+  their standard inputs and derives the expected radius with
+  `concentric_corner_radius_at`; nothing allocates that axis after the record
+  seats it. A planned axis derives its opening corner from the source-lane
+  displacement; the corner
   at the other end of that axis belongs to its destination or transition family
   and keeps that family's radius.
 - **Related tests**: `tests/test_exit_turn_planner.py`,
@@ -1953,24 +1980,13 @@ through the record's draw accessors (`planned_offsets` in
   global convergence settlement.
 - **Helpers**: `classify_inter_section_family` reads each member's
   `RouteFamilyId` from the corridor plan. `build_member_geometry_execution`
-  visits members in scaffold order, calls only that family, materializes the candidate gap
-  slots once, and freezes `RouteMemberGeometryPlan` records. The convergence-owned
-  legs of the same systems are emitted as immutable context and carried through
-  those channel passes: a pass seats a channel on the rank it earns among every
-  stroke resident in the gap, and the freeze makes that rank permanent, so a rank
-  read from the candidates alone would be a different rank that no later pass can
-  correct. `_bundle_divergent_distinct_traverses` runs here for the same reason,
-  in the position it holds in the emission chain. Same-line coincidence and
-  bundle clearance are separate owners over those claims:
-  `_align_same_line_channels` seats a member on the claim of the carrier it
-  extends, keyed by route system and gap, while
-  `_allocate_bundle_around_claims` translates a whole bundle clear of the claims
-  it does not share, so neither can undo the other. Where the allocator's
-  bundle runs beside a stroke of its own line that is not its carrier (a
-  different source's run of the same line in the corridor), drawing rule 6
-  orders its seats: a column that lands every such member on that stroke comes
-  before a nearer one, so a line does not take a second lane by accident of the
-  gap's width.
+  visits members in scaffold order, calls only that family, and freezes
+  `RouteMemberGeometryPlan` records. A member drawn on its corridor record
+  stands on its seats, and declares the gap slot of each vertical run the
+  record seats; no pass between emission and the freeze moves a corridor run.
+  The convergence-owned legs of the same systems are emitted as immutable
+  context beside the candidates, so corner sizing and the corridor-cohort
+  compile read the whole population of every gap.
 - **Precondition**: The semantic scaffold, exit-turn and fan decisions,
   station offsets, layout coordinates, and any realised reservation bands for
   this routing pass are settled. No production member has been emitted.
@@ -1983,8 +1999,8 @@ through the record's draw accessors (`planned_offsets` in
   context.
 - **Invariants preserved**: The canonical family is decided once, at the
   corridor stage. Planned production copies the seed and does not call its
-  handler again. Declared gap channels remain exact; other seed geometry may
-  enter named global passes.
+  handler again. Declared gap channels remain exact; other seed geometry of a
+  route not drawn on its record may enter the post-emission corner passes.
   Convergence planning may construct candidates for members it owns. Final
   global settlement consumes non-convergence channels only from these frozen
   records. If one eligible member cannot produce a complete template, the
@@ -1995,11 +2011,7 @@ through the record's draw accessors (`planned_offsets` in
 - **Lifecycle:** invariant - `validate_member_geometry_emission` checks that
   the final planned paths retain the owned segment ranks, the exact points of
   every owned segment, and the exact coordinates of every frozen gap channel
-  after normalization. Fan-traverse coincidence and bundling anchor a
-  route-system-owned segment as they anchor a convergence-owned one, so
-  neither moves a coordinate the plan decided. Bypass nesting anchors only a
-  convergence-owned leg: a member-plan-owned leg it lifts fails this check
-  and aborts the render.
+  after the post-emission passes.
 
 ## Post-layout routing boundary: convergence planning
 
@@ -2008,43 +2020,13 @@ through the record's draw accessors (`planned_offsets` in
 - **Helpers**: `_route_edges` calls `build_convergence_plan_execution` after
   exit-turn planning and before member construction. Canonical inter-section
   templates provide the candidate trunk, approaches, joins, and continuation
-  geometry. Preliminary settlement publishes exact convergence claims to the
-  mutable member allocator. Before final route-system disposition,
-  `settle_global_convergence_execution` allocates preliminarily planned
-  convergence systems against frozen `RouteMemberGapChannel` records and
-  immutable prior convergence claims. Its channel sequence bounds a shared
-  corridor from both sides: `_pack_cotravelling_corridor_runs` holds runs that
-  co-travel one corridor at bundle pitch, `_settle_shared_trunk_channels` lanes
-  apart the ones that need clearance, and both read the separation from
-  `cotravelling_lane_clearance`, so a maximum and a minimum cannot disagree.
-  Two runs count as one bundle only on local evidence: one route system, one
-  travel direction, an overlapping span, a shared carrier junction or entry
-  port, and either one named inter-row gap or a separation already inside
-  `BUNDLE_TO_BUNDLE_CLEARANCE`. On a pass that compiles corridor cohorts the
-  compile states the same conflicts as relations on each trunk's scalar
-  request: a bundle-pitch equality to the nearest bundled member run, a
-  one-pitch separation from every same-direction distinct-line member run along
-  the trunk once one of them crowds it, and a forbidden interval around a
-  distinct line's turn-off leg across the trunk. A member run that is a lane of
-  the compile is related to the scalar as a variable, and every immutable
-  context claim drawn on the trunk's own run stands for the scalar rather than
-  an obstacle at its pre-grant coordinate, so the trunk and the members it is
-  coupled to solve in one component; a run no compile moves, or one outside
-  the `(region, orientation)` lane of the trunk's own context claims (for a
-  trunk with none, outside the one lane all its coupled runs share), stands
-  in the trunk's problem as a fixed obstacle at its compile-time coordinate,
-  even where its own component moves it. Where either side could give way the
-  members keep their coordinate and the scalar takes the grant. Where those relations
-  cover the conflict, the grant already sits where
-  `_pack_cotravelling_corridor_runs` and `_separate_distinct_cotravelling_trunks`
-  would seat it, so their re-seat is a no-op. The passes themselves do not know
-  about grants: where a relation does not cover a conflict they still move the
-  trunk, and `_assert_grants_survive_settlement` then fails the render closed
-  rather than drawing a trunk off its published grant. The relations tie a
-  trunk only to member runs; trunk-to-trunk packing and separation, which the
-  passes perform by counting already-seated trunks as neighbours, has no typed
-  relation, so a compiled round where it would move a granted trunk fails
-  closed.
+  geometry. Every member of a planned convergence is drawn on its corridor
+  record, so a plan's trunk, flank and landing coordinates are its members'
+  seats; a convergence with no member drawn on its record raises `SeamError`.
+  Preliminary and final settlement (`settle_preliminary_convergence_execution`,
+  `settle_global_convergence_execution`) move no coordinate: they reconcile
+  continuation ownership and landing handedness, and the final pass validates
+  feasibility against the frozen `RouteMemberGapChannel` records.
 - **Precondition**: The semantic route scaffold, exit-turn decisions, station
   offsets, layout coordinates, topology resolution, merge
   classification, and stable member family IDs are settled. Final global
@@ -2059,8 +2041,8 @@ through the record's draw accessors (`planned_offsets` in
   errors fail the invariant.
 - **Invariants preserved**: Planning does not move stations, ports, junctions,
   section boxes, or unrelated offsets. Templates consume plan-owned joins and
-  covered continuations during emission. Coincidence and normalization passes
-  may inspect but cannot move or replace plan-owned convergence geometry.
+  covered continuations during emission. The post-emission passes may inspect
+  but cannot move or replace plan-owned convergence geometry.
 - **Related tests**: `tests/test_convergence_planner.py`,
   `tests/test_merge_branch_trunk_invariant.py`, `tests/test_route_plan.py`, and
   the frozen hash-seed fixtures.
@@ -2174,10 +2156,10 @@ They are design evidence, not part of this specification.
   every run sharing the corridor ends inside it, and a box one of them merely
   passes bounds it for all of them. Region *selection* is unaffected: it asks
   which boundary a run occupies, not what that boundary has room for.
-  `reportho.metro`'s column 4/5 corridor is the case
-  `test_a_box_only_one_claims_run_ends_inside_bounds_the_whole_reservation` pins,
-  where a union would drop `report` from the measurement for all three of its
-  claims and measure the corridor to a box edge two of its runs are stopped by.
+  `test_a_reservation_lands_only_in_a_box_every_claim_ends_inside` pins the
+  intersection: a union would drop `report` from the measurement of three
+  claims only one of which ends inside it, and measure the corridor to a box
+  edge the other two are stopped by.
   The reduction is pinned by identity because a union can only remove blockers
   and therefore weakens the capacity bound.
 - **A corridor is bounded by the station its own runs launch from**: a
@@ -2190,9 +2172,7 @@ They are design evidence, not part of this specification.
   plan is free to occupy, and the width the boundary is asked for is the width
   that band needs. Without it the measurement reads the departed box's edge, a
   proxy that sits behind the launch station, and states a band the plan cannot
-  reach -- the mirror of the landing case above, and the reason
-  `_route_planned_bottom_exit_right_landings` can seat its traverse in the band
-  its own reservation realises instead of at a floor the ledger disagrees with.
+  reach -- the mirror of the landing case above.
   The set is the intersection over the reservation's claims, for the same reason
   `landing_section_ids` is. Settlement is unaffected by this blocker: an anchor
   stands on the side a translation holds still, so the ownership lemma below
@@ -2225,9 +2205,8 @@ They are design evidence, not part of this specification.
   `tests/fixtures/curve_invariant_repros/inter_row_corridor_overflow.mmd` records.
   Where they do compete, the demand is the stack in drawn order: each
   neighbouring pair contributes `cotravelling_lane_clearance`
-  (`layout/geometry.py`), which states in one place what
-  `_required_channel_clearance` asks of counter-running channels and
-  `_overlays_distinct_line` of co-travelling ones -- nothing between two tracks of
+  (`layout/geometry.py`), which states in one place what counter-running and
+  co-travelling channels owe each other -- nothing between two tracks of
   one line running together, `OFFSET_STEP` between distinct co-travelling lines, a
   turn radius between a line and its own return leg, `BUNDLE_TO_BUNDLE_CLEARANCE`
   between counter-running distinct lines -- and never less than the pair is
@@ -2426,7 +2405,7 @@ They are design evidence, not part of this specification.
   grant reads the same ones. It is the only pass that runs the corridor-cohort
   compiler, because only a ledger already settled to its minimum widths
   compiles without a spurious shortfall. Each claimed lane is solved inside
-  the band the corridor hold draws it in (`CorridorLaneRegion`: the claim's
+  the band its segment is drawn in (`CorridorLaneRegion`: the claim's
   reserved band, else the live gap band, widened to the lane's input
   coordinate); a band the solve's hard relations cannot meet is released,
   never reported as a shortfall. The plan it accepts is stored on that
@@ -2440,8 +2419,7 @@ They are design evidence, not part of this specification.
   observation routed without the grant; a grant observation that also
   publishes a requirement is an invariant failure. Otherwise the observation
   is the last routing pass replayed and seated by the accepted plan, whether
-  or not envelope settlement re-routed before it (a translation, or a
-  live-derived band the ledger changes at zero translation). It is drawn
+  or not envelope settlement re-routed before it on a translation. It is drawn
   whenever it accepted a plan and published no requirement, and the published
   plan is the ledger the last settlement consumed, projected through its
   translations, carrying the accepted record. An observation that accepted no
@@ -2481,27 +2459,20 @@ They are design evidence, not part of this specification.
   `centre_inter_column_channel` place a claimed channel inside that band rather
   than deriving one from the row or column edges, and a published band always
   holds a channel, so a claimed corridor cannot take the narrow-gap fallback.
-  Where a handler or normalisation pass sizes a channel from the boxes it has to
+  Where a handler sizes a channel from the boxes it has to
   hand -- `bypass_bottom_y`'s trunk depth, the L-shape and wrap clearance
-  floors, `_clamp_inter_row_band_top`'s stack limit -- that proxy is applied
+  floors -- that proxy is applied
   through the band (`held_in_reserved_band`) so the reservation's answer wins
   where the two disagree. A boundary whose claims intersect to nothing, and
   every gap the ledger never reached, keep the row- or column-edge derivation.
 - **A band bounds a corridor, it does not assign it a lane**: every claim
-  crossing one boundary realises the same band, so corridors placed in it
-  independently cannot see each other and two can settle less than one
-  `OFFSET_STEP` apart, which draws two distinct lines as a single two-tone
-  stripe. `_separate_fused_cotravelling_runs` closes the pass chain by
-  restoring the step across every corridor at once, moving a whole track (each
-  run of one line on one lane through one corridor) so a fused fan-out cannot
-  be split, and never moving a track a plan owns.
-  Plan-owned trunks take the same distinct-line pitch during global convergence
-  settlement, before member geometry and convergence geometry freeze.
-  Settlement packs a horizontal trunk lying on a member track one pitch to the
-  track's far (greater-coordinate) side. Where the trunk on the near side
-  crosses fewer legs, the member track takes that step itself at member
-  geometry instead, before it freezes, so the trunk keeps its trial lane and
-  settlement finds it already one pitch from the track.
+  crossing one boundary realises the same band, so the band alone cannot keep
+  the corridors in it apart. The lane is the corridor record's: before
+  routing it orders the runs sharing each corridor and seats them on blocks at
+  lane pitch, with the spacing each pair of neighbouring blocks owes, so two
+  distinct lines never settle less than one `OFFSET_STEP` apart and runs that
+  share a lane stay one block. Plan-owned trunks are runs of the record like
+  any other, so they take the same pitch.
   `check_no_fused_cotravelling_lines` is the final postcondition on every track,
   including a pair where both coordinates are immutable. Such a violation names
   its route system and exact owning plans, which identifies the construction
@@ -2511,50 +2482,16 @@ They are design evidence, not part of this specification.
   no silent pair outside this live contract.
 - **Containment is closed on the drawn geometry, not in the handlers**:
   `ReservedCorridors` answers "what is clear at this boundary", which is the
-  intersection of every claim crossing it. That cannot separate two corridors
-  crossing one boundary in opposite directions -- their intersection is narrower
-  than either, sometimes a single coordinate -- so a pass allocating several
-  corridors across one boundary at once (`_materialize_gap_slots`) keeps the raw
-  gap instead. Eight post-passes therefore position channels without reading the
-  ledger: `_separate_opposing_inter_row_trunks`, `_materialize_trunk_slots`,
-  `_spread_diagonal_bundles`, `_bundle_divergent_distinct_traverses`,
-  `_coincide_fanout_opening_descents`, `_stagger_convergent_distinct_lines`,
-  `_coincide_same_line_tracks`, `_materialize_gap_slots`.
-  `_hold_runs_in_corridor_clearance` closes the difference last instead, on the
-  routed geometry. **A leg the ledger claims is held inside its own claim's
-  realised band**, read through `ReservedCorridors.for_segment` by the claim's
+  intersection of every claim crossing it. A leg the ledger claims is read
+  through `ReservedCorridors.for_segment` by the claim's
   `(source, target, line_id, segment_rank)` identity, which is the same band the
   closing guard scores it against. Consuming the reservation rather than
   re-deriving one is the whole point of having allocated it: settlement widened
-  that boundary for this corridor over the corridor's own declared span, and a
-  band read back off live geometry can only ever confirm wherever the leg already
-  sits. A leg no claim names has no reservation to consume and keeps the gap
-  measurement (`gap_corridor_clearance_band`, which states the reservation's
-  arithmetic against live geometry), which is what the first routing pass -- the
-  one that publishes the ledger and has none to read -- runs on.
-  Bundles move rigidly and only into the space their gap-mates leave them, so no
-  move fuses two lines onto one stroke. How much room a pair needs is
-  `cotravelling_lane_clearance`, the same rule the ledger sizes boundaries by, so
-  a corridor is never denied a coordinate the ledger allocated it on a separation
-  the ledger did not charge for. A bundle every shift is denied retries with the
-  peers denying it as one rigid group: two corridors owed one boundary between
-  them are seated by the same widening and neither can reach it alone, and a
-  rigid move leaves every separation inside the group exactly as drawn.
+  that boundary for this corridor over the corridor's own declared span.
   Every realised gap claim is drawn inside the band its own reservation
   realises. `tests/test_reserved_claim_consumption.py` holds the whole corpus to
-  that invariant and pins the two claims accepted within tolerance by identity:
-  the `hic_reads` lane turning up into `scaffolding` in
-  `examples/genomeassembly.mmd` and in its organellar twin. Each is drawn 1.00px
-  past its inter-column channel's positive edge, inside the `COORD_TOLERANCE`
-  the bound allows. Their channel's lowest lane is a
-  planned exit turn's descent, standing 4px above the band floor, and the stack
-  seated from it takes 15px of the band's 18. That shortfall is a position rather
-  than a width -- the reservation's own `minimum_width` is met with 14px to spare
-  -- and settlement cannot pay it in any case: `SETTLEMENT_QUANTUM` is
-  `COORD_TOLERANCE`, `_settle_axis` acts only above it, and
-  `ReservationCoordinateTranslation` refuses an amount that small, so the least
-  translation this stage can express is 2px and a 1px deficit is below the
-  resolution the ledger works at.
+  that invariant, with no claim accepted within tolerance
+  (`WITHIN_TOLERANCE_OVERHANGS` is empty).
   A merge feeding a TOP or BOTTOM entry port is seated on the vertical lead-in
   that port receives (`_merge_junction_position`). This puts its feeders in the
   row corridor they claim and the merged trunk in the column the port's own
@@ -2568,13 +2505,11 @@ They are design evidence, not part of this specification.
   where the hop does, and the plan falls back to `OUTGOING_CONTINUATION` with its
   trunk disagreeing with its own landings.
   **A corridor shared with an unowned member is one system construction.** A
-  same-line member landing on the plan's entry port is grouped by
-  `_convergent_port_groups`; `_coincide_same_line_tracks` uses the planned
-  channel as its fixed reference and seats the unowned approach onto it. The
-  member-geometry planner freezes that approach's materialized gap channel.
-  Final convergence settlement consumes the frozen channel as an allocation
-  input instead of trial-routing the member and
-  rejecting a collision that the production coincidence pass removes. A member
+  same-line member landing on the plan's entry port is a run of the same
+  corridor in the record, which seats it on the planned channel's block. The
+  member-geometry planner freezes that approach's gap channel, and final
+  convergence settlement consumes the frozen channel instead of
+  trial-routing the member. A member
   with a genuinely separate corridor remains separate rather than being
   inferred from overlap.
   **A plan claims the segments its axis describes, and no more.** A trunk axis
@@ -2582,17 +2517,13 @@ They are design evidence, not part of this specification.
   the port, and a zero-length flank must not be matched as a run: doing so claims
   every leg passing through the corner it states -- here the
   horizontal runway -- and through `convergence_owns_segment_boundary` the
-  feeder's opening descent before it. That takes the descent out of
-  `_divergent_source_groups`, the pass that fuses each line's descents at one
-  source onto the column its bundle occupies there, and the feeder stood one lane
-  off its own colour: three doubled strokes over 40-60px, each overlapping a
-  neighbouring line's lane. The corner itself stays owned by the boundary rule
+  feeder's opening descent before it, a leg the corridor record seats with
+  its bundle. The corner itself stays owned by the boundary rule
   around the trunk's own run, so only coordinates the axis never stated are
   handed back. For the same reason the landing states **no**
-  opening turn where a bundle outside the convergence seats its column
-  (`_bundled_sibling_owns_opening_column`): `_divergent_source_groups` draws its
-  reference from the bundled members, and a lone feeder's own handler column is
-  not the plan's to freeze.
+  opening turn where a bundle outside the convergence seats its column: the
+  record seats that column with the bundle, and a lone feeder's own handler
+  column is not the plan's to freeze.
   **The convergence family states its own geometry.** No declined convergence
   verdict reaches emission as an alternate path: a
   `ConvergenceConflictKind` is not a registered compatibility reason. Three of
@@ -2625,36 +2556,20 @@ They are design evidence, not part of this specification.
   absent-axis signal selects the outgoing continuation as trunk. Sites that
   require a shared terminal axis convert the signal to a descriptive construction
   error.
-  Every decision the passes below **can** make they do make, and from the pair
-  rather than from whichever run arrived last: laning only the arrival leaves
-  one line's outward and return legs on one column whenever the arrival has no
-  reachable lane, so a resident with the runway gives way instead. This stage's
-  part is to charge for the result and nothing
-  more. `_settle_shared_trunk_channels` lanes the runs of one route system's
-  trunks. Each convergence plan reads its trunk geometry off a trial route taken
-  with no knowledge of its siblings, so two plans of one system whose trunks take
-  the same channel derive the same coordinate and each believes the channel is its
-  own; the system assigns the lanes, by `cotravelling_lane_clearance` -- a full
-  turn radius between a line and its own return leg, and nothing between two runs
-  going the same way, which stay one fused stroke. Both channels a trunk shares
-  are laned by that rule: the one its central run travels, and the one its flanks
-  turn out into.
-  Three properties of that decision matter here.
-  It publishes **no demand of its own**. A lane is a drawn stroke, so the boundary
-  carrying it is charged for it exactly as every other stroke is: the second lane
-  is a run in the row gap, `_peer_widths` reads it, and `minimum_width` states the
-  pair. `test_a_boundary_is_charged_for_the_unfiled_leg_drawn_in_it` asserts that
+  This stage charges for the seats the corridor record states and nothing
+  more. Two trunks of one route system that take the same channel are runs of
+  one corridor in the record, which orders them and seats each on its own
+  block; each convergence plan reads its trunk's coordinate from its members'
+  seats. A lane is a drawn stroke, so the boundary carrying it is charged for
+  it exactly as every other stroke is: `_peer_widths` reads it and
+  `minimum_width` states the pair.
+  `test_a_boundary_is_charged_for_the_unfiled_leg_drawn_in_it` asserts that
   the reservation's peer width equals the lane separation, its minimum width is
   the sum of all clearance terms, and the realised gap meets that minimum.
   `BoundaryClearanceDemand` is for a boundary owed clearance by something that
-  is *not* a drawn run, so it is the wrong vocabulary for a lane and is not used.
-  It is taken on the **first** routing pass, so this stage realises a demand
-  against a plan that already exists. `_assert_settlement_decisions_frozen` is
-  therefore unmodified and holds: disposition, membership, lane order and frame
-  are identical either side of the sweep. Lanes are measured from the trunk that
-  arrived first rather than from a boundary edge, so widening the boundary moves
-  neither of them, which is what makes the separation invariant under allocation
-  instead of growing at half the widening rate.
+  is *not* a drawn run, so it is the wrong vocabulary for a lane and is not
+  used. `_assert_settlement_decisions_frozen` holds: disposition, membership,
+  lane order and frame are identical either side of the sweep.
   Two corridors that compete at one boundary are not a source of residue either,
   whether they are confined there or nested against one another: `peer_width`
   states the room they take together, so settlement widens the boundary for both.

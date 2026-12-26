@@ -12,6 +12,7 @@ import nf_metro.layout.fan_plans as fan_plans
 import nf_metro.layout.lane_plan as lane_plan
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
     INTER_ROW_EDGE_CLEARANCE,
     SECTION_Y_PADDING,
     X_SPACING,
@@ -2781,6 +2782,15 @@ def test_an_undeclared_fan_gap_leg_is_named_by_the_gap_channel_check() -> None:
         for route in observation.routes
         if route.fan_route_emitter and route.line_id == "upper"
     )
+    drop = next(
+        route
+        for route in observation.routes
+        if route.fan_route_emitter and route.line_id == "lower"
+    )
+    climb_x = climb.points[3][0]
+    assert climb.points[2][0] == climb_x
+    assert drop.points[2][0] == drop.points[3][0]
+    assert abs(drop.points[3][0] - climb_x) >= BUNDLE_TO_BUNDLE_CLEARANCE
     replay = RoutedPath(
         climb.edge, climb.line_id, list(climb.points), is_inter_section=True
     )
@@ -2789,7 +2799,7 @@ def test_an_undeclared_fan_gap_leg_is_named_by_the_gap_channel_check() -> None:
     assert [violation.message() for violation in undeclared] == [
         "undeclared gap channel: line 'upper' "
         "(__junction_source__exit_bottom->upper_target__entry_right) "
-        "runs up at x=214.0 "
+        f"runs up at x={climb_x:.1f} "
         "in gap (cols 0,1) with no declared GapSlot"
     ]
 

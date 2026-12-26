@@ -91,6 +91,7 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     SETTLEMENT_QUANTUM,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.geometry import (
     measured_distance,
     section_bbox_span,
@@ -449,6 +450,71 @@ COLUMN_AXIS = SettlementAxisGeometry(
 """Column settlement: boundaries between grid columns, translating x."""
 
 
+def widen_gaps_for_seats(graph: MetroGraph) -> None:
+    """Widen each gap by what the corridor record's seat groups are short of
+    in it (:func:`~nf_metro.layout.corridor_order.gap_need`), so that every
+    group has a layout before anything is placed or routed.
+
+    Rows, then columns, each boundary once in grid order.  A widening moves
+    whole sections along its own axis, so the boxes and pin lanes it carries
+    move by its amount and no others move: it changes no limit an earlier
+    boundary of its axis was measured on and, across the axes, only
+    lengthens the offsets a group's joins are owed over.
+
+    A title takes as many lines as fit under what stands above it, so it
+    wraps into a gap that widens.  A gap that is short is therefore widened by
+    what it is short of with every title fully wrapped.
+    """
+    from nf_metro.layout.corridor_membership import (
+        box_across,
+        boxes_of,
+        header_box_id,
+    )
+    from nf_metro.layout.corridor_order import gap_need
+    from nf_metro.layout.phases.junctions import junction_carrier, reanchor_junctions
+
+    record = corridor_record_of(graph)
+    if record is None:
+        return
+    boxes, lanes = dict(record.stage.boxes), dict(record.stage.lanes)
+    wrapped = dict(boxes_of(graph, full_wrap=True))
+    for axis, name in ((ROW_AXIS, "y"), (COLUMN_AXIS, "x")):
+        near, far = (0, 2) if name == "x" else (1, 3)
+        last = max(map(axis.start_index, graph.sections.values()), default=0)
+        for boundary in range(1, last + 1):
+            ownership = translation_ownership(graph, axis, boundary)
+            moved = set(ownership.moved_section_ids)
+
+            def after(ref: str, name: str = name, moved: set[str] = moved) -> bool:
+                node = ref.removesuffix(header_box_id(""))
+                if node in graph.junctions:
+                    return junction_carrier(graph, node, name) in moved
+                station = graph.stations.get(node)
+                return (node if station is None else station.section_id) in moved
+
+            if not quantised_allocation(
+                gap_need(record.seats, boxes, lanes, name, after)
+            ):
+                continue
+            amount = quantised_allocation(
+                max(
+                    gap_need(record.seats, placed, lanes, name, after)
+                    for placed in (boxes, wrapped)
+                )
+            )
+            apply_translation(graph, axis, ownership, amount)
+            for placed in (boxes, wrapped):
+                for key in filter(after, placed):
+                    box = placed[key]
+                    placed[key] = box_across(
+                        box, near, far, box[near] + amount, box[far] + amount
+                    )
+            for pin in lanes:
+                if pin[2] == name and after(pin[0]):
+                    lanes[pin] += amount
+    reanchor_junctions(graph)
+
+
 def _row_region(reservation: RouteReservation) -> RowGapRegion:
     assert isinstance(reservation.region, RowGapRegion)
     return reservation.region
@@ -579,6 +645,12 @@ def _settle_axis(
             deficit = -realised.capacity_slack
             if deficit <= COORD_TOLERANCE:
                 continue
+            if reservation.record_legs:
+                raise PhaseInvariantError(
+                    f"{reservation.description} is short by {deficit:g}: the "
+                    "corridor stage widens every gap for the record's seats, "
+                    "so settlement owes a record claim nothing"
+                )
             claims.append((deficit, reservation, realised.negative_blocker_ids))
         demand = _clearance_at(graph, axis, clearance).get(boundary)
         widest_claim = max(claims, key=lambda item: item[0], default=None)

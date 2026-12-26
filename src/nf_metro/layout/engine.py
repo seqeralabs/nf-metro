@@ -330,8 +330,7 @@ def _far_side_wrap_left_clearances(graph: MetroGraph) -> dict[str, float]:
     """Left clearance each section needs for an around-below far-side LEFT entry.
 
     Such a section is fed by a bundle that rises in a channel a bundle-width plus
-    a curve radius left of its box (see
-    ``_route_left_exit_around_below_left_entry``).  Reserving that width as extra
+    a curve radius left of its box.  Reserving that width as extra
     left extent lets the Stage 1.5 overshoot adjustment keep the wrap clear of
     the canvas edge.  ``EDGE_TO_BUNDLE_CLEARANCE`` bounds the ascent channel's own
     edge clearance, so the sum is a safe upper bound on the wrap's reach.
@@ -479,26 +478,11 @@ def compute_layout(
             _run_after_final_checkpoint(graph, section_y_gap, section_y_padding)
 
         if validate and graph._final_route_guards_deferred:
-            from nf_metro.layout.fan_plans import FanRouteInvariantError
-            from nf_metro.layout.routing.convergences import ConvergenceInvariantError
-            from nf_metro.layout.routing.corridor_cohort_integration import (
-                CorridorCohortCompilationError,
-            )
-            from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-            from nf_metro.layout.routing.invariants import CurveInvariantError
-            from nf_metro.render.section_header import SectionHeaderClashError
-            from nf_metro.render.svg import build_render_plan
+            from nf_metro.render.svg import ROUTING_ABORTS, build_render_plan
 
             try:
                 build_render_plan(graph, validation_theme or resolve_theme(graph))
-            except (
-                CurveInvariantError,
-                FanRouteInvariantError,
-                ConvergenceInvariantError,
-                CorridorCohortCompilationError,
-                ExitTurnInvariantError,
-                SectionHeaderClashError,
-            ) as exc:
+            except ROUTING_ABORTS as exc:
                 raise SettledRouteValidationError(str(exc)) from exc
             finally:
                 graph._final_route_guards_deferred = False

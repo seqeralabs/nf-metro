@@ -162,22 +162,9 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 
 def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
     from nf_metro.layout.fan_plans import FanRouteInvariantError
-    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     return {
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
-            RuntimeError,
-            "member geometry plan route-member-geometry|",
-        ),
-        "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
-            ConvergenceInvariantError,
-            "convergence system route-system|",
-        ),
-        "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-            ExitTurnInvariantError,
-            "exit-turn plan exit-turn-plan|",
-        ),
         "tests/data/hash_seed_determinism/fan_boundary_drift_report.mmd": (
             FanRouteInvariantError,
             "planned fan fan-plan|",
@@ -187,6 +174,10 @@ def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
             "exit-turn plan exit-turn-plan|",
         ),
         "tests/data/rail_witnesses/rail_section_on_fold_column.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+        "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
             ExitTurnInvariantError,
             "exit-turn plan exit-turn-plan|",
         ),
@@ -200,39 +191,16 @@ PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
 
 def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], str]]:
     from nf_metro.layout.fan_plans import FanRouteInvariantError
-    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     fan = (FanRouteInvariantError, "planned fan fan-plan|")
-    member = (RuntimeError, "member geometry plan route-member-geometry|")
     exit_turn = (ExitTurnInvariantError, "exit-turn plan exit-turn-plan|")
     topologies = "examples/topologies"
-    multiline = f"{topologies}/bottom_exit_stacked_right_entry_multiline_branch.mmd"
     return {
-        (f"{topologies}/bottom_entry_fan_side_targets.mmd", "leaf:ingest"): fan,
-        (multiline, "leaf:source"): fan,
-        (f"{topologies}/merge_bottom_row_bypass.mmd", "leaf:src_fanA"): (
-            ConvergenceInvariantError,
-            "convergence system route-system|",
-        ),
-        (f"{topologies}/multi_frame_exit_lane_settlement.mmd", "leaf:vertical_up"): (
-            fan
-        ),
-        (f"{topologies}/stacked_multiline_left_exit_drop.mmd", "leaf:source"): fan,
-        (f"{topologies}/stacked_split_left_entry_drop.mmd", "leaf:source"): fan,
-        (f"{topologies}/tb_bottom_exit_bundle_jog.mmd", "leaf:up"): fan,
         (f"{topologies}/tb_right_entry_stack.mmd", "leaf:upper"): fan,
-        (f"{topologies}/bottom_exit_stacked_right_entry_fan.mmd", "m0"): fan,
-        (multiline, "r180"): fan,
-        (multiline, "r270"): member,
-        (multiline, "m0"): fan,
-        (multiline, "m90"): member,
-        (multiline, "m180"): fan,
         (f"{topologies}/bt_perp_left_entry_right_exit.mmd", "r180"): fan,
-        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "r270"): exit_turn,
-        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "m90"): exit_turn,
-        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): fan,
-        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): fan,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): exit_turn,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): exit_turn,
     }
 
 
@@ -484,16 +452,6 @@ def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     )
 
 
-# tests/data/canvas_placement/f8404507.mmd's render abort.
-RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
-    "#2094",
-    reason="the right-entry wraps into sec2__entry_right pick their descent "
-    "channels from each source bundle's fan rank, not the entry's planned "
-    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
-    "with it",
-)
-
-
 # Fixtures whose render aborts on a tracked curve defect, keyed by path from the
 # repo root; test_known_curve_aborts.py pins each abort.
 CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
@@ -511,48 +469,15 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
-        known_curve_abort(
-            "#2124",
-            "#2148",
-            "#2125",
-            "#2127",
-            reason="sec0's RL TOP exit seats its lines in LR order; sec2's "
-            "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
-            "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
-            "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
-        )
-    ),
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
         pytest.mark.xfail(
             raises=_exit_turn_error(),
             strict=True,
-            reason="the exit-turn planner reads the record, and planned differs "
-            "from drawn at the straight continuation: straight continuation "
-            "changed source lane at sec0's TOP exit, ahead of two curve defects",
-        )
-    ),
-    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
-        known_curve_abort(
-            "#2149",
-            "#2155",
-            reason="__junction_sec2__exit_bottom's LEFT-entry corner into sec3 "
-            "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
-            "overlay on one descent channel; l3's turn into "
-            "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
+            reason="#2148: the exit-turn planner's plan for sec0's RL TOP exit "
+            "differs from the drawn turn, ahead of the curve defects #2124, "
+            "#2125 and #2127 its drawing shows",
         )
     ),
 }
-
-
-# Fixtures whose routing aborts before any render, keyed by path from the repo
-# root: bypass nesting lifts a leg its member geometry plan owns, so
-# validate_member_geometry_emission rejects the second owner of that coordinate
-# test_route_plan.py pins each abort.
-ROUTE_EMISSION_ABORT_FIXTURES = frozenset(
-    {
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
-    }
-)
 
 
 def is_curve_abort_fixture(path: Path) -> bool:

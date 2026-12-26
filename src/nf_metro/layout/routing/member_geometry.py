@@ -7,7 +7,6 @@ import math
 import operator
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
 from types import MappingProxyType
@@ -16,21 +15,13 @@ from typing import TYPE_CHECKING, TypeVar
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    EDGE_TO_BUNDLE_CLEARANCE,
 )
 from nf_metro.layout.geometry import (
-    cotravelling_lane_clearance,
     grid_spans_overlap,
     lane_delta,
     measured_distance,
     section_column_span,
     section_row_span,
-    spans_share_corridor,
-)
-from nf_metro.layout.lane_plan import recorded_lane_plan
-from nf_metro.layout.pass_metrics import (
-    active_curve_radius,
-    min_corridor_y_overlap,
 )
 from nf_metro.layout.route_plan import (
     ConvergenceDisposition,
@@ -49,7 +40,6 @@ from nf_metro.layout.route_plan import (
 )
 from nf_metro.layout.route_reservations import ColumnGapRegion, RowGapRegion
 from nf_metro.layout.routing.common import (
-    NO_LANDING_ORDERS,
     Direction,
     GapSlot,
     OffsetRegime,
@@ -57,8 +47,6 @@ from nf_metro.layout.routing.common import (
     SourceTurnout,
     _points_coincide,
     apply_route_offsets,
-    column_gap_edges,
-    convergence_owns_segment_boundary,
     feasible_same_destination_approach_proposals,
     iter_plannable_short_same_destination_bundles,
     right_normal_axis_sign,
@@ -89,49 +77,27 @@ from nf_metro.layout.routing.corridor_cohort_integration import (
 )
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import (
-    _build_inter_facts,
     _route_inter_section,
-    packed_cell_handoff_carrier,
 )
 from nf_metro.layout.routing.invariants import concentric_corner_fans
 from nf_metro.layout.routing.landing_deal import (
     LandingDeals,
     bundle_landing_deals,
-    landing_orders_of,
 )
 from nf_metro.layout.routing.normalize import (
     CrossEdgeNesting,
-    _align_merge_fed_confluence_to_band,
-    _bundle_divergent_distinct_traverses,
-    _bundle_same_destination_tails,
-    _coincide_fanout_opening_descents,
-    _coincide_same_line_fanout_traverses,
-    _coincide_same_line_tracks,
-    _hold_runs_in_corridor_clearance,
     _locate_slot_channel_with_slot,
-    _materialize_gap_slots,
-    _materialize_trunk_slots,
     _reanchor_concentric_corner_fans,
-    _reconcile_port_peeloff_risers,
     _reseat_concentric_flanking,
-    _segment_claim_band,
     _segment_corridor_band,
-    _separate_fused_cotravelling_runs,
-    _separate_opposing_inter_row_trunks,
-    _set_vchannel_x,
-    _settle_entry_wrap_leadouts,
-    _settle_same_destination_approach_bundles,
     _size_concentric_cohorts,
-    _stagger_convergent_distinct_lines,
     _unify_coincident_corner_radii,
-    _VChannel,
     semantic_end_corners,
 )
 from nf_metro.layout.routing.orientation import direction_axis
 from nf_metro.layout.routing.perp import _perp_entry_crossing_x
 from nf_metro.layout.routing.reserved_bands import (
     ReservedBand,
-    bundle_travel,
     resolved_band,
 )
 from nf_metro.layout.settlement_demand import (
@@ -158,23 +124,6 @@ class MemberGeometryDeclinedError(RuntimeError):
 
 
 _IdT = TypeVar("_IdT")
-_IndexedItem = TypeVar("_IndexedItem")
-_SystemGapKey = tuple[RouteSystemId, tuple[int, int | None]]
-
-
-@dataclass(frozen=True, slots=True)
-class PreliminaryGapChannelClaim:
-    """A convergence-owned leg that member allocation must account for."""
-
-    system_id: RouteSystemId
-    coordinate: float
-    y_lo: float
-    y_hi: float
-    down: bool
-    gap: tuple[int, int | None]
-    line_ids: frozenset[str]
-    source_junction_ids: frozenset[str] = frozenset()
-    connector_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +133,6 @@ class _MemberCandidate:
     system_id: RouteSystemId
     carrier_id: str
     connector_ids: tuple[ConnectorId, ...]
-    packed_cell_handoff: tuple[ResolvedEdge, float, bool] | None = None
 
 
 def _member_candidate_identity(
@@ -198,49 +146,12 @@ def _member_candidate_identity(
 
 
 @dataclass(frozen=True, slots=True)
-class _MaterializedChannel:
-    candidate: _MemberCandidate
-    channel: _VChannel
-    slot: GapSlot
-
-    @property
-    def gap(self) -> tuple[int, int | None]:
-        return self.slot.gap_lo_col, self.slot.row
-
-    @property
-    def key(self) -> tuple[RouteSystemId, ResolvedEdge, int]:
-        route = self.candidate.route
-        return (
-            self.candidate.system_id,
-            route_resolved_edge(route),
-            self.channel.idx,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class _ChannelBounds:
-    gap_lo: float
-    gap_hi: float
-    lo: float
-    hi: float
-    band: ReservedBand | None
-
-
-@dataclass(frozen=True, slots=True)
 class _SourceTurnoutCandidate:
     route: RoutedPath
     incoming: RoutedPath
     continuing: RoutedPath | None
     incoming_direction: Direction
     outgoing_direction: Direction
-
-
-def _eligible_preliminary_gap_claims(
-    claims: tuple[PreliminaryGapChannelClaim, ...],
-    failure_reasons: Mapping[RouteSystemId, str],
-) -> tuple[PreliminaryGapChannelClaim, ...]:
-    """Drop convergence claims whose member system cannot own geometry."""
-    return tuple(claim for claim in claims if claim.system_id not in failure_reasons)
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +200,12 @@ class MemberGeometryExecution:
         route.curve_radii = None if radii is None else list(radii)
         route.concentric_corner_offsets_by_segment = dict(offsets)
         route.concentric_corner_bases_by_segment = dict(bases)
+
+    def frozen_curve_radii(self, edge: Edge | ResolvedEdge) -> tuple[float, ...] | None:
+        """The corner radii the freeze gave *edge*'s route, or ``None`` when
+        the freeze stated none."""
+        template = self._semantic_corner_templates.get(resolved_edge_of(edge))
+        return None if template is None else template[0]
 
 
 def empty_member_geometry_execution() -> MemberGeometryExecution:
@@ -408,8 +325,11 @@ def _corridor_cohort_targets(
     already targeted.
 
     Each lands where *landing_deals* decided its port's line lands, else at
-    the port's own lane.
+    the port's own lane.  A route drawn on its corridor record is fixed: the
+    record owns its seats.
     """
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     selected: dict[tuple[str, tuple[str, str, str]], CorridorCohortTarget] = {}
 
     def add(population: Sequence[_MemberCandidate], *, mutable: bool) -> None:
@@ -419,7 +339,8 @@ def _corridor_cohort_targets(
                 candidate,
                 scaffold,
                 ctx,
-                mutable=mutable,
+                mutable=mutable
+                and not drawn_on_record(ctx, route_resolved_edge(candidate.route)),
             )
             key = target.member_id, target.edge_key
             existing = seen.get(key)
@@ -794,58 +715,14 @@ def _corridor_cohort_aperture_requirements(
     )
 
 
-@contextmanager
-def _lending_segment_ownership(
-    lent: Iterable[tuple[RoutedPath, Iterable[int]]],
-) -> Iterator[None]:
-    """Each route owning its segment ranks plus the ranks lent to it, for the
-    duration of the block; its own ranks are restored on exit."""
-    held: dict[int, tuple[RoutedPath, tuple[int, ...]]] = {}
-    try:
-        for route, ranks in lent:
-            held.setdefault(id(route), (route, route.route_system_owned_segment_ranks))
-            route.route_system_owned_segment_ranks = tuple(
-                sorted({*route.route_system_owned_segment_ranks, *ranks})
-            )
-        yield
-    finally:
-        for route, ranks in held.values():
-            route.route_system_owned_segment_ranks = ranks
-
-
 def _post_emission_seated_snapshot(
     targets: Sequence[CorridorCohortTarget],
     population: Sequence[RoutedPath],
-    ctx: _RoutingCtx,
-    *,
-    scalar_requests: Sequence[CorridorScalarRequest],
-    complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
-    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
 ) -> tuple[
     tuple[CorridorCohortTarget, ...], tuple[RoutedPath, ...], dict[int, RoutedPath]
 ]:
-    """Copies of *targets* and *population* seated by the post-emission rules.
-
-    Over the distinct target copies in target order, :func:`_materialize_trunk_slots`
-    restacks the trunk bands, :func:`_reconcile_port_peeloff_risers` re-seats
-    the peel-off risers, and :func:`_coincide_same_line_fanout_traverses` and
-    :func:`_bundle_divergent_distinct_traverses` fuse and nest the fan-out
-    traverses.  Over every copy, :func:`_separate_fused_cotravelling_runs`,
-    :func:`_align_merge_fed_confluence_to_band` and
-    :func:`_hold_runs_in_corridor_clearance` then settle the corridor runs.
-    That is the order those passes run after emission, so the compile reads
-    the coordinates they draw and no live route moves.  The snapshot
-    predicts those passes from their input; it is not a fixpoint of them.
-
-    After emission those passes read the segments the freeze owns as fixed,
-    so the restack, the traverse passes and the confluence alignment run with
-    each mutable target's copy owning the ranks the freeze will own.  An
-    immutable target's copy is re-seated as cohort context only: neither
-    :func:`_prepare_patches` nor the corner sizer ever patches or sizes an
-    immutable route.  Such a copy, and every route a scalar request's control
-    recipe names, anchors the restack and the traverse passes, owning every
-    rank: a recipe-named route's grant, not those rules, decides where it is
-    drawn.
+    """Copies of *targets* and *population*, as emission draws them: every
+    corridor run already sits on its seat, so no later pass moves one.
 
     Returns the targets on their copies, the copied population, and each
     copy's live route keyed by the copy's id.
@@ -857,89 +734,6 @@ def _post_emission_seated_snapshot(
     copies = {
         route_id: _corner_sizing_copy(route) for route_id, route in live_by_id.items()
     }
-    target_copies = list(
-        {id(target.route): copies[id(target.route)] for target in targets}.values()
-    )
-    copy_by_member = {
-        (target.member_id, target.edge_key): copies[id(target.route)]
-        for target in targets
-    }
-    recipe_named = {
-        id(route)
-        for request in scalar_requests
-        if (recipe := request.control_recipe) is not None
-        for key in (
-            *((point.member_id, point.edge_key) for point in recipe.controlled_points),
-            *((point.member_id, point.edge_key) for point in recipe.fixed_points),
-        )
-        if (route := copy_by_member.get(key)) is not None
-    }
-    anchors = recipe_named | {
-        id(copies[id(target.route)]) for target in targets if not target.mutable
-    }
-    anchor_copies = [route for route in target_copies if id(route) in anchors]
-
-    def freeze_ownership(
-        whole_routes: Sequence[RoutedPath],
-    ) -> AbstractContextManager[None]:
-        return _lending_segment_ownership(
-            (
-                *(
-                    (
-                        copies[id(target.route)],
-                        _freeze_owned_segment_ranks(
-                            copies[id(target.route)],
-                            ctx.graph,
-                            owns_complete_path=target.system_id
-                            in complete_path_system_ids,
-                        ),
-                    )
-                    for target in targets
-                    if target.mutable
-                ),
-                *((route, range(len(route.points) - 1)) for route in whole_routes),
-            )
-        )
-
-    with freeze_ownership(anchor_copies):
-        _materialize_trunk_slots(target_copies, ctx, fixed_route_ids=frozenset(anchors))
-    _reconcile_port_peeloff_risers(target_copies, ctx, landing_orders)
-    with freeze_ownership(anchor_copies):
-        _coincide_same_line_fanout_traverses(target_copies, ctx)
-        _bundle_divergent_distinct_traverses(target_copies, ctx)
-    anchored = set(recipe_named)
-    seated = list(copies.values())
-    # The trunk-slot restack is drawn before the hold, so the hold's move on a
-    # copy that a restack over every copy would move is not the drawn one;
-    # that restack runs on scratch copies only, to find those routes, which
-    # are then fixed where they stand.
-    scratch = {id(route): _corner_sizing_copy(route) for route in seated}
-    _materialize_trunk_slots(
-        list(scratch.values()),
-        ctx,
-        fixed_route_ids=frozenset(id(scratch[route_id]) for route_id in anchored),
-    )
-    anchored |= {
-        id(route) for route in seated if scratch[id(route)].points != route.points
-    }
-    fixed_segment_keys = frozenset(
-        (id(route), rank)
-        for route in seated
-        if id(route) in anchored
-        for rank in range(len(route.points) - 1)
-    )
-    # A scalar request's grant is drawn, so a lane the separation moved would
-    # reach the render.
-    if not scalar_requests:
-        _separate_fused_cotravelling_runs(
-            seated,
-            ctx,
-            station_offsets=ctx.station_offsets,
-            fixed_segment_keys=fixed_segment_keys,
-        )
-    with freeze_ownership(()):
-        _align_merge_fed_confluence_to_band(seated, ctx, landing_orders)
-    _hold_runs_in_corridor_clearance(seated, ctx, fixed_segment_keys=fixed_segment_keys)
     return (
         tuple(replace(target, route=copies[id(target.route)]) for target in targets),
         tuple(copies[id(route)] for route in population),
@@ -950,13 +744,12 @@ def _post_emission_seated_snapshot(
 def _corridor_lane_region(
     ctx: _RoutingCtx, route: RoutedPath, rank: int, axis: int
 ) -> tuple[float | None, float | None] | None:
-    """The corridor extent segment *rank* of *route* is drawn in, as the
-    corridor hold reads it (:func:`_segment_corridor_band`), widened to hold
-    the segment's input coordinate.
+    """The corridor extent segment *rank* of *route* is drawn in
+    (:func:`_segment_corridor_band`), widened to hold the segment's input
+    coordinate, which can stand outside its band.
 
-    The hold can leave a lane outside its band, and the solve must not ask for
-    a seat the hold cannot draw.  An unbounded side is ``None``; an inverted
-    band bounds nothing, since the hold then moves nothing.
+    An unbounded side is ``None``; an inverted band bounds nothing, since no
+    coordinate stands inside it.
     """
     coordinate = route.points[rank][axis]
     band = _segment_corridor_band(ctx, route, rank, axis, coordinate)
@@ -974,10 +767,7 @@ def _compile_corridor_cohorts(
     ctx: _RoutingCtx,
     *,
     allow_clearance_requirements: bool,
-    additional_targets: Sequence[CorridorCohortTarget] = (),
-    scalar_requests: Sequence[CorridorScalarRequest] = (),
     sizing_population: Sequence[RoutedPath] = (),
-    complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
     landing_deals: LandingDeals = MappingProxyType({}),
 ) -> tuple[
     CorridorCohortPlan | None,
@@ -993,21 +783,15 @@ def _compile_corridor_cohorts(
         ctx,
         landing_deals,
     )
-    targets = (*member_targets, *additional_targets)
+    targets = member_targets
     seated_targets, seated_population, live_by_copy_id = _post_emission_seated_snapshot(
-        targets,
-        sizing_population,
-        ctx,
-        scalar_requests=scalar_requests,
-        complete_path_system_ids=complete_path_system_ids,
-        landing_orders=landing_orders_of(landing_deals),
+        targets, sizing_population
     )
     candidate_route_ids = {id(candidate.route) for candidate in candidates}
     try:
         cohort_plan = compile_corridor_cohort_plan(
             ledger,
             seated_targets,
-            scalar_requests=scalar_requests,
             corner_sizer=partial(
                 _size_patched_corners,
                 seated_population,
@@ -1035,7 +819,7 @@ def _compile_corridor_cohorts(
                 ctx.graph,
                 ledger,
                 targets,
-                scalar_requests,
+                (),
                 error,
             ),
         )
@@ -1343,9 +1127,8 @@ def _corridor_hold_shift(
 ) -> float:
     """How far a ladder must travel to stand inside its members' corridors.
 
-    The general corridor hold runs over this population moments earlier and
-    declines a planned turn (:func:`planner_owns_segment`), so the ladder's
-    origin is the only point at which the clearance can be applied.
+    A planned turn stands where its ladder's origin puts it, so the origin is
+    the only point at which the clearance can be applied.
 
     The ladder travels rigidly, so one shift has to satisfy every member.
     Where none does, the corridors it crosses are sized for fewer lanes than
@@ -1369,7 +1152,10 @@ def _settled_exit_turns(
     ctx: _RoutingCtx,
     pending_plan_ids: frozenset[ExitTurnPlanId],
 ) -> Mapping[tuple[str, str, str], SettledExitTurn]:
-    """Read deferred source turns from the jointly seated route population."""
+    """Read deferred source turns from the jointly seated route population.
+
+    A route drawn on its corridor record holds its seat: its turn settles
+    where it was drawn, and no ladder moves it."""
     if ctx.exit_turns is None or not pending_plan_ids:
         return MappingProxyType({})
     candidates: list[_SettledTurnCandidate] = []
@@ -1422,6 +1208,21 @@ def _settled_exit_turns(
                 validate_corner_radii=EmissionRole.TERMINAL in assignment.roles,
             )
         )
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
+    settled: dict[tuple[str, str, str], SettledExitTurn] = {}
+    for candidate in candidates:
+        if drawn_on_record(ctx, candidate.edge_key):
+            settled[candidate.edge_key] = SettledExitTurn(
+                candidate.run_direction,
+                candidate.turn_direction,
+                candidate.launch_coordinate,
+                abs(candidate.axis_coordinate - candidate.launch_coordinate),
+                candidate.axis_coordinate,
+                candidate.corner_offsets,
+                candidate.validate_corner_radii,
+            )
+    candidates = [c for c in candidates if c.edge_key not in settled]
     ladders = _settled_turn_ladders(candidates)
     members: defaultdict[_SettledTurnLadder, list[_SettledTurnCandidate]] = defaultdict(
         list
@@ -1464,7 +1265,6 @@ def _settled_exit_turns(
         )
         for ladder, cohort_candidates in members.items()
     }
-    settled: dict[tuple[str, str, str], SettledExitTurn] = {}
     for candidate in candidates:
         route = candidate.route
         rank = candidate.rank
@@ -1568,24 +1368,6 @@ def _route_template(
     if route is None:
         raise MemberGeometryDeclinedError("canonical family declined its member")
     return route
-
-
-def _packed_cell_handoff_metadata(
-    edge: Edge, family_id: RouteFamilyId, ctx: _RoutingCtx
-) -> tuple[ResolvedEdge, float, bool] | None:
-    """Resolve the carrier descent copied by a packed-cell handoff template."""
-    if family_id is not RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW:
-        return None
-    source, target = ctx.graph.edge_endpoints(edge)
-    handoff = packed_cell_handoff_carrier(_build_inter_facts(edge, source, target, ctx))
-    if handoff is None:
-        return None
-    carrier, descent = handoff
-    return (
-        resolved_edge_of(carrier),
-        descent.gap2_x,
-        descent.gap2_vertical is Direction.D,
-    )
 
 
 def _convergence_context_route(
@@ -1712,17 +1494,6 @@ def _located_gap_channels(
     return tuple(channels), tuple(localized_slots)
 
 
-def _freeze_owned_segment_ranks(
-    route: RoutedPath, graph: MetroGraph, *, owns_complete_path: bool
-) -> tuple[int, ...]:
-    """The ranks :attr:`RouteMemberGeometryPlan.owned_segment_ranks` reports for
-    the plan :func:`_freeze_plan` captures from *route*."""
-    if owns_complete_path:
-        return tuple(range(len(route.points) - 1))
-    channels, _slots = _located_gap_channels(route, graph)
-    return tuple(dict.fromkeys(channel.segment_rank for channel in channels))
-
-
 def _freeze_plan(
     scaffold: RouteSemanticScaffold,
     candidate: _MemberCandidate,
@@ -1769,796 +1540,6 @@ def _freeze_plan(
         consumed_reservation_ids=reservation_ids_by_member.get(member_id, ()),
         owns_complete_path=owns_complete_path,
     )
-
-
-def _materialized_channels(
-    candidates: Iterable[_MemberCandidate], ctx: _RoutingCtx
-) -> tuple[_MaterializedChannel, ...]:
-    """Every declared member channel, keyed to the row its geometry sits in.
-
-    A slot's declared row is where the leg lands, which can be a row whose
-    inter-column gap holds no section on the far side and so measures zero
-    width.  Such a leg occupies the physical corridor and owes its neighbours
-    their clearance, so its collapsed row is re-keyed to the row the routed
-    geometry classifies into; dropping it would seat the corridor's other
-    members without it.
-    """
-    return tuple(
-        _MaterializedChannel(candidate, channel, localized_slot)
-        for candidate in candidates
-        for slot in candidate.route.gap_slots
-        if (
-            located := _locate_slot_channel_with_slot(
-                candidate.route,
-                slot,
-                ctx.graph,
-                reclassify_collapsed=True,
-            )
-        )
-        is not None
-        for channel, localized_slot in (located,)
-    )
-
-
-def _index_by_system_gap(
-    items: Iterable[_IndexedItem],
-    key: Callable[[_IndexedItem], _SystemGapKey],
-) -> Mapping[_SystemGapKey, tuple[_IndexedItem, ...]]:
-    indexed: defaultdict[_SystemGapKey, list[_IndexedItem]] = defaultdict(list)
-    for item in items:
-        indexed[key(item)].append(item)
-    return MappingProxyType({key: tuple(value) for key, value in indexed.items()})
-
-
-def _index_claims(
-    claims: Iterable[PreliminaryGapChannelClaim],
-) -> Mapping[_SystemGapKey, tuple[PreliminaryGapChannelClaim, ...]]:
-    return _index_by_system_gap(claims, lambda claim: (claim.system_id, claim.gap))
-
-
-def _index_materialized_channels(
-    channels: Iterable[_MaterializedChannel],
-) -> Mapping[_SystemGapKey, tuple[_MaterializedChannel, ...]]:
-    return _index_by_system_gap(
-        channels, lambda item: (item.candidate.system_id, item.gap)
-    )
-
-
-def _upstream_plan_fixes_channel(
-    route: RoutedPath,
-    segment_rank: int,
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> bool:
-    """Whether a plan this allocator did not make already fixes the channel x.
-
-    Deliberately not :func:`planner_owns_segment_or_boundary`.  Three arms
-    differ, and each difference is a property of running before the member plan
-    is stamped:
-
-    * A fan or exit-lane transition membership resolved the whole corridor
-      rather than one segment of it, so it fixes the channel at whichever rank
-      the query names.
-    * The segments either side of a planned exit turn are fixed too, because
-      the turn's runway is measured along them -- the widening
-      :func:`convergence_owns_segment_boundary` already applies to a
-      convergence boundary.  A turn whose plan the caller listed as movable is
-      excluded: re-seating it is the caller's own right.
-    * ``route_system_owned_segment_ranks`` is this allocator's own output, and
-      every route reaching it is a handler template rather than a stamped
-      member route, so that field is empty here by construction.
-    """
-    if route.exit_lane_transition_plan_id is not None:
-        return True
-    if route.fan_plan_id is not None or route.fan_route_emitter is not None:
-        return True
-    if convergence_owns_segment_boundary(route, segment_rank):
-        return True
-    return (
-        route.exit_turn_segment_rank is not None
-        and route.exit_turn_plan_id not in movable_exit_plan_ids
-        and abs(route.exit_turn_segment_rank - segment_rank) <= 1
-    )
-
-
-def _channel_bounds(item: _MaterializedChannel, ctx: _RoutingCtx) -> _ChannelBounds:
-    route = item.candidate.route
-    left, right = column_gap_edges(
-        ctx.graph,
-        item.slot.gap_lo_col,
-        item.slot.gap_hi_col,
-        row=item.slot.row,
-    )
-    lo = left + EDGE_TO_BUNDLE_CLEARANCE
-    hi = right - EDGE_TO_BUNDLE_CLEARANCE
-    band = ctx.reserved_bands.for_segment(
-        route.edge.source, route.edge.target, route.line_id, item.channel.idx
-    )
-    if band is not None:
-        lo = max(lo, band.lo)
-        hi = min(hi, band.hi)
-    return _ChannelBounds(left, right, lo, hi, band)
-
-
-def _runway_candidates(
-    item: _MaterializedChannel,
-    bounds: _ChannelBounds,
-    seeds: Iterable[float],
-    ctx: _RoutingCtx,
-) -> set[float]:
-    route = item.candidate.route
-    candidates = {*seeds, bounds.lo, bounds.hi}
-    candidates.update(
-        route.points[rank][0] + sign * ctx.curve_radius
-        for rank in (item.channel.idx - 1, item.channel.idx + 2)
-        if 0 <= rank < len(route.points)
-        for sign in (-1.0, 1.0)
-    )
-    return candidates
-
-
-def _candidate_clears_runway(
-    item: _MaterializedChannel,
-    bounds: _ChannelBounds,
-    candidate: float,
-    ctx: _RoutingCtx,
-    *,
-    shared_carrier: bool = False,
-) -> bool:
-    """Whether a candidate preserves its corridor and both corner runways.
-
-    An exact same-line convergence claim already owns a physical carrier, so
-    extending that stroke may use the whole gap.  It still cannot leave the
-    gap, escape a reservation band, or starve either corner.
-    """
-    route = item.candidate.route
-    if bounds.band is not None and (
-        measured_distance(candidate, bounds.band.lo) > COORD_TOLERANCE
-        or measured_distance(bounds.band.hi, candidate) > COORD_TOLERANCE
-    ):
-        return False
-    corridor_lo = bounds.gap_lo if shared_carrier else bounds.lo
-    corridor_hi = bounds.gap_hi if shared_carrier else bounds.hi
-    if (
-        candidate < corridor_lo - COORD_TOLERANCE
-        or candidate > corridor_hi + COORD_TOLERANCE
-    ):
-        return False
-    return all(
-        not (
-            0 <= rank < len(route.points)
-            and abs(route.points[rank][0] - candidate)
-            < ctx.curve_radius - COORD_TOLERANCE
-        )
-        for rank in (item.channel.idx - 1, item.channel.idx + 2)
-    )
-
-
-def _seat_channel(channel: _VChannel, coordinate: float) -> None:
-    """Move *channel* onto *coordinate*, recording it on the channel as well.
-
-    A materialised channel outlives the move: the passes after it read the
-    coordinate off the record rather than locating the leg again, so the record
-    and the route it describes have to state one coordinate. Each flanking
-    corner retains the standard concentric inputs that produced its radius.
-    """
-    route = channel.route
-    offsets = route.concentric_corner_offsets_by_segment.get(channel.idx, (None, None))
-    bases = route.concentric_corner_bases_by_segment.get(channel.idx, (None, None))
-    radii = route.curve_radii or ()
-
-    def corner_inputs(tuple_index: int, radius_index: int) -> tuple[float, float]:
-        offset = offsets[tuple_index]
-        base_radius = bases[tuple_index]
-        if offset is not None and base_radius is not None:
-            return offset, base_radius
-        reference = (
-            radii[radius_index]
-            if 0 <= radius_index < len(radii)
-            else active_curve_radius()
-        )
-        return 0.0, reference
-
-    offset_in, base_radius = corner_inputs(0, channel.idx - 1)
-    offset_out, base_radius_out = corner_inputs(1, channel.idx)
-    _set_vchannel_x(
-        channel,
-        coordinate,
-        offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius,
-        base_radius_out=base_radius_out,
-    )
-    channel.x = coordinate
-
-
-def _align_packed_cell_handoffs(
-    candidates: tuple[_MemberCandidate, ...],
-    ctx: _RoutingCtx,
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> None:
-    """Keep each packed-cell handoff on its canonical carrier descent."""
-    by_edge = {
-        route_resolved_edge(candidate.route): candidate for candidate in candidates
-    }
-    materialized = _materialized_channels(candidates, ctx)
-    for candidate in candidates:
-        if candidate.family_id is not RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW:
-            continue
-        route = candidate.route
-        handoff = candidate.packed_cell_handoff
-        if handoff is None:
-            continue
-        carrier_edge, descent_x, down = handoff
-        carrier = by_edge.get(carrier_edge)
-        assert carrier is not None, "packed-cell carrier has no member candidate"
-        handoff_channels = tuple(
-            item
-            for item in materialized
-            if item.candidate is candidate and item.channel.down is not down
-        )
-        assert handoff_channels, "packed-cell handoff has no vertical channel"
-        handoff_channel = min(
-            handoff_channels,
-            key=lambda item: abs(item.channel.x - descent_x),
-        )
-        carrier_channels = tuple(
-            item
-            for item in materialized
-            if item.candidate is carrier and item.channel.down is down
-        )
-        assert carrier_channels, "packed-cell carrier has no materialized descent"
-        carrier_channel = min(
-            carrier_channels,
-            key=lambda item: abs(item.channel.x - descent_x),
-        )
-        assert not _upstream_plan_fixes_channel(
-            route, handoff_channel.channel.idx, movable_exit_plan_ids
-        ), "packed-cell handoff descent has a conflicting plan owner"
-        bounds = _channel_bounds(handoff_channel, ctx)
-        assert _candidate_clears_runway(
-            handoff_channel, bounds, carrier_channel.channel.x, ctx
-        ), "packed-cell handoff lies outside its carrier's feasible corridor"
-        _seat_channel(handoff_channel.channel, carrier_channel.channel.x)
-
-
-def _align_same_line_channels(
-    materialized: tuple[_MaterializedChannel, ...],
-    claims_by_system_gap: Mapping[
-        tuple[RouteSystemId, tuple[int, int | None]],
-        tuple[PreliminaryGapChannelClaim, ...],
-    ],
-    ctx: _RoutingCtx,
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> None:
-    seated: set[tuple[RouteSystemId, ResolvedEdge, int]] = set()
-    for item in materialized:
-        route = item.candidate.route
-        channel = item.channel
-        if item.key in seated or _upstream_plan_fixes_channel(
-            route, channel.idx, movable_exit_plan_ids
-        ):
-            continue
-        matching = tuple(
-            claim
-            for claim in claims_by_system_gap.get(
-                (item.candidate.system_id, item.gap), ()
-            )
-            if route.line_id in claim.line_ids
-            and _claim_source_compatible(item, claim)
-            and spans_share_corridor(channel.y_lo, channel.y_hi, claim.y_lo, claim.y_hi)
-        )
-        coordinates = {claim.coordinate for claim in matching}
-        if len(coordinates) != 1:
-            continue
-        target = next(iter(coordinates))
-        if abs(channel.x - target) <= COORD_TOLERANCE:
-            continue
-        bounds = _channel_bounds(item, ctx)
-        candidates = _runway_candidates(item, bounds, (target,), ctx)
-        coordinate = next(
-            (
-                candidate
-                for candidate in sorted(
-                    candidates,
-                    key=lambda value: (
-                        abs(value - target),
-                        abs(value - channel.x),
-                        value,
-                    ),
-                )
-                if _candidate_clears_runway(
-                    item,
-                    bounds,
-                    candidate,
-                    ctx,
-                    shared_carrier=abs(candidate - target) <= COORD_TOLERANCE,
-                )
-            ),
-            None,
-        )
-        if coordinate is not None:
-            _seat_channel(channel, coordinate)
-            seated.add(item.key)
-
-
-def _effective_claims(
-    claims: tuple[PreliminaryGapChannelClaim, ...],
-    channels_by_system_gap: Mapping[
-        tuple[RouteSystemId, tuple[int, int | None]],
-        tuple[_MaterializedChannel, ...],
-    ],
-) -> tuple[PreliminaryGapChannelClaim, ...]:
-    effective: list[PreliminaryGapChannelClaim] = []
-    for claim in claims:
-        shared_coordinates = {
-            item.channel.x
-            for item in channels_by_system_gap.get((claim.system_id, claim.gap), ())
-            if item.candidate.route.line_id in claim.line_ids
-            and _claim_source_compatible(item, claim)
-            and spans_share_corridor(
-                item.channel.y_lo,
-                item.channel.y_hi,
-                claim.y_lo,
-                claim.y_hi,
-            )
-        }
-        effective.append(
-            replace(claim, coordinate=next(iter(shared_coordinates)))
-            if len(shared_coordinates) == 1
-            else claim
-        )
-    return tuple(effective)
-
-
-def _visible_claims_by_system_gap(
-    claims: tuple[PreliminaryGapChannelClaim, ...],
-    system_rank: Mapping[RouteSystemId, int],
-    candidate_gaps: tuple[tuple[int, int | None], ...] = (),
-) -> Mapping[
-    tuple[RouteSystemId, tuple[int, int | None]],
-    tuple[PreliminaryGapChannelClaim, ...],
-]:
-    gaps = tuple(dict.fromkeys((*candidate_gaps, *(claim.gap for claim in claims))))
-    claims_by_lower_boundary: defaultdict[int, list[PreliminaryGapChannelClaim]] = (
-        defaultdict(list)
-    )
-    for claim in claims:
-        claims_by_lower_boundary[claim.gap[0]].append(claim)
-    return MappingProxyType(
-        {
-            (system_id, gap): tuple(
-                claim
-                for claim in claims_by_lower_boundary.get(gap[0], ())
-                if system_rank[claim.system_id] <= rank
-            )
-            for system_id, rank in system_rank.items()
-            for gap in gaps
-        }
-    )
-
-
-def _claim_clearance(
-    item: _MaterializedChannel,
-    claim: PreliminaryGapChannelClaim,
-    ctx: _RoutingCtx,
-) -> float:
-    route = item.candidate.route
-    channel = item.channel
-    same_line = route.line_id in claim.line_ids
-    if same_line and _claim_source_compatible(item, claim):
-        return 0.0
-    overlap = min(channel.y_hi, claim.y_hi) - max(channel.y_lo, claim.y_lo)
-    if overlap <= min_corridor_y_overlap():
-        return 0.0
-    return cotravelling_lane_clearance(
-        same_line=same_line,
-        counter_running=channel.down is not claim.down,
-        curve_radius=ctx.curve_radius,
-    )
-
-
-def _claim_source_compatible(
-    item: _MaterializedChannel,
-    claim: PreliminaryGapChannelClaim,
-) -> bool:
-    """Whether a same-line member extends the claim's physical carrier."""
-    if claim.system_id != item.candidate.system_id:
-        return False
-    source_id = item.candidate.route.edge.source
-    if source_id in claim.source_junction_ids:
-        return True
-    return not claim.connector_ids.isdisjoint(item.candidate.connector_ids)
-
-
-def _allocate_bundle_around_claims(
-    items: tuple[_MaterializedChannel, ...],
-    obstacles: Sequence[PreliminaryGapChannelClaim],
-    ctx: _RoutingCtx,
-) -> None:
-    """Hold one frozen member bundle clear of prior gap-channel claims.
-
-    No per-edge handler can see a sibling member's frozen channel, so the
-    clearance a bundle owes its neighbours is only knowable here: the whole
-    bundle translates as one body, which keeps its members' lane order and
-    keeps any carrier it already shares with a claim intact.
-
-    The seat is chosen by drawing rule 6 (a line never draws two lanes where
-    one would do) before distance: a column on which every member running
-    beside a stroke of its own line in this corridor lands on that stroke
-    comes first, and the nearest feasible column breaks ties.
-    """
-    relevant_by_key = {
-        item.key: tuple(
-            claim
-            for claim in obstacles
-            if spans_share_corridor(
-                item.channel.y_lo,
-                item.channel.y_hi,
-                claim.y_lo,
-                claim.y_hi,
-            )
-        )
-        for item in items
-    }
-    crowded = tuple(
-        (item, claim, required)
-        for item in items
-        for claim in relevant_by_key[item.key]
-        if (required := _claim_clearance(item, claim, ctx)) > 0.0
-        and abs(item.channel.x - claim.coordinate) < required - COORD_TOLERANCE_FINE
-    )
-    if not crowded:
-        return
-
-    plan = recorded_lane_plan(ctx.graph)
-    lanes = plan.tracks.lanes if plan is not None else {}
-    # The side of a crowding claim the planned lanes at the fork both leave
-    # seat the item's column on, carried round the item's turn into the gap.
-    side: dict[object, float] = {}
-    for item, claim, _ in crowded:
-        route, pts = item.candidate.route, item.candidate.route.points
-        keys = [(route.edge.source, lid) for lid in (route.line_id, *claim.line_ids)]
-        shared = route.edge.source in claim.source_junction_ids
-        if shared and item.channel.idx == 1 and all(key in lanes for key in keys):
-            turn = (pts[1][0] - pts[0][0]) * (pts[2][1] - pts[1][1])
-            mine, *theirs = (lanes[key] for key in keys)
-            sides = {math.copysign(1.0, (v - mine) * turn) for v in theirs if v != mine}
-            side[(item.key, claim)] = sides.pop() if len(sides) == 1 else 0.0
-    bounds_by_key = {item.key: _channel_bounds(item, ctx) for item in items}
-    deltas = {0.0}
-    deltas.update(
-        claim.coordinate + sign * required - item.channel.x
-        for item, claim, required in crowded
-        for sign in (-1.0, 1.0)
-    )
-    for item in items:
-        deltas.update(
-            coordinate - item.channel.x
-            for coordinate in _runway_candidates(
-                item,
-                bounds_by_key[item.key],
-                (claim.coordinate for claim in relevant_by_key[item.key]),
-                ctx,
-            )
-        )
-
-    def feasible(delta: float) -> bool:
-        for item in items:
-            coordinate = item.channel.x + delta
-            item_claims = relevant_by_key[item.key]
-            shared_carrier = any(
-                item.candidate.route.line_id in claim.line_ids
-                and _claim_source_compatible(item, claim)
-                and abs(coordinate - claim.coordinate) <= COORD_TOLERANCE
-                for claim in item_claims
-            )
-            if not _candidate_clears_runway(
-                item,
-                bounds_by_key[item.key],
-                coordinate,
-                ctx,
-                shared_carrier=shared_carrier,
-            ):
-                return False
-            for claim in item_claims:
-                if item.candidate.route.line_id in claim.line_ids and (
-                    _claim_source_compatible(item, claim)
-                ):
-                    if abs(coordinate - claim.coordinate) > COORD_TOLERANCE:
-                        return False
-                    continue
-                if (coordinate - claim.coordinate) * side.get((item.key, claim), 0) < 0:
-                    return False
-                required = _claim_clearance(item, claim, ctx)
-                if (
-                    required > 0.0
-                    and abs(coordinate - claim.coordinate)
-                    < required - COORD_TOLERANCE_FINE
-                ):
-                    return False
-        return True
-
-    own_strokes = {
-        item.key: tuple(
-            claim.coordinate
-            for claim in relevant_by_key[item.key]
-            if item.candidate.route.line_id in claim.line_ids
-            and claim.down is item.channel.down
-            and not _claim_source_compatible(item, claim)
-        )
-        for item in items
-    }
-
-    runs_beside = [item for item in items if own_strokes[item.key]]
-
-    def joins_own_line(delta: float) -> bool:
-        return bool(runs_beside) and all(
-            any(
-                abs(item.channel.x + delta - stroke) <= COORD_TOLERANCE
-                for stroke in own_strokes[item.key]
-            )
-            for item in runs_beside
-        )
-
-    delta = next(
-        (
-            candidate
-            for candidate in sorted(
-                deltas,
-                key=lambda value: (not joins_own_line(value), abs(value), value),
-            )
-            if feasible(candidate)
-        ),
-        None,
-    )
-    if delta is None or abs(delta) <= COORD_TOLERANCE_FINE:
-        return
-    for item in items:
-        _seat_channel(item.channel, item.channel.x + delta)
-
-
-def _channel_bundles(
-    materialized: tuple[_MaterializedChannel, ...],
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> tuple[tuple[_MaterializedChannel, ...], ...]:
-    """Group mutable members that share one semantic carrier and corridor."""
-    buckets: defaultdict[
-        tuple[RouteSystemId, str, tuple[int, int | None], bool],
-        list[_MaterializedChannel],
-    ] = defaultdict(list)
-    seen: set[tuple[RouteSystemId, ResolvedEdge, int]] = set()
-    for item in materialized:
-        if item.key in seen or _upstream_plan_fixes_channel(
-            item.candidate.route, item.channel.idx, movable_exit_plan_ids
-        ):
-            continue
-        seen.add(item.key)
-        buckets[
-            (
-                item.candidate.system_id,
-                item.candidate.carrier_id,
-                item.gap,
-                item.channel.down,
-            )
-        ].append(item)
-
-    bundles: list[tuple[_MaterializedChannel, ...]] = []
-    for items in buckets.values():
-        corridors: list[list[_MaterializedChannel]] = []
-        for item in sorted(
-            items, key=lambda value: (value.channel.y_lo, value.channel.y_hi)
-        ):
-            corridor = next(
-                (
-                    group
-                    for group in corridors
-                    if any(
-                        spans_share_corridor(
-                            item.channel.y_lo,
-                            item.channel.y_hi,
-                            sibling.channel.y_lo,
-                            sibling.channel.y_hi,
-                        )
-                        for sibling in group
-                    )
-                ),
-                None,
-            )
-            if corridor is None:
-                corridors.append([item])
-            else:
-                corridor.append(item)
-        bundles.extend(tuple(group) for group in corridors)
-    return tuple(bundles)
-
-
-def _claim_for_materialized_channel(
-    item: _MaterializedChannel,
-) -> PreliminaryGapChannelClaim:
-    """Freeze a member channel as an obstacle for later carrier allocation."""
-    route = item.candidate.route
-    start, end = route.points[item.channel.idx : item.channel.idx + 2]
-    return PreliminaryGapChannelClaim(
-        item.candidate.system_id,
-        start[0],
-        min(start[1], end[1]),
-        max(start[1], end[1]),
-        end[1] > start[1],
-        item.gap,
-        frozenset({route.line_id}),
-        frozenset({route.edge.source}),
-        frozenset(item.candidate.connector_ids),
-    )
-
-
-def _allocate_member_gap_channels(
-    candidates: tuple[_MemberCandidate, ...],
-    preliminary_claims: tuple[PreliminaryGapChannelClaim, ...],
-    ctx: _RoutingCtx,
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> None:
-    """Seat distinct semantic carriers jointly before their plans freeze."""
-    materialized = _materialized_channels(candidates, ctx)
-    effective_claims = _effective_claims(
-        preliminary_claims, _index_materialized_channels(materialized)
-    )
-    obstacles = [
-        *effective_claims,
-        *(
-            _claim_for_materialized_channel(item)
-            for item in materialized
-            if _upstream_plan_fixes_channel(
-                item.candidate.route, item.channel.idx, movable_exit_plan_ids
-            )
-        ),
-    ]
-    for channel_bundle in _channel_bundles(materialized, movable_exit_plan_ids):
-        _allocate_bundle_around_claims(tuple(channel_bundle), obstacles, ctx)
-        obstacles.extend(
-            _claim_for_materialized_channel(item) for item in channel_bundle
-        )
-
-
-def _carry_seated_run(
-    route: RoutedPath, rank: int, axis: int, coordinate: float
-) -> None:
-    """Carry one run of a jointly-seated bundle onto *coordinate*.
-
-    A bundle travels as one, so no member's displacement from the reference line
-    its bundle nests around changes: each of the two corners the run turns on
-    keeps the radius that displacement already gave it, and re-deriving against
-    the base radius instead would seat every member on the single-line radius
-    and draw the fan flat.  Each corner's own radius is therefore the reference
-    the re-derivation anchors on, with no further displacement to apply.
-    """
-    radii = route.curve_radii
-    reference_in = reference_out = active_curve_radius()
-    if radii is not None:
-        if 0 <= rank - 1 < len(radii):
-            reference_in = radii[rank - 1]
-        if rank < len(radii):
-            reference_out = radii[rank]
-    _reseat_concentric_flanking(
-        route,
-        rank,
-        coordinate,
-        axis=axis,
-        base_radius=reference_in,
-        base_radius_out=reference_out,
-    )
-
-
-def _seat_claimed_segments_before_freeze(
-    candidates: tuple[_MemberCandidate, ...], ctx: _RoutingCtx
-) -> None:
-    """Seat reservation-owned interior runs before their member plan freezes.
-
-    A member whose exit-turn plan pins its turn column has that column checked
-    against the plan by the closing validator; the clearance band a shared gap
-    corridor realises can be tighter than the nested ladder the plan seated
-    outside it, so seating such a member to the band would slide it off its
-    planned axis (and, where the corridor is shared with a bundle bound
-    elsewhere, onto that bundle's lane).  A pinned member is left where its plan
-    placed it.  The pin is read from the segment rank -- as
-    :func:`_upstream_plan_fixes_channel` reads it -- not the plan id: the settled
-    two-pass path clears a member's segment rank (restoring it after this pass)
-    to hand it to seating, and reads as unpinned here.
-    """
-    grouped: defaultdict[
-        tuple[RouteSystemId, str, int, int],
-        list[tuple[RoutedPath, int, float, ReservedBand]],
-    ] = defaultdict(list)
-    for candidate in candidates:
-        route = candidate.route
-        if route.exit_turn_segment_rank is not None:
-            continue
-        for rank, (start, end) in enumerate(zip(route.points, route.points[1:])):
-            if not 1 <= rank <= len(route.points) - 3:
-                continue
-            band = _segment_claim_band(ctx, route, rank)
-            if band is None:
-                continue
-            if abs(start[1] - end[1]) <= COORD_TOLERANCE:
-                grouped[(candidate.system_id, candidate.carrier_id, rank, 1)].append(
-                    (route, rank, start[1], band)
-                )
-            elif abs(start[0] - end[0]) <= COORD_TOLERANCE:
-                grouped[(candidate.system_id, candidate.carrier_id, rank, 0)].append(
-                    (route, rank, start[0], band)
-                )
-
-    for (*_identity, axis), items in grouped.items():
-        travel = bundle_travel(
-            [(band, coordinate) for _route, _rank, coordinate, band in items]
-        )
-        if abs(travel) <= COORD_TOLERANCE_FINE:
-            continue
-        for route, rank, coordinate, _band in items:
-            _carry_seated_run(route, rank, axis, coordinate + travel)
-
-
-def _allocate_preliminary_gap_claims(
-    candidates: tuple[_MemberCandidate, ...],
-    claims: tuple[PreliminaryGapChannelClaim, ...],
-    ctx: _RoutingCtx,
-    system_rank: Mapping[RouteSystemId, int],
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-) -> None:
-    """Seat mutable member channels around preliminary convergence claims."""
-    if not claims:
-        return
-    materialized = _materialized_channels(candidates, ctx)
-    _align_same_line_channels(
-        materialized, _index_claims(claims), ctx, movable_exit_plan_ids
-    )
-    effective_claims = _effective_claims(
-        claims, _index_materialized_channels(materialized)
-    )
-    visible = _visible_claims_by_system_gap(
-        effective_claims,
-        system_rank,
-        tuple(item.gap for item in materialized),
-    )
-    for bundle in _channel_bundles(materialized, movable_exit_plan_ids):
-        item = bundle[0]
-        obstacles = tuple(
-            claim
-            for claim in visible.get((item.candidate.system_id, item.gap), ())
-            if any(
-                spans_share_corridor(
-                    member.channel.y_lo,
-                    member.channel.y_hi,
-                    claim.y_lo,
-                    claim.y_hi,
-                )
-                for member in bundle
-            )
-        )
-        if obstacles:
-            ordered = sorted(bundle, key=lambda member: member.channel.x)
-            movable_run: list[_MaterializedChannel] = []
-            for member in ordered:
-                anchored = any(
-                    member.candidate.route.line_id in claim.line_ids
-                    and _claim_source_compatible(member, claim)
-                    and spans_share_corridor(
-                        member.channel.y_lo,
-                        member.channel.y_hi,
-                        claim.y_lo,
-                        claim.y_hi,
-                    )
-                    for claim in obstacles
-                )
-                if anchored:
-                    if movable_run:
-                        _allocate_bundle_around_claims(
-                            tuple(movable_run), obstacles, ctx
-                        )
-                        movable_run = []
-                    continue
-                movable_run.append(member)
-            if movable_run:
-                _allocate_bundle_around_claims(tuple(movable_run), obstacles, ctx)
 
 
 def _short_destination_clearance_requirement(
@@ -2811,13 +1792,15 @@ def _settle_plannable_short_destination_cohorts(
     scaffold: RouteSemanticScaffold,
     *,
     allow_clearance_requirements: bool,
-    granted_clearance_owner_ids: frozenset[str],
 ) -> tuple[
     Mapping[tuple[str, str, str], SettledExitTurn],
     tuple[BoundaryClearanceRequirement, ...],
 ]:
-    """Seat complete short-run cohorts and publish their row demand."""
+    """Publish the row demand of complete short-run cohorts too short for
+    their corners, with the exit turns their members draw."""
     settled_turns: dict[tuple[str, str, str], SettledExitTurn] = {}
+    if not allow_clearance_requirements:
+        return MappingProxyType(settled_turns), ()
 
     def settled_turn(
         route: RoutedPath,
@@ -2871,9 +1854,6 @@ def _settle_plannable_short_destination_cohorts(
                 ):
                     replannable_plan_ids.add(str(membership.plan.id))
                     memberships[id(route)] = membership
-        clearance_granted = str(system_id) in granted_clearance_owner_ids
-        if not allow_clearance_requirements and not clearance_granted:
-            continue
         proposals = feasible_same_destination_approach_proposals(
             graph,
             routes,
@@ -2892,41 +1872,22 @@ def _settle_plannable_short_destination_cohorts(
             max(tail.trunk_y, tail.port_y) for tail in bundle.per_line.values()
         )
         shortfall = 2 * ctx.curve_radius - (vertical_hi - vertical_lo)
-        requirement = (
-            _short_destination_clearance_requirement(
-                graph, bundle.port_id, system_id, shortfall
-            )
-            if allow_clearance_requirements and shortfall > COORD_TOLERANCE
-            else None
+        if shortfall <= COORD_TOLERANCE:
+            continue
+        requirement = _short_destination_clearance_requirement(
+            graph, bundle.port_id, system_id, shortfall
         )
-        if requirement is not None:
-            _record_boundary_clearance_requirement(requirements, requirement)
-            for proposal in proposals:
-                route = proposal.route
-                membership = memberships.get(id(route))
-                if membership is None or membership.assignment is None:
-                    continue
-                settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
-                    settled_turn(route, membership.assignment, route.points)
-                )
+        if requirement is None:
             continue
-        if not clearance_granted or shortfall > COORD_TOLERANCE:
-            continue
-
+        _record_boundary_clearance_requirement(requirements, requirement)
         for proposal in proposals:
             route = proposal.route
             membership = memberships.get(id(route))
-            rank = len(proposal.points) - 3
-            if (
-                membership is not None
-                and membership.assignment is not None
-                and route.points[rank][0] != proposal.points[rank][0]
-            ):
-                settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
-                    settled_turn(route, membership.assignment, proposal.points)
-                )
-            route.points = list(proposal.points)
-            route.gap_slots = list(proposal.gap_slots)
+            if membership is None or membership.assignment is None:
+                continue
+            settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
+                settled_turn(route, membership.assignment, route.points)
+            )
     return MappingProxyType(settled_turns), tuple(
         requirements[key] for key in sorted(requirements)
     )
@@ -2940,15 +1901,11 @@ def build_member_geometry_execution(
     family_by_edge: Mapping[ResolvedEdge, RouteFamilyId],
     convergence_plans: tuple[ConvergencePlan, ...] = (),
     complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
-    preliminary_gap_claims: tuple[PreliminaryGapChannelClaim, ...] = (),
     reservation_ids_by_member: Mapping[EmissionMemberId, tuple[str, ...]] | None = None,
     pending_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     settled_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     allow_clearance_requirements: bool = False,
-    granted_clearance_owner_ids: frozenset[str] = frozenset(),
     corridor_cohort_ledger: CorridorCohortLedger | None = None,
-    corridor_targets: Sequence[CorridorCohortTarget] = (),
-    corridor_scalar_requests: Sequence[CorridorScalarRequest] = (),
 ) -> MemberGeometryExecution:
     """Freeze each eligible non-convergence member's sole production template."""
     cohort_settled_turns: Mapping[tuple[str, str, str], SettledExitTurn] = (
@@ -3007,7 +1964,6 @@ def build_member_geometry_execution(
                         system_id,
                         carrier_id,
                         connector_ids,
-                        _packed_cell_handoff_metadata(edge, family_id, ctx),
                     )
                 )
                 ctx.built_routes.append(route)
@@ -3040,37 +1996,6 @@ def build_member_geometry_execution(
             else member_population
         )
         normalization_population = member_population
-        complete_path_population = [
-            route
-            for route in normalization_population
-            if scaffold.system_for_edge(route_resolved_edge(route))
-            in complete_path_system_ids
-        ]
-        complete_path_route_ids = frozenset(
-            id(route) for route in complete_path_population
-        )
-        _materialize_gap_slots(
-            allocation_population,
-            ctx,
-            movable_exit_plan_ids=pending_exit_turn_plan_ids,
-        )
-        _settle_entry_wrap_leadouts(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
-        _materialize_trunk_slots(
-            normalization_population,
-            ctx,
-            fixed_route_ids=frozenset(id(route) for route in context_routes),
-        )
-        # Trunk-slot materialization compares dip groups, never two flows that
-        # entered one inter-row gap from opposite rows, so counter-running
-        # trunks leave it within bundle pitch of each other and read as one
-        # bundle.  The freeze is the last word on an owned channel, so the
-        # direction bands have to be settled here rather than by the same pass
-        # running after emission, which skips a plan-owned trunk.
-        _separate_opposing_inter_row_trunks(normalization_population, ctx)
         compiles = corridor_cohort_ledger is not None and allow_clearance_requirements
         context_candidates = (
             _corridor_cohort_context_candidates(
@@ -3094,62 +2019,6 @@ def build_member_geometry_execution(
             if compiles
             else ({}, {})
         )
-        _reconcile_port_peeloff_risers(
-            complete_path_population, ctx, landing_orders_of(landing_deals)
-        )
-        _coincide_same_line_tracks(normalization_population, ctx)
-        _coincide_fanout_opening_descents(
-            normalization_population, ctx, settle_frozen_arcs=True
-        )
-        _coincide_same_line_fanout_traverses(normalization_population, ctx)
-        _bundle_divergent_distinct_traverses(candidate_routes, ctx)
-        # Feeders converging on one entry port from opposite sides only nest
-        # concentrically once their descent lanes are ordered by the port lane
-        # they land in; the freeze is final, so that order has to be settled
-        # here rather than by the same pass running after emission.
-        _stagger_convergent_distinct_lines(normalization_population, ctx)
-        eligible_claims = _eligible_preliminary_gap_claims(
-            preliminary_gap_claims,
-            failures,
-        )
-        _allocate_preliminary_gap_claims(
-            tuple(candidates),
-            eligible_claims,
-            ctx,
-            {
-                system_id: rank
-                for rank, system_id in enumerate(scaffold.ordered_system_ids)
-            },
-            pending_exit_turn_plan_ids,
-        )
-        _allocate_member_gap_channels(
-            tuple(candidates), eligible_claims, ctx, pending_exit_turn_plan_ids
-        )
-        _align_packed_cell_handoffs(tuple(candidates), ctx, pending_exit_turn_plan_ids)
-        candidate_route_ids = frozenset(id(route) for route in candidate_routes)
-        # The freeze is the last word on an owned channel's coordinate: the
-        # emission chain's own clearance hold reads the frozen ranks as
-        # immovable.  So the corridor clearance has to be closed here, on every
-        # pass, and over the same whole gap population the passes above ranked --
-        # a bundle carrying an immutable convergence stroke is pinned by it, and
-        # holding the candidates alone would slide them off that stroke.
-        settled_tail_segments = _bundle_same_destination_tails(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
-
-        settled_approach_segments = _settle_same_destination_approach_bundles(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
-        _hold_runs_in_corridor_clearance(
-            normalization_population,
-            ctx,
-            fixed_segment_keys=settled_tail_segments | settled_approach_segments,
-        )
-        _coincide_same_line_tracks(complete_path_population, ctx)
         cohort_settled_turns, clearance_requirements = (
             _settle_plannable_short_destination_cohorts(
                 normalization_population,
@@ -3157,7 +2026,6 @@ def build_member_geometry_execution(
                 ctx,
                 scaffold,
                 allow_clearance_requirements=allow_clearance_requirements,
-                granted_clearance_owner_ids=granted_clearance_owner_ids,
             )
         )
         if pending_exit_turn_plan_ids:
@@ -3173,19 +2041,9 @@ def build_member_geometry_execution(
                 pending_exit_turn_plan_ids,
             )
         else:
-            if reservation_ids_by_member is not None:
-                _seat_claimed_segments_before_freeze(tuple(candidates), ctx)
             allocated_turns = MappingProxyType({})
         settled_exit_turns = MappingProxyType(
             {**allocated_turns, **cohort_settled_turns}
-        )
-        _separate_fused_cotravelling_runs(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-            secondary_movable_route_ids=candidate_route_ids,
-            station_offsets=ctx.station_offsets,
-            fixed_segment_keys=settled_tail_segments,
         )
         for route, axis_id, segment_rank in deferred_exit_turn_ownership:
             route.exit_turn_axis_id = axis_id
@@ -3201,13 +2059,12 @@ def build_member_geometry_execution(
         _plan_source_turnouts(normalization_population, graph, ctx.curve_radius)
         # The freeze is the last word on an owned route's radii, and a
         # post-emission pass skips a frozen or owned route, so the concentric
-        # fans a per-corner reference seated off the floor have to be
-        # re-anchored to the corner radius here, before the plan captures them.
+        # fans a per-corner reference seated off the floor are re-anchored to
+        # the corner radius here, before the plan captures them.
         _reanchor_concentric_corner_fans(
-            normalization_population,
-            ctx.station_offsets or {},
-            ctx.curve_radius,
+            normalization_population, ctx.station_offsets or {}, ctx.curve_radius
         )
+        _restore_clear_planned_landing_radii(normalization_population, ctx.curve_radius)
         # A settled candidate route holds no route-system segment ownership; that
         # is conferred only by the freeze below.  The cohort compiler must read
         # the crossings a candidate has to clear, not the ownership a frozen plan
@@ -3225,10 +2082,7 @@ def build_member_geometry_execution(
                     ctx,
                     allow_clearance_requirements=allow_clearance_requirements,
                     landing_deals=landing_deals,
-                    additional_targets=corridor_targets,
-                    scalar_requests=corridor_scalar_requests,
                     sizing_population=normalization_population,
-                    complete_path_system_ids=complete_path_system_ids,
                 )
             )
             _validate_corridor_cohort_outcome(corridor_cohorts, corridor_requirements)
@@ -3301,7 +2155,6 @@ def settle_member_geometry_corner_cohorts(
             routes.append(route)
             ctx.built_routes.append(route)
         _unify_coincident_corner_radii(routes, include_owned=True)
-        _restore_clear_planned_landing_radii(routes, ctx.curve_radius)
     finally:
         del ctx.built_routes[built_start:]
 

@@ -6,9 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
-from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.route_plan import (
-    ConvergencePlanId,
     EmissionMemberId,
     ExitTurnPlanId,
     RoutePlan,
@@ -19,13 +17,9 @@ from nf_metro.layout.route_reservations import ReservationCoordinateTranslation
 from nf_metro.layout.routing import exit_turns as exit_turn_routing
 from nf_metro.layout.routing.context import _RoutingCtx
 from nf_metro.layout.routing.convergences import (
-    ConvergenceInvariantError,
     ConvergencePlanExecution,
-    apply_convergence_corridor_grants,
     build_convergence_plan_execution,
-    convergence_corridor_requests,
     empty_convergence_plan_execution,
-    preliminary_member_gap_claims,
     restrict_convergence_execution,
     settle_global_convergence_execution,
     settle_preliminary_convergence_execution,
@@ -36,8 +30,6 @@ from nf_metro.layout.routing.corridor_cohort_integration import (
     CorridorCohortLedger,
     CorridorCohortPlan,
     CorridorScalarGrant,
-    CorridorScalarOwnerKind,
-    CorridorScalarRequest,
     accept_corridor_cohort_plan,
     build_corridor_cohort_ledger,
 )
@@ -92,49 +84,6 @@ def _allocation_eligible_system_ids(
     return preliminary_planned_ids - member_failure_ids
 
 
-def _apply_corridor_grants(
-    convergences: ConvergencePlanExecution,
-    requests: tuple[CorridorScalarRequest, ...],
-    member_geometry: MemberGeometryExecution,
-    *,
-    compiled: bool,
-) -> ConvergencePlanExecution:
-    """Publish the convergence plans the corridor-cohort compile granted.
-
-    The compile runs only on a pass that may publish clearance requirements, so
-    requests on any other pass are exposed without being solved.  On a
-    *compiled* pass a request goes ungranted only when the compile published an
-    aperture requirement instead of a plan; any other omission is a wiring
-    defect.  A component the compile kept on legacy geometry (``LEGACY`` status)
-    owns none of its coordinates, so neither its requests nor any grant
-    for them reach the applier.
-    """
-    if not requests:
-        return convergences
-    cohorts = member_geometry.corridor_cohorts
-    if cohorts is None:
-        aperture_pending = any(
-            requirement.kind
-            is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
-            for requirement in member_geometry.clearance_requirements
-        )
-        if compiled and not aperture_pending:
-            raise ConvergenceInvariantError(
-                "corridor-cohort compile omitted convergence corridor requests"
-            )
-        return convergences
-    legacy_ids = _legacy_scalar_ids(cohorts)
-    return apply_convergence_corridor_grants(
-        convergences,
-        tuple(
-            request
-            for request in requests
-            if request.variable.variable_id not in legacy_ids
-        ),
-        _owned_scalar_grants(cohorts, legacy_ids),
-    )
-
-
 def _legacy_scalar_ids(cohorts: CorridorCohortPlan) -> frozenset[str]:
     return frozenset(
         variable_id
@@ -166,52 +115,16 @@ def _accepted_corridor_cohort_plan(
     )
 
 
-def _granted_trunk_coordinates(
-    member_geometry: MemberGeometryExecution,
-) -> dict[ConvergencePlanId, float]:
-    """The trunk coordinate every owned trunk grant decided, by plan.
-
-    A grant that leaves its trunk where it stands owns that coordinate as much
-    as one that moves it.
-    """
-    cohorts = member_geometry.corridor_cohorts
-    if cohorts is None:
-        return {}
-    return {
-        ConvergencePlanId(grant.owner_id): grant.coordinate
-        for grant in _owned_scalar_grants(cohorts, _legacy_scalar_ids(cohorts))
-        if grant.owner_kind is CorridorScalarOwnerKind.CONVERGENCE_TRUNK
-    }
-
-
-def _assert_grants_survive_settlement(
-    granted: Mapping[ConvergencePlanId, float],
-    settled: ConvergencePlanExecution,
-) -> None:
-    """Refuse a settlement that re-seated a trunk its corridor grant placed.
-
-    The published grant names the coordinate it decided, so a trunk settled
-    anywhere else would publish provenance for geometry the render does not
-    draw.
-    """
-    plans = {plan.id: plan for plan in settled.plans}
-    for plan_id, coordinate in granted.items():
-        plan = plans.get(plan_id)
-        axis = None if plan is None else plan.trunk_axis
-        if axis is None or abs(axis.coordinate - coordinate) > COORD_TOLERANCE_FINE:
-            raise ConvergenceInvariantError(
-                f"convergence {plan_id} was re-settled off the {coordinate:g} its "
-                "corridor grant decided"
-            )
-
-
 def _with_settled_exit_turns(
     execution: MemberGeometryExecution,
     allocation: MemberGeometryExecution,
     pending_member_ids: frozenset[EmissionMemberId],
     ctx: _RoutingCtx,
 ) -> MemberGeometryExecution:
-    """Apply each allocated source axis to the fully normalized member path."""
+    """Apply each allocated source axis to the fully normalized member path.
+
+    A member drawn on its corridor record turns where the record seats it."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
     from nf_metro.layout.routing.common import Direction, RoutedPath
     from nf_metro.layout.routing.exit_turns import planned_exit_turn_corner_offsets
     from nf_metro.layout.routing.normalize import _reseat_concentric_flanking
@@ -222,7 +135,14 @@ def _with_settled_exit_turns(
             (plan.edge.source, plan.edge.target, plan.edge.line_id)
         )
         rank = plan.exit_turn_segment_rank
-        if plan.member_id not in pending_member_ids or settled is None or rank is None:
+        if (
+            plan.member_id not in pending_member_ids
+            or settled is None
+            or rank is None
+            or drawn_on_record(
+                ctx, (plan.edge.source, plan.edge.target, plan.edge.line_id)
+            )
+        ):
             plans.append(plan)
             continue
         if plan.curve_radii is None or ctx.exit_turns is None:
@@ -329,7 +249,6 @@ def prepare_route_system_planning(
     include_convergence_resources: bool,
     reservation_ids_by_member: Mapping[EmissionMemberId, tuple[str, ...]] | None = None,
     allow_convergence_clearance_requirements: bool = False,
-    granted_clearance_owner_ids: frozenset[str] = frozenset(),
     prior_plan: RoutePlan | None = None,
     coordinate_translations: tuple[ReservationCoordinateTranslation, ...],
 ) -> RoutePlanningExecution:
@@ -446,7 +365,6 @@ def prepare_route_system_planning(
             exit_turn_plans=exit_turns.plans,
             fan_plans=graph.fan_plans,
             member_geometry=empty_member_geometry_execution(),
-            include_resources=False,
             allow_clearance_requirements=(allow_convergence_clearance_requirements),
         )
         ctx.convergences = convergences.query
@@ -467,16 +385,10 @@ def prepare_route_system_planning(
             convergences,
             graph,
             ctx,
-            exit_turn_plans=exit_turns.plans,
             planned_system_ids=planned_ids,
         )
         ctx.convergences = convergences.query
         cohort_ledger = corridor_cohort_ledger if compile_corridor_cohorts else None
-        corridor_targets, corridor_scalar_requests = (
-            convergence_corridor_requests(convergences.plans, graph, ctx)
-            if cohort_ledger is not None
-            else ((), ())
-        )
         member_geometry = build_member_geometry_execution(
             graph,
             ctx,
@@ -484,25 +396,11 @@ def prepare_route_system_planning(
             family_by_edge=family_by_edge,
             convergence_plans=convergences.plans,
             complete_path_system_ids=complete_path_system_ids,
-            preliminary_gap_claims=preliminary_member_gap_claims(
-                convergences,
-                graph,
-                planned_ids,
-            ),
             reservation_ids_by_member=reservation_ids_by_member,
             pending_exit_turn_plan_ids=pending_plan_ids,
             settled_exit_turn_plan_ids=settled_plan_ids,
             allow_clearance_requirements=allow_convergence_clearance_requirements,
-            granted_clearance_owner_ids=granted_clearance_owner_ids,
             corridor_cohort_ledger=cohort_ledger,
-            corridor_targets=corridor_targets,
-            corridor_scalar_requests=corridor_scalar_requests,
-        )
-        convergences = _apply_corridor_grants(
-            convergences,
-            corridor_scalar_requests,
-            member_geometry,
-            compiled=allow_convergence_clearance_requirements,
         )
         ctx.convergences = convergences.query
         return family_by_edge, convergences, planned_ids, member_geometry
@@ -606,18 +504,14 @@ def prepare_route_system_planning(
         preliminary_planned_ids,
         frozenset(member_geometry.failure_reasons),
     )
-    granted_trunks = _granted_trunk_coordinates(member_geometry)
     convergences = settle_global_convergence_execution(
         convergences,
         graph,
         ctx,
-        exit_turn_plans=exit_turns.plans,
         member_geometry=member_geometry,
         planned_system_ids=allocation_planned_ids,
-        include_resources=False,
         allow_clearance_requirements=allow_convergence_clearance_requirements,
     )
-    _assert_grants_survive_settlement(granted_trunks, convergences)
     ctx.convergences = convergences.query
     member_geometry = settle_member_geometry_corner_cohorts(
         member_geometry,

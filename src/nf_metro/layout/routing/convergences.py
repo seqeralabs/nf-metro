@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from enum import Enum
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TypeAlias
 
 from nf_metro.layout.constants import (
-    BUNDLE_TO_BUNDLE_CLEARANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    EDGE_TO_BUNDLE_CLEARANCE,
     SAME_COORD_TOLERANCE,
-    graph_offset_step,
 )
 from nf_metro.layout.geometry import (
     cotravelling_lane_clearance,
@@ -61,8 +57,7 @@ from nf_metro.layout.route_plan import (
     reservation_decision_refs,
     turn_handedness,
 )
-from nf_metro.layout.route_reservations import ColumnGapRegion, RowGapRegion
-from nf_metro.layout.routing.centrelines import gather_member_edges
+from nf_metro.layout.routing.centrelines import SeamError, trunk_ride
 from nf_metro.layout.routing.common import (
     Direction,
     GapLookupGeometry,
@@ -72,45 +67,26 @@ from nf_metro.layout.routing.common import (
     _points_coincide,
     _vert_horiz_cross,
     apply_route_offsets,
-    column_gap_edges,
     gap_lo_for_x,
     gap_lookup_geometry,
-    inter_row_gap_upper_row,
     iter_horizontal_trunks,
-    merge_fanout_pivot_reference,
 )
 from nf_metro.layout.routing.context import (
     _EdgeKey,
     _resolve_section_colrow,
     _RoutingCtx,
 )
-from nf_metro.layout.routing.corridor_cohort_integration import (
-    CorridorCohortTarget,
-    CorridorScalarControlledPoint,
-    CorridorScalarControlRecipe,
-    CorridorScalarDirectedRunway,
-    CorridorScalarFixedPoint,
-    CorridorScalarGrant,
-    CorridorScalarOwnerKind,
-    CorridorScalarRequest,
-    CorridorScalarVariable,
-)
-from nf_metro.layout.routing.corridor_cohorts import CorridorCoordinateDomain
-from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.member_geometry import (
     MemberGeometryExecution,
-    PreliminaryGapChannelClaim,
     empty_member_geometry_execution,
 )
 from nf_metro.layout.routing.orientation import direction_axis, lateral_axis
-from nf_metro.layout.routing.reserved_bands import ReservedBand, corridor_clearance_band
 from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
     SettlementAxis,
 )
 from nf_metro.parser.model import Edge, MetroGraph, Station
 from nf_metro.parser.route_topology import (
-    ConnectorId,
     ResolvedConvergenceView,
     ResolvedEdge,
     resolved_edge_of,
@@ -161,37 +137,10 @@ class ConvergenceRouteMembership:
 
 
 @dataclass(frozen=True, slots=True)
-class PlannedConvergenceVerticalChannel:
-    """One exact vertical run claimed by an earlier planned convergence."""
-
-    system_id: RouteSystemId
-    owner_edge: ResolvedEdge
-    owner_source: str
-    line_id: str
-    canonical_edge_rank: int
-    segment_rank: int
-    x: float
-    y_lo: float
-    y_hi: float
-
-
-@dataclass(frozen=True, slots=True)
 class ConvergencePlanExecutionQuery:
     plans: tuple[ConvergencePlan, ...]
     _by_edge: Mapping[ResolvedEdge, ConvergenceRouteMembership]
-    _edge_order: tuple[ResolvedEdge, ...]
-    _vertical_channels: tuple[PlannedConvergenceVerticalChannel, ...]
     clearance_requirement_system_ids: frozenset[RouteSystemId] = frozenset()
-    _edge_rank: Mapping[ResolvedEdge, int] = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "_edge_rank",
-            MappingProxyType(
-                {edge: rank for rank, edge in enumerate(self._edge_order)}
-            ),
-        )
 
     def membership_for_edge(
         self, edge: Edge | ResolvedEdge
@@ -203,20 +152,6 @@ class ConvergencePlanExecutionQuery:
         membership = self.membership_for_edge(edge)
         return membership.covering_edge if membership is not None else None
 
-    def prior_channel_claims_for_edge(
-        self, edge: Edge | ResolvedEdge
-    ) -> tuple[PlannedConvergenceVerticalChannel, ...]:
-        """Exact planned channels whose owners precede *edge* canonically."""
-        resolved = resolved_edge_of(edge)
-        edge_rank = self._edge_rank.get(resolved)
-        if edge_rank is None:
-            return ()
-        return tuple(
-            claim
-            for claim in self._vertical_channels
-            if claim.canonical_edge_rank < edge_rank
-        )
-
     def restrict_to_systems(
         self, system_ids: frozenset[RouteSystemId]
     ) -> ConvergencePlanExecutionQuery:
@@ -227,14 +162,9 @@ class ConvergencePlanExecutionQuery:
             for edge, membership in self._by_edge.items()
             if membership.plan.system_id in system_ids
         }
-        vertical_channels = tuple(
-            claim for claim in self._vertical_channels if claim.system_id in system_ids
-        )
         return ConvergencePlanExecutionQuery(
             plans,
             MappingProxyType(by_edge),
-            self._edge_order,
-            vertical_channels,
             self.clearance_requirement_system_ids & system_ids,
         )
 
@@ -250,7 +180,7 @@ class ConvergencePlanExecution:
 
 
 def empty_convergence_plan_execution() -> ConvergencePlanExecution:
-    query = ConvergencePlanExecutionQuery((), MappingProxyType({}), (), ())
+    query = ConvergencePlanExecutionQuery((), MappingProxyType({}))
     return ConvergencePlanExecution((), (), (), (), query)
 
 
@@ -302,11 +232,11 @@ def _trunk_route(
 ) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
-        _route_merge_trunk_feeder,
+        _route_merge_feeder,
     )
 
     src, tgt = ctx.graph.edge_endpoints(edge)
-    route = _route_merge_trunk_feeder(_build_inter_facts(edge, src, tgt, ctx))
+    route = _route_merge_feeder(_build_inter_facts(edge, src, tgt, ctx))
     if route is None:
         raise UnsupportedConvergenceError("primary trunk template declined its member")
     _consume_exit_turn(route, ctx)
@@ -317,7 +247,7 @@ def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
         _inter_section_rule_for_family,
-        _route_l_shape,
+        _route_tapered_l_shape_or_fan,
         classify_inter_section_family,
     )
 
@@ -328,7 +258,7 @@ def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     route = (
         rule.route(facts)
         if rule is not None
-        else _route_l_shape(edge, source, target, facts.i, facts.n, ctx)
+        else _route_tapered_l_shape_or_fan(edge, source, target, facts.n, ctx)
     )
     if route is None:
         raise UnsupportedConvergenceError("convergence template declined its member")
@@ -360,7 +290,10 @@ def _trunk_run(route: RoutedPath, expected_coordinate: float) -> HTrunkSeg:
     return min(runs, key=lambda segment: abs(segment.y - expected_coordinate))
 
 
-def _axis_from_run(run: HTrunkSeg, route: RoutedPath) -> ConvergenceTrunkAxis:
+def _axis_from_run(
+    run: HTrunkSeg, route: RoutedPath, ctx: _RoutingCtx
+) -> ConvergenceTrunkAxis:
+    lead_ends = _record_lead_ends(ctx, route, run.y)
     return ConvergenceTrunkAxis(
         axis=DemandAxis.X,
         coordinate=run.y,
@@ -369,9 +302,63 @@ def _axis_from_run(run: HTrunkSeg, route: RoutedPath) -> ConvergenceTrunkAxis:
         direction=Direction.R if run.xb > run.xa else Direction.L,
         source_flank_coordinate=run.before_y,
         target_flank_coordinate=run.after_y,
-        source_endpoint_coordinate=route.points[0][0],
-        target_endpoint_coordinate=route.points[-1][0],
+        source_endpoint_coordinate=(
+            route.points[0][0] if lead_ends is None else lead_ends[0]
+        ),
+        target_endpoint_coordinate=(
+            route.points[-1][0] if lead_ends is None else lead_ends[1]
+        ),
     )
+
+
+def _record_lead_ends(
+    ctx: _RoutingCtx, route: RoutedPath, lateral: float | None = None
+) -> tuple[float, float] | None:
+    """For a route drawn on its corridor record, where the run leading onto
+    its trunk's source flank starts and the run leading away from its target
+    flank ends, along the trunk: the record's runs two before and two after
+    the trunk run, else the route's own ends.  The trunk run is the one at
+    *lateral* across the trunk, or the route's last.  ``None`` for a route not
+    drawn on its record, whose trunk axis spans the whole route."""
+    from nf_metro.layout.geometry import axis_split
+    from nf_metro.layout.routing.centrelines import drawn_on_record, seated_route
+
+    edge = route.edge
+    if not drawn_on_record(ctx, (edge.source, edge.target, edge.line_id)):
+        return None
+    seated = seated_route(
+        ctx, edge, ctx.graph.stations[edge.source], ctx.graph.stations[edge.target]
+    )
+    n = len(seated.axes)
+    trunk = next(
+        (
+            i
+            for i in range(n)
+            if lateral is None
+            or (
+                seated.axes[i] == "y"
+                and abs(seated.laterals[i] - lateral) <= COORD_TOLERANCE
+            )
+        ),
+        None,
+    )
+    if lateral is None:
+        trunk = n - 1
+    if trunk is None:
+        raise ConvergenceInvariantError(
+            f"{edge.source}->{edge.target} [{edge.line_id}] draws its trunk on "
+            "no run of its record"
+        )
+    along = seated.axes[trunk]
+    start = (
+        seated.laterals[trunk - 3] if trunk >= 3 else axis_split(along, seated.start)[1]
+    )
+    end = (
+        seated.laterals[trunk + 3]
+        if trunk + 3 < n
+        else axis_split(along, seated.end)[1]
+    )
+    return start, end
 
 
 def _run_from_axis(axis: ConvergenceTrunkAxis) -> HTrunkSeg:
@@ -489,38 +476,15 @@ def _landing_approach(
     return None
 
 
-def _bundled_sibling_owns_opening_column(ctx: _RoutingCtx, edge: Edge) -> bool:
-    """Whether a bundle outside this convergence seats *edge*'s opening column.
-
-    :func:`normalize._divergent_source_groups` fuses every same-line descent
-    leaving one source onto a single column, and draws the reference from the
-    members whose own edge carries a co-travelling bundle: a bundled descent
-    holds the slot its bundle-mates nest around, and a lone descent of the same
-    line snaps onto it rather than dragging it into a bundle-mate's lane.  A
-    convergence owns its members' geometry, not that bundle's, so where such a
-    sibling leaves the same source the landing states no opening turn and the
-    fusion keeps the column.  Stating one would seat this line's descent a lane
-    off the column its own colour already occupies there, drawing it twice and
-    over a neighbouring line.
-    """
-    bundled = len(gather_member_edges(ctx.graph, edge)[1]) > 1
-    return not bundled and any(
-        sibling.line_id == edge.line_id
-        and sibling.target != edge.target
-        and len(gather_member_edges(ctx.graph, sibling)[1]) > 1
-        for sibling in ctx.graph.edges_from(edge.source)
-    )
-
-
 def _trunk_landing_point(
     feeder: list[tuple[float, float]],
     trunk: list[tuple[float, float]],
-    radius: float,
+    ride: float,
 ) -> tuple[float, float]:
     """Where a converging *feeder* joins the *trunk* polyline: the trunk
     point nearest its end, except at a trunk corner the feeder meets along
     the leg the trunk turns onto, travelling that leg's way.  There it joins
-    two radii along that leg (never past its end), on the straight the
+    *ride* along that leg (never past its end), on the straight the
     trunk's rounded corner leaves, so the two draw as one stroke rather than
     meeting at a vertex the curve does not reach."""
     nearest = _closest_point_on_polyline(feeder[-1], trunk)
@@ -546,7 +510,7 @@ def _trunk_landing_point(
         )
         if not along_leg:
             return nearest
-        reach = min(length, 2 * radius)
+        reach = min(length, ride)
         return (vx + ux * reach, vy + uy * reach)
     return nearest
 
@@ -579,7 +543,9 @@ def _landing_from_trial(
                     "convergence landing conflicts with an upstream exit turn"
                 )
         _bake_route(route, ctx)
-        join_point = _trunk_landing_point(route.points, trunk_points, ctx.curve_radius)
+        join_point = _trunk_landing_point(
+            route.points, trunk_points, trunk_ride(ctx, key)
+        )
         _connect_route_endpoint(route, join_point)
     approach = _landing_approach(route, join_point)
     if approach is None:
@@ -589,11 +555,7 @@ def _landing_from_trial(
     target_column, target_row = _resolve_section_colrow(ctx.graph, target)
     from nf_metro.layout.routing.normalize import _opening_fanout_descent
 
-    opening_turn = (
-        None
-        if _bundled_sibling_owns_opening_column(ctx, edge)
-        else _opening_fanout_descent(route)
-    )
+    opening_turn = _opening_fanout_descent(route)
     opening_turn_segment = (
         (route.points[opening_turn.idx], route.points[opening_turn.idx + 1])
         if opening_turn is not None
@@ -638,15 +600,14 @@ def _seat_port_approaches_on_trunk_flank(
 
     A feeder that climbs or drops into the entry port beside the trunk's own
     final approach is one line arriving twice.
-    :func:`normalize._convergent_port_groups` fuses such same-line approaches
-    after emission, but it cannot move a column a plan owns, and the landing
-    states the feeder's opening column from this trial geometry.  Seating the
-    feeder here, with the same grouping and reference, makes the plan state the
-    fused column.  Only the feeders move: the trunk axis has already been read
-    off its route, so a group holding the trunk fuses onto its flank.  With
-    no trunk (a shared-terminal convergence, whose carrier is read off the
-    approaches afterwards) every group fuses onto the reference the
-    post-emission pass would pick.
+    :func:`normalize._convergent_port_groups` groups such same-line approaches
+    and picks each group's reference column.  The landing states the feeder's
+    opening column from this trial geometry, so seating the feeder here makes
+    the plan state the fused column.  Only the feeders move: the trunk axis has
+    already been read off its route, so a group holding the trunk fuses onto
+    its flank.  With no trunk (a shared-terminal convergence, whose carrier is
+    read off the approaches afterwards) every group fuses onto the reference
+    the grouping picks.
     """
     from nf_metro.layout.routing.normalize import (
         _convergent_port_groups,
@@ -692,6 +653,7 @@ def _direct_axis_points(
 def _shared_terminal_axis(
     routes: tuple[RoutedPath, ...],
     target_point: tuple[float, float],
+    ctx: _RoutingCtx,
 ) -> tuple[ConvergenceTrunkAxis, int]:
     segments: list[tuple[DemandAxis, float, float, float, Direction, int]] = []
     for rank, route in enumerate(routes):
@@ -739,13 +701,14 @@ def _shared_terminal_axis(
     carrier = routes[rank]
     predecessor = carrier.points[-3] if len(carrier.points) >= 3 else None
     across, along = (1, 0) if axis is DemandAxis.X else (0, 1)
-    source_endpoint = carrier.points[0][along]
-    # A flank other members travel too is a column the fan-out coincidence pass
-    # settles for the whole line, out of geometry that is complete only once
-    # every route is placed.  Stating it from the carrier's trial approach pins
-    # the carrier to the trial column while its co-travellers settle on the
-    # pass's, and the line draws as two parallel tracks.  What the members do
-    # share outright is the run they converge on, so the axis states that alone.
+    lead_ends = _record_lead_ends(ctx, carrier)
+    source_endpoint = carrier.points[0][along] if lead_ends is None else lead_ends[0]
+    # A flank other members travel too is a column settled for the whole line,
+    # out of geometry that is complete only once every route is placed.  Stating
+    # it from the carrier's trial approach pins the carrier to the trial column
+    # while its co-travellers settle elsewhere, and the line draws as two
+    # parallel tracks.  What the members do share outright is the run they
+    # converge on, so the axis states that alone.
     flank = (
         predecessor[across]
         if predecessor is not None
@@ -777,48 +740,14 @@ def _shared_terminal_axis(
     )
 
 
-def _shared_terminal_landing_drops_exit_turn(
-    primary_reason: ConvergenceTrunkReason,
-    trunk_axis: ConvergenceTrunkAxis,
-    primary_landing: ConvergenceLanding | None,
-) -> bool:
-    """Whether seating the shared-terminal carrier would strand its exit turn.
-
-    :func:`_settle_shared_source_openings` fuses the carrier's opening descent
-    onto the trunk source flank before emission.  When the carrier's source
-    endpoint lies between that flank and the opening column, the fusion flips
-    the lead-in into the descent, stranding the carrier's exit turn, so emission
-    draws it the wrong way off its section and the primary trunk member no
-    longer covers its planned axis.  The convergence declines ownership in that
-    case rather than emit that route.  Only the ``X`` axis is checked because
-    that settlement pass acts on ``X`` trunks alone.
-
-    The between-test reads the planned axis rather than the carrier's exit-turn
-    annotation so it holds on a re-routed, settled graph, where the emitted
-    dogleg survives but its exit-turn metadata does not.  ``primary_landing`` is
-    ``None`` when the trunk is an outgoing continuation rather than a landed
-    feeder, which only happens for reasons other than ``SHARED_TERMINAL_APPROACH``.
-    """
-    if primary_reason is not ConvergenceTrunkReason.SHARED_TERMINAL_APPROACH:
-        return False
-    if primary_landing is None or trunk_axis.axis is not DemandAxis.X:
-        return False
-    opening = primary_landing.opening_turn_coordinate
-    source_endpoint = trunk_axis.source_endpoint_coordinate
-    if opening is None or source_endpoint is None:
-        return False
-    source_flank_longitudinal = _trunk_segments(trunk_axis)[1][0][0]
-    low, high = sorted((source_flank_longitudinal, opening))
-    return low + COORD_TOLERANCE < source_endpoint < high - COORD_TOLERANCE
-
-
 def _required_shared_terminal_axis(
     routes: tuple[RoutedPath, ...],
     target_point: tuple[float, float],
     reason: str,
+    ctx: _RoutingCtx,
 ) -> tuple[ConvergenceTrunkAxis, int]:
     try:
-        return _shared_terminal_axis(routes, target_point)
+        return _shared_terminal_axis(routes, target_point, ctx)
     except _NoSharedTerminalAxis:
         raise UnsupportedConvergenceError(reason) from None
 
@@ -870,6 +799,21 @@ def _axis_source_point(axis: ConvergenceTrunkAxis) -> tuple[float, float]:
         (longitudinal, axis.coordinate)
         if axis.axis is DemandAxis.X
         else (axis.coordinate, longitudinal)
+    )
+
+
+def _system_on_record(
+    ctx: _RoutingCtx,
+    memberships: Iterable[tuple[object, Sequence[ResolvedEdge], object]],
+) -> bool:
+    """Whether the corridor record draws a convergence system: some member
+    is drawn on its record, so its columns are the record's seats."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
+    return any(
+        drawn_on_record(ctx, (edge.source, edge.target, edge.line_id))
+        for _paths, edges, _members in memberships
+        for edge in edges
     )
 
 
@@ -950,7 +894,7 @@ def _build_planned_convergence(
         trunk_run = _trunk_run(
             trial_routes[trunk_edge_key], ctx.merge.trunk_by[view.junction_id]
         )
-        trunk_axis = _axis_from_run(trunk_run, trial_routes[trunk_edge_key])
+        trunk_axis = _axis_from_run(trunk_run, trial_routes[trunk_edge_key], ctx)
         primary_member_id = member_by_edge[trunk_edge_key]
         primary_reason = ConvergenceTrunkReason.LONGEST_BYPASS
     else:
@@ -981,13 +925,11 @@ def _build_planned_convergence(
             ):
                 from nf_metro.layout.routing.inter_section_handlers import (
                     _build_inter_facts,
-                    _route_merge_branch_feeder,
+                    _route_merge_feeder,
                 )
 
                 src, tgt = graph.edge_endpoints(edge)
-                route = _route_merge_branch_feeder(
-                    _build_inter_facts(edge, src, tgt, ctx)
-                )
+                route = _route_merge_feeder(_build_inter_facts(edge, src, tgt, ctx))
                 if route is not None:
                     _consume_exit_turn(route, ctx)
             else:
@@ -1019,6 +961,7 @@ def _build_planned_convergence(
             trunk_axis, carrier_rank = _shared_terminal_axis(
                 tuple(trial_routes[edge_key] for edge_key in incoming_edges),
                 trial_routes[outgoing_edges[0]].points[-1],
+                ctx,
             )
         except _NoSharedTerminalAxis:
             outgoing_edge_key = outgoing_edges[0]
@@ -1036,6 +979,7 @@ def _build_planned_convergence(
                     tuple(trial_routes[edge_key] for edge_key in incoming_edges),
                     direct_route.points[-1],
                     "direct convergence has no emitted terminal approach",
+                    ctx,
                 )
                 trunk_edge_key = incoming_edges[carrier_rank]
                 primary_member_id = member_by_edge[trunk_edge_key]
@@ -1093,15 +1037,6 @@ def _build_planned_convergence(
     landings = [replace(item, order=rank) for rank, item in enumerate(landings)]
 
     landing_by_member = {item.member_id: item for item in landings}
-    if _shared_terminal_landing_drops_exit_turn(
-        primary_reason,
-        trunk_axis,
-        landing_by_member.get(primary_member_id),
-    ):
-        raise ConvergenceOwnershipConflict(
-            "convergence landing conflicts with an upstream exit turn"
-        )
-
     continuations: list[ConvergenceContinuation] = []
     ownership: list[ConvergenceEndpointOwnership] = []
     for edge_key, member_id in zip(edges, member_ids, strict=True):
@@ -1248,6 +1183,7 @@ def _build_planned_convergence(
                 (carrier_route,),
                 continuation.end_point,
                 "covered continuation is absent from its carrier",
+                ctx,
             )
             primary_reason = ConvergenceTrunkReason.SHARED_TERMINAL_APPROACH
             continuations = [
@@ -1440,7 +1376,6 @@ def _turn_crosses_shared_run(
 
 def _landing_cross_segment(
     landing: ConvergenceLanding,
-    graph: MetroGraph,
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     if landing.corner_handedness is None:
         return None
@@ -1481,7 +1416,7 @@ def _opposing_landing_approaches(
         (plan, landing, segment, _direction(*segment))
         for plan in plans
         for landing in plan.landings
-        if (segment := _landing_cross_segment(landing, graph)) is not None
+        if (segment := _landing_cross_segment(landing)) is not None
     )
     for rank, (first_plan, first, first_segment, first_direction) in enumerate(
         landing_crosses
@@ -1572,318 +1507,6 @@ def _reconcile_continuation_ownership(
     return tuple(reconciled)
 
 
-def _reseated_runway(
-    landing: ConvergenceLanding, join_point: tuple[float, float]
-) -> float:
-    """The runway *landing* keeps once its join moves to *join_point*.
-
-    The approach run starts where the feeder last turned toward the trunk, and
-    moving trunk geometry does not move that turn, so the run is re-measured
-    from it along the approach axis alone: a move perpendicular to that axis
-    carries the whole run sideways without lengthening it.
-    """
-    index = landing.approach_axis.point_index
-    approach_start = (
-        landing.join_point[index]
-        - landing.minimum_runway * landing.approach_direction.sign
-    )
-    return abs(join_point[index] - approach_start)
-
-
-def _move_trunk_flank(
-    plan: ConvergencePlan,
-    flank_rank: int,
-    coordinate: float,
-) -> ConvergencePlan:
-    axis = plan.trunk_axis
-    assert axis is not None
-    source_flank = flank_rank == 1
-    moves_start = source_flank == (axis.direction in {Direction.R, Direction.D})
-    old_coordinate = axis.extent_start if moves_start else axis.extent_end
-    new_axis = (
-        replace(axis, extent_start=coordinate)
-        if moves_start
-        else replace(axis, extent_end=coordinate)
-    )
-    old_segment = _trunk_segments(axis)[flank_rank]
-
-    landings: list[ConvergenceLanding] = []
-    moved_join_by_member: dict[EmissionMemberId, tuple[float, float]] = {}
-    for landing in plan.landings:
-        opening_follows_flank = (
-            axis.axis is DemandAxis.X
-            and landing.approach_axis is DemandAxis.X
-            and landing.opening_turn_coordinate is not None
-            and abs(landing.opening_turn_coordinate - old_coordinate) <= COORD_TOLERANCE
-        )
-        if (
-            point_to_polyline_distance(landing.join_point, old_segment)
-            > COORD_TOLERANCE
-        ):
-            if opening_follows_flank:
-                assert landing.opening_turn_segment is not None
-                landings.append(
-                    replace(
-                        landing,
-                        minimum_runway=abs(landing.join_point[0] - coordinate),
-                        opening_turn_coordinate=coordinate,
-                        opening_turn_segment=(
-                            (coordinate, landing.opening_turn_segment[0][1]),
-                            (coordinate, landing.opening_turn_segment[1][1]),
-                        ),
-                    )
-                )
-                continue
-            landings.append(landing)
-            continue
-        join_point = (
-            (coordinate, landing.join_point[1])
-            if axis.axis is DemandAxis.X
-            else (landing.join_point[0], coordinate)
-        )
-        runway = _reseated_runway(landing, join_point)
-        opening = landing.opening_turn_coordinate
-        opening_segment = landing.opening_turn_segment
-        if opening_follows_flank:
-            opening = coordinate
-            assert opening_segment is not None
-            opening_segment = (
-                (coordinate, opening_segment[0][1]),
-                (coordinate, opening_segment[1][1]),
-            )
-        elif axis.axis is DemandAxis.X and landing.approach_axis is DemandAxis.Y:
-            if opening is not None and abs(opening - old_coordinate) <= COORD_TOLERANCE:
-                opening = coordinate
-                assert opening_segment is not None
-                opening_segment = (
-                    (coordinate, opening_segment[0][1]),
-                    (coordinate, opening_segment[1][1]),
-                )
-        moved = replace(
-            landing,
-            join_point=join_point,
-            minimum_runway=runway,
-            opening_turn_coordinate=opening,
-            opening_turn_segment=opening_segment,
-        )
-        landings.append(moved)
-        moved_join_by_member[landing.member_id] = join_point
-
-    old_axis_point = (
-        _axis_source_point(axis) if source_flank else _axis_target_point(axis)
-    )
-    new_axis_point = (
-        _axis_source_point(new_axis) if source_flank else _axis_target_point(new_axis)
-    )
-    continuations = tuple(
-        replace(item, start_point=new_axis_point)
-        if all(
-            abs(actual - expected) <= COORD_TOLERANCE
-            for actual, expected in zip(item.start_point, old_axis_point, strict=True)
-        )
-        else item
-        for item in plan.outgoing_continuations
-    )
-    ownership = tuple(
-        replace(item, endpoint=moved_join_by_member[item.member_id])
-        if item.member_id in moved_join_by_member
-        and item.role is ConvergenceEndpointRole.FEEDER
-        else item
-        for item in plan.endpoint_ownership
-    )
-    return replace(
-        plan,
-        trunk_axis=new_axis,
-        landings=tuple(landings),
-        outgoing_continuations=continuations,
-        endpoint_ownership=ownership,
-    )
-
-
-def _reseat_landing_opening(
-    landing: ConvergenceLanding,
-    coordinate: float,
-    curve_radius: float,
-) -> ConvergenceLanding | None:
-    """Re-seat a vertical landing opening when its runway remains feasible."""
-    if landing.opening_turn_segment is None:
-        return None
-    runway = landing.minimum_runway
-    if landing.approach_axis is DemandAxis.X:
-        runway = abs(landing.join_point[0] - coordinate)
-        if runway < curve_radius - COORD_TOLERANCE:
-            return None
-    return replace(
-        landing,
-        minimum_runway=runway,
-        opening_turn_coordinate=coordinate,
-        opening_turn_segment=(
-            (coordinate, landing.opening_turn_segment[0][1]),
-            (coordinate, landing.opening_turn_segment[1][1]),
-        ),
-    )
-
-
-def _reseat_landing_cross(
-    landing: ConvergenceLanding,
-    coordinate: float,
-    curve_radius: float,
-) -> ConvergenceLanding | None:
-    """Seat the run *landing* crosses its channel on onto *coordinate*.
-
-    A landing that states an opening turn is moved by moving that turn.  Every
-    other landing's cross run is the far end of its approach runway, so seating
-    it is stating how long that runway is, which is the same coordinate read the
-    other way round.  ``None`` where the seat costs the corner its radius.
-
-    The opening turn names a column, so it describes the crossing only where the
-    approach travels the X axis: `_landing_cross_segment` reads a perpendicular
-    approach's crossing row off the runway whatever opening turn the landing
-    carries, and seating one has to move the coordinate that is read.
-    """
-    if (
-        landing.approach_axis is DemandAxis.X
-        and landing.opening_turn_segment is not None
-    ):
-        return _reseat_landing_opening(landing, coordinate, curve_radius)
-    along = landing.approach_axis.point_index
-    runway = landing.approach_direction.sign * (landing.join_point[along] - coordinate)
-    if runway < curve_radius - COORD_TOLERANCE:
-        return None
-    return replace(landing, minimum_runway=runway)
-
-
-def _move_landing_opening(
-    plan: ConvergencePlan,
-    member_ids: frozenset[EmissionMemberId],
-    coordinate: float,
-    curve_radius: float,
-) -> ConvergencePlan | None:
-    """Re-seat one independently owned vertical landing opening."""
-    landings = list(plan.landings)
-    moved = False
-    for rank, landing in enumerate(landings):
-        if landing.member_id not in member_ids:
-            continue
-        reseated = _reseat_landing_opening(landing, coordinate, curve_radius)
-        if reseated is None:
-            return None
-        landings[rank] = reseated
-        moved = True
-    return replace(plan, landings=tuple(landings)) if moved else None
-
-
-def _move_trunk_axis(plan: ConvergencePlan, coordinate: float) -> ConvergencePlan:
-    """Re-seat *plan*'s shared trunk on *coordinate* across its channel.
-
-    The lateral coordinate is the one position every member standing on the
-    central run shares, so it carries the joins made on that run, the opening
-    turns that reach down to them, the continuation that leaves from it, and the
-    endpoints those members own.  The flanks keep their own coordinates: they are
-    the turns into the channel rather than part of it, and ``_trunk_segments``
-    re-derives their length from the moved run.
-    """
-    axis = plan.trunk_axis
-    assert axis is not None
-    lateral = 1 if axis.axis is DemandAxis.X else 0
-    old_coordinate = axis.coordinate
-    central = _trunk_segments(axis)[0]
-
-    def lifted(point: tuple[float, float]) -> tuple[float, float]:
-        return (point[0], coordinate) if lateral == 1 else (coordinate, point[1])
-
-    def on_central(point: tuple[float, float]) -> bool:
-        return point_to_polyline_distance(point, central) <= COORD_TOLERANCE
-
-    landings: list[ConvergenceLanding] = []
-    moved_join_by_member: dict[EmissionMemberId, tuple[float, float]] = {}
-    for landing in plan.landings:
-        if not on_central(landing.join_point):
-            landings.append(landing)
-            continue
-        join_point = lifted(landing.join_point)
-        opening_segment = landing.opening_turn_segment
-        if opening_segment is not None:
-            opening_segment = (
-                lifted(opening_segment[0])
-                if abs(opening_segment[0][lateral] - old_coordinate) <= COORD_TOLERANCE
-                else opening_segment[0],
-                lifted(opening_segment[1])
-                if abs(opening_segment[1][lateral] - old_coordinate) <= COORD_TOLERANCE
-                else opening_segment[1],
-            )
-        landings.append(
-            replace(
-                landing,
-                join_point=join_point,
-                minimum_runway=_reseated_runway(landing, join_point),
-                opening_turn_segment=opening_segment,
-            )
-        )
-        moved_join_by_member[landing.member_id] = join_point
-
-    continuations = tuple(
-        replace(item, start_point=lifted(item.start_point))
-        if on_central(item.start_point)
-        else item
-        for item in plan.outgoing_continuations
-    )
-    ownership = tuple(
-        replace(item, endpoint=moved_join_by_member[item.member_id])
-        if item.member_id in moved_join_by_member
-        and item.role is ConvergenceEndpointRole.FEEDER
-        else item
-        for item in plan.endpoint_ownership
-    )
-    return replace(
-        plan,
-        trunk_axis=replace(axis, coordinate=coordinate),
-        landings=tuple(landings),
-        outgoing_continuations=continuations,
-        endpoint_ownership=ownership,
-    )
-
-
-def _clear_lane_candidates(
-    obstacles: tuple[float, ...],
-    clearance: float,
-    feasible: Callable[[float], bool] | None = None,
-) -> tuple[float, ...]:
-    """Candidate lanes one *clearance* clear of every obstacle and feasible."""
-    return tuple(
-        candidate
-        for candidate in {
-            obstacle + side * clearance
-            for obstacle in obstacles
-            for side in (-1.0, 1.0)
-        }
-        if all(abs(candidate - obstacle) >= clearance for obstacle in obstacles)
-        and (feasible is None or feasible(candidate))
-    )
-
-
-def _nearest_lane(
-    coordinate: float,
-    obstacles: tuple[float, ...],
-    clearance: float,
-    toward: float,
-    feasible: Callable[[float], bool] | None = None,
-) -> float | None:
-    """The nearest lane one *clearance* clear of every obstacle that is *feasible*.
-
-    Candidates sit one clearance either side of each obstacle, so the answer is
-    the least the mover has to give up.  Ties break toward the *toward* sign,
-    which is the side the mover's own geometry already commits it to.
-
-    Omit *feasible* where every clear lane is one the mover can reach.
-    """
-    candidates = sorted(
-        _clear_lane_candidates(obstacles, clearance, feasible),
-        key=lambda candidate: (abs(candidate - coordinate), -toward * candidate),
-    )
-    return next(iter(candidates), None)
-
-
 # ``_trunk_segments`` lists a trunk's source-side runs from the central run
 # outward, which is the reverse of the way a member travels them: it arrives at
 # its endpoint, turns onto the flank, and only then joins the central run.
@@ -1905,630 +1528,6 @@ def _trunk_run_travel_direction(axis: ConvergenceTrunkAxis, rank: int) -> Direct
     return _direction(*_trunk_run_in_travel_order(axis, rank))
 
 
-def _settle_shared_trunk_channels(
-    plans: tuple[ConvergencePlan, ...], curve_radius: float
-) -> tuple[ConvergencePlan, ...]:
-    """Lane the runs of one system's trunks that would share a single channel.
-
-    Each plan derives its trunk geometry from its own trial route, and a trial
-    route is produced with no knowledge of its siblings, so two plans of one
-    system whose trunks take the same channel derive the same coordinate and each
-    believes it has the channel to itself.  Which lane of a shared channel a run
-    occupies is a decision for the system, not for either plan: the plans are
-    laned here in their system's order, each taking the nearest lane that clears
-    every run already seated by ``cotravelling_lane_clearance``.
-
-    A trunk shares two kinds of channel and both are laned by that one rule: the
-    channel its central run travels along, and the channel its flanks turn out
-    into.  Only a line's own return leg is laned.  Two runs of one line going the
-    same way along one coordinate are a deliberately fused stroke, and separating
-    them would draw one route twice.
-    """
-    if len(plans) < 2:
-        return plans
-    clearance = cotravelling_lane_clearance(
-        same_line=True, counter_running=True, curve_radius=curve_radius
-    )
-    settled = _lane_trunk_runs(list(plans), clearance)
-    return tuple(_lane_trunk_flanks(settled, clearance, curve_radius))
-
-
-@dataclass(frozen=True, slots=True)
-class _CotravellingRun:
-    """One axis-aligned run a route system lays along a shared corridor.
-
-    ``corridor`` names the inter-row gap the run travels, and is ``None`` for a
-    run outside every gap.  Naming the corridor is what lets two runs of one
-    system count as neighbours however far apart their trial coordinates landed:
-    without it the only evidence available is proximity, which cannot tell a
-    split bundle from two corridors that happen to be near each other.
-
-    ``carrier_ids`` are the junctions the run leaves and the endpoints it heads
-    to, so locality is decided on where a run starts and stops rather than on
-    the line or system it belongs to over its whole length.
-
-    ``segments`` retain the local route geometry that can cross another run
-    when coincident lanes are separated.
-    """
-
-    system_id: RouteSystemId
-    coordinate: float
-    lo: float
-    hi: float
-    direction: Direction
-    line_ids: frozenset[str]
-    carrier_ids: frozenset[str]
-    corridor: int | None
-    segments: tuple[tuple[tuple[float, float], tuple[float, float]], ...]
-
-
-def _bundled_corridor_runs(first: _CotravellingRun, second: _CotravellingRun) -> bool:
-    """Whether two runs are lanes of one bundle rather than two bundles.
-
-    Every clause is local evidence and all of them are required: one route
-    system, one travel direction, a corridor the two genuinely share, an
-    overlapping span, and a carrier one starts or ends on that the other does
-    too.  Counter-running runs are never a bundle, and neither is a pair that
-    only meets a line, a destination or a system somewhere off this span.
-
-    Runs in one named corridor are neighbours at any separation, because that is
-    the corridor's whole width.  Where no gap names the corridor, a separation
-    under ``BUNDLE_TO_BUNDLE_CLEARANCE`` is the evidence instead: that clearance
-    is by definition what distinct bundles keep, so anything inside it is one
-    bundle drawn too wide.
-    """
-    return (
-        first.system_id == second.system_id
-        and first.direction is second.direction
-        and bool(first.carrier_ids & second.carrier_ids)
-        and spans_share_corridor(first.lo, first.hi, second.lo, second.hi)
-        and (
-            first.corridor == second.corridor
-            if first.corridor is not None and second.corridor is not None
-            else abs(first.coordinate - second.coordinate) < BUNDLE_TO_BUNDLE_CLEARANCE
-        )
-    )
-
-
-def _bundle_pitch(
-    first: _CotravellingRun, second: _CotravellingRun, offset_step: float
-) -> float:
-    """The separation two lanes of one bundle hold through their shared span."""
-    return cotravelling_lane_clearance(
-        same_line=first.line_ids == second.line_ids,
-        counter_running=False,
-        curve_radius=active_curve_radius(),
-        offset_step=offset_step,
-    )
-
-
-def _packed_lane(
-    run: _CotravellingRun, seated: list[_CotravellingRun], offset_step: float
-) -> float | None:
-    """Where *run* sits once packed onto the bundle *seated* already describes.
-
-    The nearest lane is the reference, and the side *run* already lies on is the
-    side it keeps, so packing narrows a bundle without transposing its order.  A
-    move is declined unless it leaves every other lane of the bundle at its own
-    pitch, since closing one gap at the cost of another would draw one of the
-    lines inside its neighbour.
-    """
-    neighbours = [item for item in seated if _bundled_corridor_runs(run, item)]
-    reference = min(
-        neighbours,
-        key=lambda item: (abs(item.coordinate - run.coordinate), item.coordinate),
-        default=None,
-    )
-    if reference is None:
-        return None
-    pitch = _bundle_pitch(run, reference, offset_step)
-    side = 1.0 if run.coordinate >= reference.coordinate else -1.0
-    candidate = reference.coordinate + side * pitch
-    if abs(candidate - run.coordinate) <= COORD_TOLERANCE:
-        return None
-    if any(
-        abs(candidate - item.coordinate)
-        < _bundle_pitch(run, item, offset_step) - COORD_TOLERANCE
-        for item in neighbours
-        if item is not reference
-    ):
-        return None
-    return candidate
-
-
-def _plan_segments(
-    plan: ConvergencePlan, coordinate: float | None = None
-) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
-    """Segments at a candidate trunk coordinate, without rebuilding the plan."""
-    axis = plan.trunk_axis
-    assert axis is not None
-    candidate = axis.coordinate if coordinate is None else coordinate
-    lateral = 1 if axis.axis is DemandAxis.X else 0
-    central = _trunk_segments(axis)[0]
-
-    def lifted(point: tuple[float, float]) -> tuple[float, float]:
-        return (point[0], candidate) if lateral == 1 else (candidate, point[1])
-
-    def on_central(point: tuple[float, float]) -> bool:
-        return point_to_polyline_distance(point, central) <= COORD_TOLERANCE
-
-    opening_segments = []
-    for landing in plan.landings:
-        segment = landing.opening_turn_segment
-        if segment is None:
-            continue
-        if on_central(landing.join_point):
-            start, end = segment
-            segment = (
-                lifted(start)
-                if abs(start[lateral] - axis.coordinate) <= COORD_TOLERANCE
-                else start,
-                lifted(end)
-                if abs(end[lateral] - axis.coordinate) <= COORD_TOLERANCE
-                else end,
-            )
-        opening_segments.append(segment)
-
-    return (
-        *_trunk_segments(axis, coordinate=candidate),
-        *opening_segments,
-        *(
-            (
-                lifted(continuation.start_point)
-                if on_central(continuation.start_point)
-                else continuation.start_point,
-                continuation.end_point,
-            )
-            for continuation in plan.outgoing_continuations
-        ),
-    )
-
-
-def _trunk_carrier_ids(plan: ConvergencePlan) -> frozenset[str]:
-    """The junctions *plan*'s trunk leaves and the entry ports it heads to."""
-    return frozenset(
-        (
-            *(landing.source_junction_id for landing in plan.landings),
-            *plan.target_entry_port_ids,
-        )
-    )
-
-
-def _trunk_corridor_run(
-    plan: ConvergencePlan, graph: MetroGraph
-) -> _CotravellingRun | None:
-    """The corridor run *plan*'s central trunk lays, when it lays one."""
-    axis = plan.trunk_axis
-    if axis is None or axis.axis is not DemandAxis.X:
-        return None
-    segments = _plan_segments(plan)
-    (start_x, coordinate), (end_x, _end_y) = segments[0]
-    return _CotravellingRun(
-        plan.system_id,
-        coordinate,
-        min(start_x, end_x),
-        max(start_x, end_x),
-        axis.direction,
-        frozenset(plan.line_ids),
-        _trunk_carrier_ids(plan),
-        inter_row_gap_upper_row(graph, coordinate),
-        segments,
-    )
-
-
-def _member_corridor_runs(
-    plans: tuple[ConvergencePlan, ...],
-    member_geometry: MemberGeometryExecution,
-    graph: MetroGraph,
-) -> tuple[_CotravellingRun, ...]:
-    """Every horizontal corridor run a system's unowned members already hold.
-
-    The vertical counterpart is :func:`_planned_member_gap_channels`.  Only an
-    interior run between two turns is exposed: a first or last leg is the
-    member's own approach to a station, which no bundle it passes through owns.
-    """
-    owned_edges = frozenset(
-        edge for plan in plans for edge in plan.resolved_member_edges
-    )
-    runs: list[_CotravellingRun] = []
-    for plan in member_geometry.plans:
-        if plan.edge in owned_edges:
-            continue
-        points = plan.points
-        for rank in range(1, len(points) - 2):
-            start, end = points[rank], points[rank + 1]
-            before, after = points[rank - 1], points[rank + 2]
-            if (
-                abs(start[1] - end[1]) > COORD_TOLERANCE
-                or abs(start[0] - end[0]) <= COORD_TOLERANCE
-                or abs(before[0] - start[0]) > COORD_TOLERANCE
-                or abs(after[0] - end[0]) > COORD_TOLERANCE
-            ):
-                continue
-            runs.append(
-                _CotravellingRun(
-                    plan.system_id,
-                    start[1],
-                    min(start[0], end[0]),
-                    max(start[0], end[0]),
-                    _direction(start, end),
-                    frozenset({plan.edge.line_id}),
-                    frozenset({plan.edge.source, plan.edge.target}),
-                    inter_row_gap_upper_row(graph, start[1]),
-                    ((before, start), (start, end), (end, after)),
-                )
-            )
-    return tuple(runs)
-
-
-def _pack_cotravelling_corridor_runs(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    member_runs: tuple[_CotravellingRun, ...],
-) -> tuple[ConvergencePlan, ...]:
-    """Hold co-travelling trunk runs of one system at bundle pitch.
-
-    A trial route is derived with no knowledge of the siblings and frozen members
-    it will share a corridor with, so two runs that head for the same local
-    destination on the same carrier can arrive at coordinates a whole bundle
-    apart.  Packing is the mirror of the laning
-    :func:`_settle_shared_trunk_channels` performs: laning states the separation
-    two lanes need at least, this states the separation one bundle holds at most,
-    and both read it from ``cotravelling_lane_clearance``.
-
-    Frozen member runs seat first because their geometry is settled before the
-    plans reach here, so the bundle they already describe is the reference the
-    plans pack onto rather than something to be moved.  On a compiled round a
-    granted trunk's bundle relation already seats it here, so this is a no-op
-    for it; a move this makes on a granted trunk anyway fails the settlement
-    guard.  Packing onto an already-seated trunk has no typed counterpart.
-    """
-    step = graph_offset_step(graph)
-    settled = list(plans)
-    seated = list(member_runs)
-    for plan_rank, plan in enumerate(settled):
-        run = _trunk_corridor_run(plan, graph)
-        if run is None:
-            continue
-        coordinate = _packed_lane(run, seated, step)
-        if coordinate is not None:
-            settled[plan_rank] = _move_trunk_axis(plan, coordinate)
-            moved = _trunk_corridor_run(settled[plan_rank], graph)
-            assert moved is not None
-            run = moved
-        seated.append(run)
-    return tuple(settled)
-
-
-def _crossing_minimal_lane(
-    plan: ConvergencePlan,
-    run: _CotravellingRun,
-    neighbours: tuple[_CotravellingRun, ...],
-    clearance: float,
-) -> float | None:
-    """Nearest lane with the fewest crossings against adjacent fixed runs."""
-    axis = plan.trunk_axis
-    assert axis is not None
-    toward = (
-        axis.source_flank_coordinate + axis.target_flank_coordinate
-    ) / 2.0 - run.coordinate
-    candidates = _clear_lane_candidates(
-        tuple(neighbour.coordinate for neighbour in neighbours), clearance
-    )
-
-    def crossing_count(candidate: float) -> int:
-        return sum(
-            _orthogonal_segments_cross(moving, fixed)
-            for moving in _plan_segments(plan, candidate)
-            for neighbour in neighbours
-            for fixed in neighbour.segments
-        )
-
-    return min(
-        candidates,
-        key=lambda candidate: (
-            crossing_count(candidate),
-            abs(candidate - run.coordinate),
-            -toward * candidate,
-            candidate,
-        ),
-        default=None,
-    )
-
-
-def _separate_distinct_cotravelling_trunks(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    member_runs: tuple[_CotravellingRun, ...],
-) -> tuple[ConvergencePlan, ...]:
-    """Greedily seat distinct-line trunks by local proper-crossing count.
-
-    On a compiled round a granted trunk's forbidden intervals already clear
-    every co-travelling distinct-line member run and turn-off leg, so this is a
-    no-op for it; a move this makes on a granted trunk anyway fails the
-    settlement guard.  Separation from an already-seated trunk has no typed
-    counterpart.
-    """
-    step = graph_offset_step(graph)
-    settled = list(plans)
-    seated = list(member_runs)
-    for plan_rank, plan in enumerate(settled):
-        run = _trunk_corridor_run(plan, graph)
-        if run is None:
-            continue
-        neighbours = tuple(
-            item
-            for item in seated
-            if item.direction is run.direction
-            and item.line_ids != run.line_ids
-            and spans_share_corridor(run.lo, run.hi, item.lo, item.hi)
-        )
-        obstacles = tuple(
-            item
-            for item in neighbours
-            if abs(item.coordinate - run.coordinate) < step - COORD_TOLERANCE
-        )
-        if obstacles:
-            coordinate = _crossing_minimal_lane(plan, run, neighbours, step)
-            assert coordinate is not None
-            settled[plan_rank] = _move_trunk_axis(plan, coordinate)
-            moved = _trunk_corridor_run(settled[plan_rank], graph)
-            assert moved is not None
-            run = moved
-        seated.append(run)
-    return tuple(settled)
-
-
-def _settle_shared_opening_pivots(
-    plans: tuple[ConvergencePlan, ...], graph: MetroGraph
-) -> tuple[ConvergencePlan, ...]:
-    groups: defaultdict[tuple[str, tuple[str, ...], Direction], list[int]] = (
-        defaultdict(list)
-    )
-    for rank, plan in enumerate(plans):
-        axis = plan.trunk_axis
-        if axis is None:
-            continue
-        source = next(
-            (
-                landing.source_junction_id
-                for landing in plan.landings
-                if landing.member_id == plan.primary_trunk_member_id
-            ),
-            None,
-        )
-        if source is None:
-            continue
-        groups[(source, plan.line_ids, _trunk_run_travel_direction(axis, 1))].append(
-            rank
-        )
-
-    settled = list(plans)
-    for (source_id, _lines, _direction), ranks in groups.items():
-        if len(ranks) < 2:
-            continue
-        columns: list[float] = []
-        for rank in ranks:
-            axis = settled[rank].trunk_axis
-            assert axis is not None
-            columns.append(_trunk_segments(axis)[1][0][0])
-        reference = merge_fanout_pivot_reference(
-            columns, graph.stations[source_id].x, COORD_TOLERANCE
-        )
-        if reference is None:
-            continue
-        for rank in ranks:
-            settled[rank] = _move_trunk_flank(settled[rank], 1, reference)
-    return tuple(settled)
-
-
-def _settle_shared_source_openings(
-    plans: tuple[ConvergencePlan, ...], curve_radius: float
-) -> tuple[ConvergencePlan, ...]:
-    """Fuse same-line opening descents that leave one source junction."""
-    primary_flanks: defaultdict[tuple[str, str], list[float]] = defaultdict(list)
-    for plan in plans:
-        axis = plan.trunk_axis
-        if axis is None or axis.axis is not DemandAxis.X:
-            continue
-        primary = next(
-            (
-                ownership
-                for ownership in plan.endpoint_ownership
-                if ownership.member_id == plan.primary_trunk_member_id
-            ),
-            None,
-        )
-        if primary is None:
-            continue
-        primary_flanks[(primary.edge.source, primary.edge.line_id)].append(
-            _trunk_segments(axis)[1][0][0]
-        )
-
-    settled: list[ConvergencePlan] = []
-    for plan in plans:
-        landings = list(plan.landings)
-        for rank, landing in enumerate(landings):
-            if (
-                landing.approach_axis is not DemandAxis.X
-                or landing.opening_turn_coordinate is None
-                or landing.opening_turn_segment is None
-            ):
-                continue
-            references = set(
-                primary_flanks.get(
-                    (landing.source_junction_id, landing.edge.line_id), ()
-                )
-            )
-            references.discard(landing.opening_turn_coordinate)
-            if len(references) != 1:
-                continue
-            coordinate = next(iter(references))
-            reseated = _reseat_landing_opening(landing, coordinate, curve_radius)
-            if reseated is not None:
-                landings[rank] = reseated
-        settled.append(replace(plan, landings=tuple(landings)))
-    return tuple(settled)
-
-
-def _settle_opposing_landing_channels(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
-    curve_radius: float,
-) -> tuple[ConvergencePlan, ...]:
-    """Lane counter-running landing approaches before either route is emitted.
-
-    Every run a landing crosses its channel on is laned, on whichever axis
-    carries it, including a perpendicular approach whose runway states the
-    crossing row in place of an opening turn.
-    """
-    fixed_members = {
-        assignment.member_id
-        for exit_plan in exit_turn_plans
-        for assignment in exit_plan.assignments
-        if assignment.axis_id is not None
-    }
-    clearance = cotravelling_lane_clearance(
-        same_line=True, counter_running=True, curve_radius=curve_radius
-    )
-    ordered = sorted(
-        (
-            (plan_rank, landing_rank, landing)
-            for plan_rank, plan in enumerate(plans)
-            for landing_rank, landing in enumerate(plan.landings)
-            if _landing_cross_segment(landing, graph) is not None
-        ),
-        key=lambda item: (item[2].member_id not in fixed_members, item[0], item[1]),
-    )
-    settled = list(plans)
-    resident: list[tuple[int, int]] = []
-    for plan_rank, landing_rank, _seed in ordered:
-        landing = settled[plan_rank].landings[landing_rank]
-        if landing.member_id not in fixed_members:
-            for obstacle_plan_rank, obstacle_landing_rank in resident:
-                # Residents are named by where they sit rather than carried as
-                # snapshots: laning one landing re-seats every landing of its
-                # plan standing on the flank it moved, so a channel is only
-                # whichever one that landing holds when it is read.
-                obstacle = settled[obstacle_plan_rank].landings[obstacle_landing_rank]
-                obstacle_segment = _landing_cross_segment(obstacle, graph)
-                landing = settled[plan_rank].landings[landing_rank]
-                landing_segment = _landing_cross_segment(landing, graph)
-                if (
-                    obstacle_segment is None
-                    or landing_segment is None
-                    or obstacle.edge.line_id != landing.edge.line_id
-                    or _direction(*obstacle_segment) is _direction(*landing_segment)
-                ):
-                    continue
-                if not _parallel_segments_conflict(
-                    landing_segment, obstacle_segment, clearance
-                ):
-                    continue
-                along = landing.approach_axis.point_index
-                candidate = (
-                    obstacle_segment[0][along]
-                    + landing.approach_direction.sign * clearance
-                )
-                reseated = _reseat_landing_cross(landing, candidate, curve_radius)
-                if reseated is None:
-                    continue
-                plan = settled[plan_rank]
-                # The trunk's own flank turns onto the lane the landing just
-                # took, so it follows only where it is measured on that axis.
-                if (
-                    landing.member_id == plan.primary_trunk_member_id
-                    and plan.trunk_axis is not None
-                    and plan.trunk_axis.axis is landing.approach_axis
-                ):
-                    original_continuations = plan.outgoing_continuations
-                    plan = _move_trunk_flank(plan, 1, candidate)
-                    plan = replace(
-                        plan,
-                        outgoing_continuations=tuple(
-                            replace(
-                                moved,
-                                covered_by_member_id=plan.primary_trunk_member_id,
-                            )
-                            if moved.start_point != original.start_point
-                            else moved
-                            for original, moved in zip(
-                                original_continuations,
-                                plan.outgoing_continuations,
-                                strict=True,
-                            )
-                        ),
-                    )
-                    landing = plan.landings[landing_rank]
-                landing = replace(
-                    landing,
-                    minimum_runway=reseated.minimum_runway,
-                    opening_turn_coordinate=reseated.opening_turn_coordinate,
-                    opening_turn_segment=reseated.opening_turn_segment,
-                )
-                landings = list(plan.landings)
-                landings[landing_rank] = landing
-                settled[plan_rank] = replace(plan, landings=tuple(landings))
-        if (
-            _landing_cross_segment(settled[plan_rank].landings[landing_rank], graph)
-            is not None
-        ):
-            resident.append((plan_rank, landing_rank))
-    return tuple(settled)
-
-
-def _lane_trunk_runs(
-    settled: list[ConvergencePlan], clearance: float
-) -> list[ConvergencePlan]:
-    """Give each central run its own lane across the channel it travels."""
-    seated: list[tuple[tuple[str, ...], ConvergenceTrunkAxis]] = []
-    for plan_rank, plan in enumerate(settled):
-        axis = plan.trunk_axis
-        if axis is None:
-            continue
-        obstacles = tuple(
-            other
-            for other_lines, other in seated
-            if other_lines == plan.line_ids
-            and other.axis is axis.axis
-            and other.direction is not axis.direction
-            and _parallel_segments_conflict(
-                _trunk_segments(other)[0], _trunk_segments(axis)[0], clearance
-            )
-        )
-        if obstacles:
-            # The flanks are the turns this trunk already commits to, so the side
-            # they lead is the side a lane can widen into.
-            toward = (
-                axis.source_flank_coordinate + axis.target_flank_coordinate
-            ) / 2.0 - axis.coordinate
-            coordinate = _nearest_lane(
-                axis.coordinate,
-                tuple(item.coordinate for item in obstacles),
-                clearance,
-                1.0 if toward >= 0.0 else -1.0,
-            )
-            if coordinate is not None:
-                settled[plan_rank] = _move_trunk_axis(settled[plan_rank], coordinate)
-                moved = settled[plan_rank].trunk_axis
-                assert moved is not None
-                axis = moved
-        seated.append((plan.line_ids, axis))
-    return settled
-
-
-@dataclass(frozen=True, slots=True)
-class _SeatedFlank:
-    """One flank already laned, and the plan that re-seats it if it gives way."""
-
-    line_ids: tuple[str, ...]
-    segment: _Segment
-    direction: Direction
-    plan_rank: int
-    flank_rank: int
-
-
 def _flank_endpoint(axis: ConvergenceTrunkAxis, flank_rank: int) -> float | None:
     """The coordinate *axis*'s flank at *flank_rank* turns onto."""
     return (
@@ -2536,154 +1535,6 @@ def _flank_endpoint(axis: ConvergenceTrunkAxis, flank_rank: int) -> float | None
         if flank_rank == 1
         else axis.target_endpoint_coordinate
     )
-
-
-def _counter_running_flank_lane(
-    axis: ConvergenceTrunkAxis,
-    flank_rank: int,
-    obstacle_columns: tuple[float, ...],
-    clearance: float,
-    curve_radius: float,
-) -> float | None:
-    """The nearest lane clear of *obstacle_columns* one flank can turn onto.
-
-    A flank turns off its endpoint, so a lane it cannot leave a full turn radius
-    to that endpoint from is a lane it cannot draw.
-    """
-    endpoint = _flank_endpoint(axis, flank_rank)
-    if endpoint is None:
-        return None
-    lateral = axis.axis.point_index
-    column = _trunk_segments(axis)[flank_rank][0][lateral]
-    toward = 1.0 if endpoint > column else -1.0
-    return _nearest_lane(
-        column,
-        obstacle_columns,
-        clearance,
-        toward,
-        lambda candidate: (endpoint - candidate) * toward >= curve_radius,
-    )
-
-
-def _lane_trunk_flanks(
-    settled: list[ConvergencePlan], clearance: float, curve_radius: float
-) -> list[ConvergencePlan]:
-    """Give each flank its own lane across the channel it turns out into."""
-    seated: list[_SeatedFlank] = []
-    for plan_rank, plan in enumerate(settled):
-        # A bound rather than a snapshot: a resident this plan's own give-way
-        # moves has to be compared at the column it now holds.
-        resident_count = len(seated)
-        if plan.trunk_axis is None:
-            continue
-        for flank_rank in (1, 3):
-            # A flank move re-seats the whole plan, so each is read off the plan
-            # as it stands after the last one.
-            axis = settled[plan_rank].trunk_axis
-            assert axis is not None
-            flank = _trunk_segments(axis)[flank_rank]
-            direction = _trunk_run_travel_direction(axis, flank_rank)
-            lateral = axis.axis.point_index
-            obstacles = tuple(
-                (seat, other)
-                for seat, other in enumerate(seated[:resident_count])
-                if other.line_ids == plan.line_ids
-                and other.direction is not direction
-                and _parallel_segments_conflict(other.segment, flank, clearance)
-            )
-            if not obstacles:
-                continue
-            coordinate = _counter_running_flank_lane(
-                axis,
-                flank_rank,
-                tuple(other.segment[0][lateral] for _seat, other in obstacles),
-                clearance,
-                curve_radius,
-            )
-            if coordinate is not None:
-                settled[plan_rank] = _move_trunk_flank(
-                    settled[plan_rank], flank_rank, coordinate
-                )
-                continue
-            # The channel is the pair's to settle, not the arrival's.
-            _give_way_to(
-                settled, seated, obstacles, flank[0][lateral], clearance, curve_radius
-            )
-        axis = settled[plan_rank].trunk_axis
-        assert axis is not None
-        seated.extend(
-            _SeatedFlank(
-                plan.line_ids,
-                _trunk_segments(axis)[flank_rank],
-                _trunk_run_travel_direction(axis, flank_rank),
-                plan_rank,
-                flank_rank,
-            )
-            for flank_rank in (1, 3)
-        )
-    return settled
-
-
-def _crowding_flank_columns(
-    seated: list[_SeatedFlank], seat: int, mover: _SeatedFlank, lateral: int
-) -> tuple[float, ...]:
-    """The columns every other seated flank *mover* would crowd on its channel.
-
-    A flank stepping aside keeps its extent and changes only its column, so the
-    flanks it has to stay clear of are those sharing its channel whichever lane
-    it ends on: the same lines, running against it, over a stretch of the same
-    run.  Columns are read live from *seated*, which is a bound rather than a
-    snapshot, so each resident is avoided at the column it currently holds.
-    """
-    return tuple(
-        other.segment[0][lateral]
-        for index, other in enumerate(seated)
-        if index != seat
-        and other.line_ids == mover.line_ids
-        and other.direction is not mover.direction
-        and _parallel_run_separation(other.segment, mover.segment) is not None
-    )
-
-
-def _give_way_to(
-    settled: list[ConvergencePlan],
-    seated: list[_SeatedFlank],
-    obstacles: tuple[tuple[int, _SeatedFlank], ...],
-    column: float,
-    clearance: float,
-    curve_radius: float,
-) -> None:
-    """Move each resident in *obstacles* one clearance clear of *column*.
-
-    Each obstacle arrives with the seat it occupies, so a resident re-seated
-    here is written back where it actually stands, and the lane it gives way to
-    clears the flanks already standing on its channel as well as the arrival it
-    is making room for.
-    """
-    for seat, obstacle in obstacles:
-        axis = settled[obstacle.plan_rank].trunk_axis
-        if axis is None:
-            continue
-        lane = _counter_running_flank_lane(
-            axis,
-            obstacle.flank_rank,
-            (
-                column,
-                *_crowding_flank_columns(seated, seat, obstacle, axis.axis.point_index),
-            ),
-            clearance,
-            curve_radius,
-        )
-        if lane is None:
-            continue
-        settled[obstacle.plan_rank] = _move_trunk_flank(
-            settled[obstacle.plan_rank], obstacle.flank_rank, lane
-        )
-        moved = settled[obstacle.plan_rank].trunk_axis
-        assert moved is not None
-        seated[seat] = replace(
-            obstacle, segment=_trunk_segments(moved)[obstacle.flank_rank]
-        )
 
 
 def _forked_flank(
@@ -2764,204 +1615,14 @@ def _shared_chained_source_stroke(
     )
 
 
-def _flank_settled_column(
-    *,
-    forked: bool,
-    flank_coordinate: float,
-    landing_coordinate: float,
-    endpoint: float,
-    clearance: float,
-    curve_radius: float,
-) -> float | None:
-    """The column a trunk flank settles on against one crowding landing leg.
-
-    A flank descending from the fork the landing leaves is one stroke with it, so
-    it fuses onto the landing's column: separating two arms of one line off one
-    fork would draw the fork twice.  Any other crowding pair is two bundles, so
-    the flank steps one clearance clear of the landing on the side its endpoint
-    lies.  Either way the flank keeps its endpoint on that side with a full radius
-    of runway, which is exactly the corner it turns on to reach it.
-    """
-    toward_endpoint = 1.0 if endpoint > flank_coordinate else -1.0
-    if forked:
-        if abs(flank_coordinate - landing_coordinate) <= COORD_TOLERANCE:
-            return None
-        coordinate = landing_coordinate
-    else:
-        if abs(endpoint - flank_coordinate) <= clearance:
-            return None
-        coordinate = landing_coordinate + toward_endpoint * clearance
-    reach = (endpoint - coordinate) * toward_endpoint
-    return None if reach < curve_radius else coordinate
-
-
-def _landing_gives_way_to_flank(
-    landing: ConvergenceLanding,
-    *,
-    forked: bool,
-    flank_coordinate: float,
-    endpoint: float,
-    clearance: float,
-    curve_radius: float,
-) -> ConvergenceLanding | None:
-    """Re-seat *landing* against a flank that cannot step clear of it.
-
-    A flank descending from the fork the landing leaves draws one stroke with
-    it, so the landing joins the flank's column.  Any other pair is two bundles
-    and the landing steps one clearance off, preferring the side away from the
-    flank's endpoint so the flank keeps the runway it could not otherwise find.
-    ``None`` where no seat leaves the landing's own corner its radius.
-    """
-    if forked:
-        return _reseat_landing_cross(landing, flank_coordinate, curve_radius)
-    toward_endpoint = 1.0 if endpoint > flank_coordinate else -1.0
-    return next(
-        (
-            reseated
-            for side in (-toward_endpoint, toward_endpoint)
-            if (
-                reseated := _reseat_landing_cross(
-                    landing, flank_coordinate + side * clearance, curve_radius
-                )
-            )
-            is not None
-        ),
-        None,
-    )
-
-
-def _with_landing(
-    plan: ConvergencePlan, landing_rank: int, landing: ConvergenceLanding
-) -> ConvergencePlan:
-    """*plan* with the landing at *landing_rank* replaced."""
-    landings = list(plan.landings)
-    landings[landing_rank] = landing
-    return replace(plan, landings=tuple(landings))
-
-
-def _settle_landing_against_flank(
-    settled: list[ConvergencePlan],
-    landing_plan: ConvergencePlan,
-    landing_plan_rank: int,
-    landing_rank: int,
-    plan_rank: int,
-    flank_rank: int,
-    graph: MetroGraph,
-    clearance: float,
-    curve_radius: float,
-) -> bool:
-    """Lane one landing clear of one trunk flank, writing back into *settled*.
-
-    Both runs of the pair are read back from *settled*, so a flank or landing an
-    earlier call re-seats is compared where it stands rather than where it was
-    found.  ``False`` reports that the landing draws no cross run, or the trunk
-    carries no axis, so no flank of that trunk can conflict with this landing.
-    """
-    trunk_plan = settled[plan_rank]
-    axis = trunk_plan.trunk_axis
-    landing = settled[landing_plan_rank].landings[landing_rank]
-    landing_segment = _landing_cross_segment(landing, graph)
-    if landing_segment is None or axis is None:
-        return False
-    landing_direction = _direction(*landing_segment)
-    landing_horizontal = (
-        abs(landing_segment[0][1] - landing_segment[1][1]) <= COORD_TOLERANCE
-    )
-    landing_coordinate = (
-        landing_segment[0][1] if landing_horizontal else landing_segment[0][0]
-    )
-    flank = _trunk_segments(axis)[flank_rank]
-    if (
-        landing.edge.line_id not in trunk_plan.line_ids
-        or landing_direction is _trunk_run_travel_direction(axis, flank_rank)
-        or not _parallel_segments_conflict(landing_segment, flank, curve_radius)
-        or _shared_source_bundle_stroke(
-            landing_plan,
-            landing,
-            trunk_plan,
-            flank_rank,
-            landing_segment,
-            flank,
-        )
-    ):
-        return True
-    flank_coordinate = flank[0][1] if landing_horizontal else flank[0][0]
-    endpoint = _flank_endpoint(axis, flank_rank)
-    if endpoint is None:
-        return True
-    forked = _forked_flank(landing, trunk_plan, flank_rank)
-    coordinate = _flank_settled_column(
-        forked=forked,
-        flank_coordinate=flank_coordinate,
-        landing_coordinate=landing_coordinate,
-        endpoint=endpoint,
-        clearance=clearance,
-        curve_radius=curve_radius,
-    )
-    if coordinate is None:
-        reseated = (
-            None
-            if landing.member_id == landing_plan.primary_trunk_member_id
-            else _landing_gives_way_to_flank(
-                landing,
-                forked=forked,
-                flank_coordinate=flank_coordinate,
-                endpoint=endpoint,
-                clearance=clearance,
-                curve_radius=curve_radius,
-            )
-        )
-        if reseated is not None:
-            settled[landing_plan_rank] = _with_landing(
-                settled[landing_plan_rank], landing_rank, reseated
-            )
-        return True
-    settled[plan_rank] = _move_trunk_flank(trunk_plan, flank_rank, coordinate)
-    return True
-
-
-def _settle_landing_trunk_flanks(
-    plans: tuple[ConvergencePlan, ...], graph: MetroGraph, curve_radius: float
-) -> tuple[ConvergencePlan, ...]:
-    settled = list(plans)
-    plan_rank_by_id = {plan.id: rank for rank, plan in enumerate(plans)}
-    clearance = cotravelling_lane_clearance(
-        same_line=True, counter_running=True, curve_radius=curve_radius
-    )
-    for landing_plan in plans:
-        landing_plan_rank = plan_rank_by_id[landing_plan.id]
-        for landing_rank in range(len(landing_plan.landings)):
-            for plan_rank in range(len(settled)):
-                if settled[plan_rank].id == landing_plan.id:
-                    continue
-                for flank_rank in (1, 3):
-                    if not _settle_landing_against_flank(
-                        settled,
-                        landing_plan,
-                        landing_plan_rank,
-                        landing_rank,
-                        plan_rank,
-                        flank_rank,
-                        graph,
-                        clearance,
-                        curve_radius,
-                    ):
-                        break
-    return tuple(settled)
-
-
 @dataclass(frozen=True)
 class _PlanGapChannel:
     """One vertical leg a convergence plan pins inside an inter-column gap.
 
-    ``flank_rank`` names the trunk flank whose column carries the leg, so a
-    settling move knows which :func:`_move_trunk_flank` call re-seats the whole
-    stack standing on it; ``None`` marks a leg on a column no flank owns, which
-    only ever acts as an obstacle. ``line_ids`` and ``claimant_member_ids``
-    describe this physical leg, not the wider convergence plan.
+    ``line_ids`` and ``claimant_member_ids`` describe this physical leg, not
+    the wider convergence plan.
     """
 
-    flank_rank: int | None
     coordinate: float
     y_lo: float
     y_hi: float
@@ -2997,7 +1658,6 @@ def _plan_gap_channels(
     axis = plan.trunk_axis
     if axis is None or axis.axis is not DemandAxis.X:
         return ()
-    trunk = _trunk_segments(axis)
     ownership_by_member = {
         ownership.member_id: ownership.edge for ownership in plan.endpoint_ownership
     }
@@ -3027,7 +1687,6 @@ def _plan_gap_channels(
     )
     spans: list[
         tuple[
-            int | None,
             float,
             float,
             float,
@@ -3037,7 +1696,6 @@ def _plan_gap_channels(
             frozenset[str],
         ]
     ] = []
-    flank_columns: dict[int, tuple[float, frozenset[str], _Segment]] = {}
     for flank_rank in (1, 3):
         (start_x, start_y), (end_x, end_y) = _trunk_run_in_travel_order(
             axis, flank_rank
@@ -3047,16 +1705,9 @@ def _plan_gap_channels(
             or abs(end_y - start_y) <= COORD_TOLERANCE
         ):
             continue
-        flank_sources = (
-            frozenset({primary_edge.source})
-            if primary_edge is not None
-            else frozenset()
-        )
-        flank_columns[flank_rank] = (start_x, flank_sources, trunk[flank_rank])
         if primary_edge is not None and plan.primary_trunk_member_id is not None:
             spans.append(
                 (
-                    flank_rank,
                     start_x,
                     start_y,
                     end_y,
@@ -3071,23 +1722,8 @@ def _plan_gap_channels(
         if segment is None:
             continue
         (start_x, start_y), (_end_x, end_y) = segment
-        carrier = next(
-            (
-                rank
-                for rank, (column, sources, segment) in flank_columns.items()
-                if abs(column - start_x) <= COORD_TOLERANCE
-                and (
-                    point_to_polyline_distance(landing.join_point, segment)
-                    <= COORD_TOLERANCE
-                    or not sources
-                    or landing.source_junction_id in sources
-                )
-            ),
-            None,
-        )
         spans.append(
             (
-                carrier,
                 start_x,
                 start_y,
                 end_y,
@@ -3099,7 +1735,6 @@ def _plan_gap_channels(
         )
     channels: list[_PlanGapChannel] = []
     for (
-        carrier_rank,
         x,
         start_y,
         end_y,
@@ -3114,7 +1749,6 @@ def _plan_gap_channels(
             continue
         channels.append(
             _PlanGapChannel(
-                carrier_rank,
                 x,
                 y_lo,
                 y_hi,
@@ -3138,9 +1772,9 @@ def _gap_channels_crowd(
     """Whether two distinct-line legs are too close in one corridor.
 
     ``same_line=False`` is sound because the caller filters an obstacle sharing
-    any of the leg's lines before asking (:func:`_settle_opposing_gap_flanks`),
-    so every pair reaching here carries distinct lines.  Same-direction legs
-    crowd only below *pitch*, the lane pitch the lane plan deals the map at.
+    any of the leg's lines before asking, so every pair reaching here carries
+    distinct lines.  Same-direction legs crowd only below *pitch*, the lane
+    pitch the lane plan deals the map at.
     """
     if first.line_ids & second.line_ids:
         return False
@@ -3155,54 +1789,6 @@ def _gap_channels_crowd(
         first.gap == second.gap
         and spans_share_corridor(first.y_lo, first.y_hi, second.y_lo, second.y_hi)
         and abs(first.coordinate - second.coordinate) < clearance - COORD_TOLERANCE_FINE
-    )
-
-
-def _clearance_candidates(
-    base_coordinate: float,
-    base_down: bool,
-    obstacles: Iterable[_PlanGapChannel],
-) -> tuple[float, ...]:
-    """Columns a leg standing at *base_coordinate* could step to, nearest first.
-
-    Every obstacle offers the two columns one lane clearance either side of it,
-    so the first admissible candidate is the smallest move that clears the
-    crowding.  ``same_line=False`` matches :func:`_gap_channels_crowd`: a caller
-    filters obstacles sharing any of the leg's lines before asking.
-    """
-    return tuple(
-        sorted(
-            {
-                obstacle.coordinate
-                + sign
-                * cotravelling_lane_clearance(
-                    same_line=False,
-                    counter_running=obstacle.down is not base_down,
-                    curve_radius=active_curve_radius(),
-                )
-                for obstacle in obstacles
-                for sign in (-1.0, 1.0)
-            },
-            key=lambda candidate: (abs(candidate - base_coordinate), candidate),
-        )
-    )
-
-
-def _inside_usable_gap(gap_edges: tuple[float, float], coordinate: float) -> bool:
-    """Whether *coordinate* clears both edges of the gap spanning *gap_edges*."""
-    gap_left, gap_right = gap_edges
-    return (
-        gap_left + EDGE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
-        <= coordinate
-        <= gap_right - EDGE_TO_BUNDLE_CLEARANCE + COORD_TOLERANCE
-    )
-
-
-def _channel_inside_gap(graph: MetroGraph, channel: _PlanGapChannel) -> bool:
-    """Whether *channel* sits inside the usable band of the gap it claims."""
-    return _inside_usable_gap(
-        column_gap_edges(graph, channel.gap[0], channel.gap[0] + 1, row=channel.gap[1]),
-        channel.coordinate,
     )
 
 
@@ -3240,450 +1826,6 @@ def _member_represented_convergence_lane(
     )
 
 
-def _flank_lane_coordinate(
-    plan: ConvergencePlan,
-    flank_rank: int,
-    column: float,
-    obstacles: tuple[_PlanGapChannel, ...],
-    graph: MetroGraph,
-    lookup: GapLookupGeometry,
-    curve_radius: float,
-    pitch: float,
-    *,
-    carries_coupled_primary: bool = False,
-    jointly_feasible: Callable[[float], bool] | None = None,
-) -> float | None:
-    """Nearest column for *flank_rank* that clears every counter-running obstacle.
-
-    Candidates sit a bundle clearance either side of each obstacle; the chosen
-    one keeps the whole stack standing on the flank inside its gap's usable band,
-    leaves the flank a full corner runway to its endpoint, and re-seats every leg
-    that column carried so nothing is orphaned at the old column.
-    """
-    axis = plan.trunk_axis
-    assert axis is not None
-    # Seating the primary trunk member's opening turn carries its whole tail
-    # along, so a flank sharing that column would drag the member off the
-    # endpoint the plan pins it to. That flank is out of this pass's reach.
-    if not carries_coupled_primary and any(
-        landing.member_id == plan.primary_trunk_member_id
-        and landing.opening_turn_coordinate is not None
-        and abs(landing.opening_turn_coordinate - column) <= COORD_TOLERANCE
-        for landing in plan.landings
-    ):
-        return None
-    endpoint = (
-        axis.source_endpoint_coordinate
-        if flank_rank == 1
-        else axis.target_endpoint_coordinate
-    )
-    if endpoint is None or abs(endpoint - column) <= curve_radius:
-        return None
-    toward_endpoint = 1.0 if endpoint > column else -1.0
-    # The trunk keeps every join it already carries, so the flank may not slide
-    # back over one: a landing needs its corner's runway along the trunk too.
-    trunk_side = [
-        point[0]
-        for rank, segment in enumerate(_trunk_segments(axis))
-        if rank != flank_rank
-        for point in segment
-    ]
-    trunk_side += [
-        landing.join_point[0]
-        for landing in plan.landings
-        if abs(landing.join_point[1] - axis.coordinate) <= COORD_TOLERANCE
-    ]
-
-    def feasible(candidate: float) -> bool:
-        if (endpoint - candidate) * toward_endpoint <= curve_radius:
-            return False
-        if any(
-            (candidate - other) * toward_endpoint <= curve_radius
-            for other in trunk_side
-            if (column - other) * toward_endpoint > curve_radius
-        ):
-            return False
-        moved = _move_trunk_flank(plan, flank_rank, candidate)
-        seated = _plan_gap_channels(moved, graph, lookup)
-        if any(
-            abs(channel.coordinate - column) <= COORD_TOLERANCE for channel in seated
-        ):
-            return False
-        for channel in seated:
-            if channel.flank_rank != flank_rank:
-                continue
-            gap_edges = column_gap_edges(
-                graph, channel.gap[0], channel.gap[0] + 1, row=channel.gap[1]
-            )
-            if gap_edges[1] <= gap_edges[0] or not _inside_usable_gap(
-                gap_edges, channel.coordinate
-            ):
-                return False
-            if any(
-                _gap_channels_crowd(channel, obstacle, pitch) for obstacle in obstacles
-            ):
-                return False
-        return jointly_feasible is None or jointly_feasible(candidate)
-
-    flank_down = next(
-        channel.down
-        for channel in _plan_gap_channels(plan, graph, lookup)
-        if channel.flank_rank == flank_rank
-        and abs(channel.coordinate - column) <= COORD_TOLERANCE
-    )
-    candidates = _clearance_candidates(column, flank_down, obstacles)
-    return next((candidate for candidate in candidates if feasible(candidate)), None)
-
-
-def _exit_owned_flanks(
-    plans: tuple[ConvergencePlan, ...],
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
-) -> frozenset[tuple[ConvergencePlanId, int]]:
-    axes_by_member: dict[EmissionMemberId, float] = {}
-    for exit_plan in exit_turn_plans:
-        axes = {axis.id: axis for axis in exit_plan.axes}
-        axes_by_member.update(
-            {
-                assignment.member_id: axes[assignment.axis_id].coordinate
-                for assignment in exit_plan.assignments
-                if assignment.axis_id is not None
-            }
-        )
-    owned: set[tuple[ConvergencePlanId, int]] = set()
-    for plan in plans:
-        axis = plan.trunk_axis
-        if axis is None:
-            continue
-        segments = _trunk_segments(axis)
-        for landing in plan.landings:
-            coordinate = axes_by_member.get(landing.member_id)
-            if coordinate is None:
-                continue
-            for flank_rank in (1, 3):
-                flank = segments[flank_rank]
-                lateral = axis.axis.point_index
-                if abs(flank[0][lateral] - coordinate) <= COORD_TOLERANCE:
-                    owned.add((plan.id, flank_rank))
-    return frozenset(owned)
-
-
-def _fixed_exit_axis_channels(
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
-) -> frozenset[tuple[EmissionMemberId, float]]:
-    """Member coordinates fixed to structural exit-turn anchors."""
-    return frozenset(
-        (assignment.member_id, axis.coordinate)
-        for exit_plan in exit_turn_plans
-        for axis in exit_plan.axes
-        for assignment in exit_plan.assignments
-        if axis.fixed_anchor_id is not None and assignment.axis_id == axis.id
-    )
-
-
-def _settle_reserved_gap_flanks(
-    plans: tuple[ConvergencePlan, ...],
-    ctx: _RoutingCtx,
-) -> tuple[ConvergencePlan, ...]:
-    """Seat planned trunk flanks in column bands allocated by the prior ledger.
-
-    The first render pass publishes segment claims and envelope settlement turns
-    those claims into concrete bands.  A convergence re-planned for the settled
-    render must consume that allocation while its trunk geometry is constructed:
-    the generic corridor normalizer deliberately cannot move a segment the plan
-    owns after emission.
-    """
-
-    settled: list[ConvergencePlan] = []
-    for original in plans:
-        plan = original
-        axis = plan.trunk_axis
-        primary = next(
-            (
-                landing
-                for landing in plan.landings
-                if landing.member_id == plan.primary_trunk_member_id
-            ),
-            None,
-        )
-        if axis is None or axis.axis is not DemandAxis.X or primary is None:
-            settled.append(plan)
-            continue
-        bands = ctx.reserved_bands.claimed_column_bands(
-            primary.edge.source, primary.edge.target, primary.edge.line_id
-        )
-        if not bands:
-            settled.append(plan)
-            continue
-        for flank_rank in (1, 3):
-            flank = _trunk_segments(axis)[flank_rank]
-            if abs(flank[0][1] - flank[1][1]) <= COORD_TOLERANCE:
-                continue
-            coordinate = flank[0][0]
-
-            def distance(band: ReservedBand) -> tuple[float, float]:
-                if coordinate < band.lo:
-                    return band.lo - coordinate, band.lo
-                if coordinate > band.hi:
-                    return coordinate - band.hi, band.lo
-                return 0.0, band.lo
-
-            band = min(bands, key=distance)
-            if distance(band)[0] > EDGE_TO_BUNDLE_CLEARANCE + COORD_TOLERANCE:
-                continue
-            held = band.hold(coordinate)
-            if abs(held - coordinate) <= COORD_TOLERANCE:
-                continue
-            plan = _move_trunk_flank(plan, flank_rank, held)
-        settled.append(plan)
-    return tuple(settled)
-
-
-def _settle_opposing_gap_flanks(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    curve_radius: float,
-    pitch: float,
-    exit_owned_flanks: frozenset[tuple[ConvergencePlanId, int]] = frozenset(),
-    fixed_channels: tuple[_PlanGapChannel, ...] = (),
-    fixed_exit_channels: frozenset[tuple[EmissionMemberId, float]] = frozenset(),
-) -> tuple[ConvergencePlan, ...]:
-    """Lane counter-running flank columns that share one inter-column gap.
-
-    Each convergence plan reads its flank column from its own trial route, so two
-    systems whose trunks turn into the same gap toward different entry ports both
-    land near the middle of it and run opposite ways along one column.  The
-    post-routing gap passes cannot lane them apart: a planned flank owns its
-    geometry, so those passes treat it as immovable.  The flank column is a plan
-    decision, so lane it here -- plans settle in order, and a later plan's flank
-    steps to the nearest column giving every earlier leg the bundle clearance.
-    """
-    if len(plans) < 2 and not fixed_channels:
-        return plans
-    rank_by_id = {plan.id: rank for rank, plan in enumerate(plans)}
-    ordered = tuple(
-        sorted(
-            plans,
-            key=lambda plan: (
-                not any((plan.id, rank) in exit_owned_flanks for rank in (1, 3)),
-                rank_by_id[plan.id],
-            ),
-        )
-    )
-    settled = list(ordered)
-    lookup = gap_lookup_geometry(graph)
-    # A plan is frozen and every move replaces it with a new one, so its legs
-    # are a function of its identity; holding the plan alongside its legs keeps
-    # it alive, which is what makes the identity key unique for this pass.
-    seats: dict[int, tuple[ConvergencePlan, tuple[_PlanGapChannel, ...]]] = {}
-
-    def channels_of(plan: ConvergencePlan) -> tuple[_PlanGapChannel, ...]:
-        seat = seats.get(id(plan))
-        if seat is None:
-            seat = (plan, _plan_gap_channels(plan, graph, lookup))
-            seats[id(plan)] = seat
-        return seat[1]
-
-    def resident_channels(current_rank: int) -> list[_PlanGapChannel]:
-        """Every leg already fixed, or seated by a plan settling earlier."""
-        return [
-            *fixed_channels,
-            *(
-                channel
-                for prior_plan in settled[:current_rank]
-                for channel in channels_of(prior_plan)
-            ),
-        ]
-
-    for current_rank, _plan in enumerate(ordered):
-        resident = resident_channels(current_rank)
-        plan = settled[current_rank]
-        if plan.trunk_axis is None or plan.trunk_axis.axis is not DemandAxis.X:
-            continue
-        channels = channels_of(plan)
-        for flank_rank in (1, 3):
-            if (plan.id, flank_rank) in exit_owned_flanks:
-                continue
-            seated = [
-                channel for channel in channels if channel.flank_rank == flank_rank
-            ]
-            obstacles = tuple(
-                obstacle
-                for obstacle in resident
-                if any(not channel.line_ids & obstacle.line_ids for channel in seated)
-            )
-            if not seated or not any(
-                _gap_channels_crowd(channel, obstacle, pitch)
-                for channel in seated
-                for obstacle in obstacles
-            ):
-                continue
-            coupled_flanks = tuple(
-                (candidate_rank, candidate_flank_rank)
-                for candidate_rank, candidate_plan in enumerate(settled)
-                for candidate_flank_rank in (1, 3)
-                if (candidate_plan.id, candidate_flank_rank) not in exit_owned_flanks
-                if any(
-                    candidate_channel.flank_rank == candidate_flank_rank
-                    and candidate_channel.gap == channel.gap
-                    and candidate_channel.line_ids & channel.line_ids
-                    and abs(candidate_channel.coordinate - channel.coordinate)
-                    <= COORD_TOLERANCE
-                    and spans_share_corridor(
-                        candidate_channel.y_lo,
-                        candidate_channel.y_hi,
-                        channel.y_lo,
-                        channel.y_hi,
-                    )
-                    for candidate_channel in channels_of(candidate_plan)
-                    for channel in seated
-                )
-            )
-
-            def moved_coupled_flanks(
-                candidate_coordinate: float,
-            ) -> dict[int, ConvergencePlan]:
-                moved_by_rank: dict[int, ConvergencePlan] = {}
-                for candidate_rank, candidate_flank_rank in coupled_flanks:
-                    candidate_plan = moved_by_rank.get(
-                        candidate_rank, settled[candidate_rank]
-                    )
-                    moved_by_rank[candidate_rank] = _move_trunk_flank(
-                        candidate_plan,
-                        candidate_flank_rank,
-                        candidate_coordinate,
-                    )
-                return moved_by_rank
-
-            def landing_feasible(candidate_coordinate: float) -> bool:
-                moved_by_rank = moved_coupled_flanks(candidate_coordinate)
-                candidate = tuple(
-                    moved_by_rank.get(rank, item) for rank, item in enumerate(settled)
-                )
-                return (
-                    _landing_trunk_flank_conflict(candidate, graph, curve_radius)
-                    is None
-                )
-
-            coordinate = _flank_lane_coordinate(
-                settled[current_rank],
-                flank_rank,
-                seated[0].coordinate,
-                obstacles,
-                graph,
-                lookup,
-                curve_radius,
-                pitch,
-                carries_coupled_primary=len(coupled_flanks) > 1,
-                jointly_feasible=landing_feasible,
-            )
-            if coordinate is None and len(coupled_flanks) == 1:
-                direct_candidates = _clearance_candidates(
-                    seated[0].coordinate, seated[0].down, obstacles
-                )
-                for candidate_coordinate in direct_candidates:
-                    try:
-                        moved_by_rank = moved_coupled_flanks(candidate_coordinate)
-                    except ValueError:
-                        continue
-                    coupled_plan = moved_by_rank[current_rank]
-                    moved_channels = tuple(
-                        channel
-                        for channel in channels_of(coupled_plan)
-                        if channel.flank_rank == flank_rank
-                    )
-                    if not moved_channels or any(
-                        _gap_channels_crowd(channel, obstacle, pitch)
-                        for channel in moved_channels
-                        for obstacle in resident
-                    ):
-                        continue
-                    if any(
-                        not _channel_inside_gap(graph, channel)
-                        for channel in moved_channels
-                    ):
-                        continue
-                    if not landing_feasible(candidate_coordinate):
-                        continue
-                    coordinate = candidate_coordinate
-                    break
-            if coordinate is None:
-                continue
-            moved_by_rank = moved_coupled_flanks(coordinate)
-            candidate = tuple(
-                moved_by_rank.get(rank, item) for rank, item in enumerate(settled)
-            )
-            if (
-                _landing_trunk_flank_conflict(candidate, graph, curve_radius)
-                is not None
-            ):
-                continue
-            for candidate_rank, moved in moved_by_rank.items():
-                settled[candidate_rank] = moved
-            resident = resident_channels(current_rank)
-            channels = channels_of(settled[current_rank])
-
-        for channel in tuple(item for item in channels if item.flank_rank is None):
-            if any(
-                member_id in channel.claimant_member_ids
-                and abs(channel.coordinate - coordinate) <= COORD_TOLERANCE
-                for member_id, coordinate in fixed_exit_channels
-            ):
-                continue
-            obstacles = tuple(
-                obstacle
-                for obstacle in resident
-                if not channel.line_ids & obstacle.line_ids
-                and _gap_channels_crowd(channel, obstacle, pitch)
-            )
-            if not obstacles:
-                continue
-            gap_edges = column_gap_edges(
-                graph, channel.gap[0], channel.gap[0] + 1, row=channel.gap[1]
-            )
-            candidates = _clearance_candidates(
-                channel.coordinate, channel.down, obstacles
-            )
-            for coordinate in candidates:
-                if not _inside_usable_gap(gap_edges, coordinate):
-                    continue
-                moved_plan = _move_landing_opening(
-                    settled[current_rank],
-                    channel.claimant_member_ids,
-                    coordinate,
-                    curve_radius,
-                )
-                if moved_plan is None:
-                    continue
-                moved_channel = next(
-                    (
-                        item
-                        for item in channels_of(moved_plan)
-                        if item.claimant_member_ids == channel.claimant_member_ids
-                        and item.gap == channel.gap
-                    ),
-                    None,
-                )
-                if moved_channel is None or any(
-                    _gap_channels_crowd(moved_channel, obstacle, pitch)
-                    for obstacle in resident
-                ):
-                    continue
-                candidate = tuple(
-                    moved_plan if rank == current_rank else item
-                    for rank, item in enumerate(settled)
-                )
-                if (
-                    _landing_trunk_flank_conflict(candidate, graph, curve_radius)
-                    is not None
-                ):
-                    continue
-                settled[current_rank] = moved_plan
-                channels = channels_of(moved_plan)
-                break
-    by_id = {plan.id: plan for plan in settled}
-    return tuple(by_id[plan.id] for plan in plans)
-
-
 def _channels_share_source_carrier(
     first: _PlanGapChannel,
     second: _PlanGapChannel,
@@ -3718,7 +1860,6 @@ def _planned_member_gap_channels(
     )
     return tuple(
         _PlanGapChannel(
-            None,
             channel.start[0],
             min(channel.start[1], channel.end[1]),
             max(channel.start[1], channel.end[1]),
@@ -3828,7 +1969,7 @@ def _landing_trunk_flank_candidates(
     """Landing/flank pairs close enough to need one ownership decision."""
     for landing_plan in plans:
         for landing in landing_plan.landings:
-            landing_segment = _landing_cross_segment(landing, graph)
+            landing_segment = _landing_cross_segment(landing)
             if landing_segment is None:
                 continue
             for trunk_plan in plans:
@@ -4030,8 +2171,7 @@ def _system_conflict(
     if opposing_approaches is not None:
         return opposing_approaches
 
-    # Read every run in the frame a member travels it, which is the frame
-    # `_lane_trunk_flanks` lanes them in.
+    # Read every run in the frame a member travels it.
     trunks = tuple(
         (
             plan,
@@ -4073,10 +2213,8 @@ def _system_conflict(
             )
             same_line = first_plan.line_ids == second_plan.line_ids
             if same_line and first_direction is not second_direction:
-                # One line's outward and return legs crowding one channel, which
-                # `_settle_shared_trunk_channels` lanes.  Reaching here is a pair
-                # that pass could seat no lane for: both runs boxed in by the
-                # obstacles either side of them.
+                # One line's outward and return legs crowding one channel with
+                # both runs boxed in by the obstacles either side of them.
                 return shared_channel
             if (
                 not first_central
@@ -4268,71 +2406,8 @@ def _resources(
     return tuple(references), tuple(demands)
 
 
-def _fixed_x_channel_claims(
-    plans: tuple[ConvergencePlan, ...],
-    edge_order: tuple[ResolvedEdge, ...],
-) -> tuple[PlannedConvergenceVerticalChannel, ...]:
-    edge_ranks = {edge: rank for rank, edge in enumerate(edge_order)}
-    claims: list[PlannedConvergenceVerticalChannel] = []
-    for plan in plans:
-        if not plan.owns_geometry:
-            continue
-        assert plan.trunk_axis is not None
-        primary = next(
-            item
-            for item in plan.endpoint_ownership
-            if item.member_id == plan.primary_trunk_member_id
-        )
-        segments = [
-            (primary.edge, segment) for segment in _trunk_segments(plan.trunk_axis)
-        ]
-        segments.extend(
-            (landing.edge, landing.opening_turn_segment)
-            for landing in plan.landings
-            if landing.opening_turn_segment is not None
-        )
-        segments.extend(
-            (continuation.edge, (continuation.start_point, continuation.end_point))
-            for continuation in plan.outgoing_continuations
-        )
-        for segment_rank, (owner_edge, segment) in enumerate(segments):
-            start, end = segment
-            if (
-                owner_edge not in edge_ranks
-                or abs(start[0] - end[0]) > COORD_TOLERANCE
-                or abs(start[1] - end[1]) <= COORD_TOLERANCE
-            ):
-                continue
-            claims.append(
-                PlannedConvergenceVerticalChannel(
-                    plan.system_id,
-                    owner_edge,
-                    owner_edge.source,
-                    owner_edge.line_id,
-                    edge_ranks[owner_edge],
-                    segment_rank,
-                    start[0],
-                    min(start[1], end[1]),
-                    max(start[1], end[1]),
-                )
-            )
-    return tuple(
-        sorted(
-            claims,
-            key=lambda claim: (
-                claim.canonical_edge_rank,
-                claim.segment_rank,
-                claim.owner_edge.source,
-                claim.owner_edge.target,
-                claim.owner_edge.line_id,
-            ),
-        )
-    )
-
-
 def _query(
     plans: tuple[ConvergencePlan, ...],
-    edge_order: tuple[ResolvedEdge, ...],
     clearance_requirements: tuple[BoundaryClearanceRequirement, ...] = (),
 ) -> ConvergencePlanExecutionQuery:
     by_edge: dict[ResolvedEdge, ConvergenceRouteMembership] = {}
@@ -4362,8 +2437,6 @@ def _query(
     return ConvergencePlanExecutionQuery(
         plans,
         MappingProxyType(by_edge),
-        edge_order,
-        _fixed_x_channel_claims(plans, edge_order),
         frozenset(RouteSystemId(item.owner_id) for item in clearance_requirements),
     )
 
@@ -4376,7 +2449,6 @@ def build_convergence_plan_execution(
     exit_turn_plans: tuple[ExitTurnPlan, ...],
     fan_plans: tuple[FanPlan, ...],
     member_geometry: MemberGeometryExecution,
-    include_resources: bool = True,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Plan every semantic convergence atomically by route system."""
@@ -4439,41 +2511,19 @@ def build_convergence_plan_execution(
                 )
                 for view, membership in zip(views, memberships, strict=True)
             )
-            system_plans = _settle_shared_trunk_channels(system_plans, ctx.curve_radius)
-            system_plans = _settle_shared_opening_pivots(system_plans, graph)
-            system_plans = _settle_shared_source_openings(
-                system_plans, ctx.curve_radius
-            )
-            system_plans = _settle_opposing_landing_channels(
-                system_plans, graph, upstream_exit_plans, ctx.curve_radius
-            )
+            for plan in system_plans:
+                if not _system_on_record(
+                    ctx, ((None, plan.resolved_member_edges, None),)
+                ):
+                    raise SeamError(
+                        f"convergence {plan.id} has no member drawn on its record"
+                    )
             if allow_clearance_requirements:
                 clearance_requirements.extend(
                     _landing_trunk_flank_clearance_requirements(
                         system_plans, graph, ctx.curve_radius
                     )
                 )
-            system_plans = _settle_landing_trunk_flanks(
-                system_plans, graph, ctx.curve_radius
-            )
-            exit_owned_flanks = _exit_owned_flanks(system_plans, upstream_exit_plans)
-            system_plans = _settle_reserved_gap_flanks(system_plans, ctx)
-            system_plans = _settle_opposing_gap_flanks(
-                system_plans,
-                graph,
-                ctx.curve_radius,
-                ctx.offset_step,
-                exit_owned_flanks,
-                _planned_member_gap_channels(
-                    system_plans,
-                    member_geometry,
-                ),
-                (
-                    _fixed_exit_axis_channels(upstream_exit_plans)
-                    if ctx.prior_exit_turn_dispositions is not None
-                    else frozenset()
-                ),
-            )
             system_plans = _reconcile_continuation_ownership(system_plans)
             system_plans = _reconcile_landing_handedness(system_plans)
         except ConvergenceOwnershipConflict as error:
@@ -4495,67 +2545,25 @@ def build_convergence_plan_execution(
                 )
         plans.extend(system_plans)
     frozen_plans = tuple(plans)
-    references, demands = (
-        _resources(graph, frozen_plans) if include_resources else ((), ())
-    )
     return ConvergencePlanExecution(
         frozen_plans,
-        references,
-        demands,
+        (),
+        (),
         tuple(diagnostics),
-        _query(frozen_plans, scaffold.edge_order, tuple(clearance_requirements)),
+        _query(frozen_plans, tuple(clearance_requirements)),
         tuple(clearance_requirements),
     )
 
 
-def _settle_convergence_geometry(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    ctx: _RoutingCtx,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
-    fixed_channels: tuple[_PlanGapChannel, ...] = (),
-    member_runs: tuple[_CotravellingRun, ...] = (),
-) -> tuple[ConvergencePlan, ...]:
-    """Apply the shared convergence channel-settlement sequence."""
-    settled = _pack_cotravelling_corridor_runs(plans, graph, member_runs)
-    settled = _separate_distinct_cotravelling_trunks(settled, graph, member_runs)
-    settled = _settle_shared_trunk_channels(settled, ctx.curve_radius)
-    settled = _settle_shared_opening_pivots(settled, graph)
-    settled = _settle_shared_source_openings(settled, ctx.curve_radius)
-    settled = _settle_opposing_landing_channels(
-        settled, graph, exit_turn_plans, ctx.curve_radius
-    )
-    settled = _settle_landing_trunk_flanks(settled, graph, ctx.curve_radius)
-    settled = _settle_opposing_gap_flanks(
-        settled,
-        graph,
-        ctx.curve_radius,
-        ctx.offset_step,
-        _exit_owned_flanks(settled, exit_turn_plans),
-        fixed_channels,
-        (
-            _fixed_exit_axis_channels(exit_turn_plans)
-            if ctx.prior_exit_turn_dispositions is not None
-            else frozenset()
-        ),
-    )
-    settled = _reconcile_continuation_ownership(settled)
-    return _reconcile_landing_handedness(settled)
-
-
 def _settle_eligible(
     execution: ConvergencePlanExecution,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
     planned_system_ids: frozenset[RouteSystemId],
-) -> tuple[tuple[ConvergencePlan, ...], tuple[ExitTurnPlan, ...]]:
-    """The geometry-owning plans of *planned_system_ids* and their exit turns."""
-    return (
-        tuple(
-            plan
-            for plan in execution.plans
-            if plan.system_id in planned_system_ids and plan.owns_geometry
-        ),
-        tuple(plan for plan in exit_turn_plans if plan.system_id in planned_system_ids),
+) -> tuple[ConvergencePlan, ...]:
+    """The geometry-owning plans of *planned_system_ids*."""
+    return tuple(
+        plan
+        for plan in execution.plans
+        if plan.system_id in planned_system_ids and plan.owns_geometry
     )
 
 
@@ -4564,10 +2572,8 @@ def _settle_convergence_execution(
     graph: MetroGraph,
     ctx: _RoutingCtx,
     *,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
     planned_system_ids: frozenset[RouteSystemId],
     member_geometry: MemberGeometryExecution | None = None,
-    include_resources: bool = False,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Settle the eligible owners of *planned_system_ids* back into *execution*.
@@ -4576,26 +2582,13 @@ def _settle_convergence_execution(
     fixed obstacles the corridor runs pack against, and the seats it settles on
     have to survive the feasibility check that closes convergence planning.
     """
-    eligible, planned_exit_turns = _settle_eligible(
-        execution, exit_turn_plans, planned_system_ids
-    )
+    eligible = _settle_eligible(execution, planned_system_ids)
     fixed_channels = (
         _planned_member_gap_channels(eligible, member_geometry)
         if member_geometry is not None
         else ()
     )
-    settled = _settle_convergence_geometry(
-        eligible,
-        graph,
-        ctx,
-        planned_exit_turns,
-        fixed_channels,
-        (
-            _member_corridor_runs(eligible, member_geometry, graph)
-            if member_geometry is not None
-            else ()
-        ),
-    )
+    settled = _reconcile_landing_handedness(_reconcile_continuation_ownership(eligible))
     clearance_requirements = execution.clearance_requirements
     if member_geometry is not None:
         measured_requirements = _validate_final_convergence_feasibility(
@@ -4613,13 +2606,12 @@ def _settle_convergence_execution(
         )
     settled_by_id = {plan.id: plan for plan in settled}
     plans = tuple(settled_by_id.get(plan.id, plan) for plan in execution.plans)
-    references, demands = _resources(graph, plans) if include_resources else ((), ())
     return ConvergencePlanExecution(
         plans,
-        references,
-        demands,
+        (),
+        (),
         execution.diagnostics,
-        _query(plans, execution.query._edge_order, clearance_requirements),
+        _query(plans, clearance_requirements),
         clearance_requirements,
     )
 
@@ -4629,10 +2621,8 @@ def settle_global_convergence_execution(
     graph: MetroGraph,
     ctx: _RoutingCtx,
     *,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
     member_geometry: MemberGeometryExecution,
     planned_system_ids: frozenset[RouteSystemId],
-    include_resources: bool,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Settle post-member eligible owners before final atomic disposition."""
@@ -4640,10 +2630,8 @@ def settle_global_convergence_execution(
         execution,
         graph,
         ctx,
-        exit_turn_plans=exit_turn_plans,
         planned_system_ids=planned_system_ids,
         member_geometry=member_geometry,
-        include_resources=include_resources,
         allow_clearance_requirements=allow_clearance_requirements,
     )
 
@@ -4653,7 +2641,6 @@ def settle_preliminary_convergence_execution(
     graph: MetroGraph,
     ctx: _RoutingCtx,
     *,
-    exit_turn_plans: tuple[ExitTurnPlan, ...],
     planned_system_ids: frozenset[RouteSystemId],
 ) -> ConvergencePlanExecution:
     """Settle provisional convergence decisions before member allocation."""
@@ -4661,33 +2648,7 @@ def settle_preliminary_convergence_execution(
         execution,
         graph,
         ctx,
-        exit_turn_plans=exit_turn_plans,
         planned_system_ids=planned_system_ids,
-    )
-
-
-def preliminary_member_gap_claims(
-    execution: ConvergencePlanExecution,
-    graph: MetroGraph,
-    planned_system_ids: frozenset[RouteSystemId],
-) -> tuple[PreliminaryGapChannelClaim, ...]:
-    """Expose exact convergence legs to the mutable member allocator."""
-    lookup = gap_lookup_geometry(graph)
-    return tuple(
-        PreliminaryGapChannelClaim(
-            plan.system_id,
-            channel.coordinate,
-            channel.y_lo,
-            channel.y_hi,
-            channel.down,
-            channel.gap,
-            channel.line_ids,
-            channel.source_junction_ids,
-            channel.connector_ids,
-        )
-        for plan in execution.plans
-        if plan.system_id in planned_system_ids and plan.owns_geometry
-        for channel in _plan_gap_channels(plan, graph, lookup)
     )
 
 
@@ -4713,7 +2674,7 @@ def restrict_convergence_execution(
         references,
         demands,
         execution.diagnostics,
-        _query(plans, execution.query._edge_order, clearance_requirements),
+        _query(plans, clearance_requirements),
         clearance_requirements,
     )
 
@@ -4791,9 +2752,9 @@ def _route_covers_segment(
 
 
 def _trunk_segments(
-    axis: ConvergenceTrunkAxis, *, coordinate: float | None = None
+    axis: ConvergenceTrunkAxis,
 ) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
-    lateral_coordinate = axis.coordinate if coordinate is None else coordinate
+    lateral_coordinate = axis.coordinate
     source_longitudinal, target_longitudinal = (
         (axis.extent_start, axis.extent_end)
         if axis.direction in {Direction.R, Direction.D}
@@ -4907,1151 +2868,6 @@ def _trunk_segment_ranks(
         rank
         for rank, segment in enumerate(zip(route.points, route.points[1:]))
         if any(_segments_overlap(segment, item) for item in planned)
-    )
-
-
-# A trunk skeleton is one connected polyline of six points -- five runs --
-# travelled from the source member's endpoint to the target member's: the source
-# flank run, the source connector, the central run the axis states, the target
-# connector, and the target flank run.  ``_trunk_segments`` lists the central run
-# low-to-high whatever the travel direction, so an L- or U-running trunk's
-# central run is reversed here before it can close the chain.
-_TRUNK_SKELETON_SOURCE_FLANK_RANK = 0
-_TRUNK_SKELETON_CENTRAL_RANK = 2
-_TRUNK_SKELETON_TARGET_FLANK_RANK = 4
-_TRUNK_SKELETON_CONNECTOR_RANKS = (1, 3)
-
-
-def _trunk_skeleton_travel_points(
-    axis: ConvergenceTrunkAxis,
-) -> list[tuple[float, float]]:
-    """*axis*'s complete trunk skeleton as one connected travel-order polyline."""
-    central = _trunk_segments(axis)[0]
-    if axis.direction in {Direction.L, Direction.U}:
-        central = (central[1], central[0])
-    runs = (
-        _trunk_run_in_travel_order(axis, 2),
-        _trunk_run_in_travel_order(axis, 1),
-        central,
-        _trunk_run_in_travel_order(axis, 3),
-        _trunk_run_in_travel_order(axis, 4),
-    )
-    points = [runs[0][0]]
-    for run in runs:
-        if not _points_coincide(points[-1], run[0]):
-            raise ConvergenceInvariantError(
-                "convergence trunk skeleton polyline does not close"
-            )
-        points.append(run[1])
-    return points
-
-
-def _plan_section_ids(plan: ConvergencePlan, graph: MetroGraph) -> frozenset[str]:
-    """The sections *plan*'s members start in, end in, or pass a port of."""
-    return frozenset(
-        section_id
-        for edge in plan.resolved_member_edges
-        for endpoint in (edge.source, edge.target)
-        if (section_id := graph.section_for_station(endpoint)) is not None
-    )
-
-
-def _on_central_run(point: tuple[float, float], axis: ConvergenceTrunkAxis) -> bool:
-    """Whether *point* stands on the central run the exposed scalar states.
-
-    Membership is read from the axis's own declared central coordinate and
-    longitudinal extent: the central run is the one coordinate the scalar moves,
-    so a dependant either shares that coordinate along the run or it does not.
-    This is a structural membership test against the stated run, not a proximity
-    search over the trunk polyline.
-    """
-    lateral = 1 if axis.axis is DemandAxis.X else 0
-    longitudinal = 1 - lateral
-    low, high = sorted((axis.extent_start, axis.extent_end))
-    return (
-        abs(point[lateral] - axis.coordinate) <= COORD_TOLERANCE
-        and low - COORD_TOLERANCE <= point[longitudinal] <= high + COORD_TOLERANCE
-    )
-
-
-def _skeleton_controlled_point_ranks(axis: ConvergenceTrunkAxis) -> tuple[int, ...]:
-    """Trunk skeleton point ranks the exposed scalar moves.
-
-    The central run is always stated; a flank joins it only where it collapses
-    onto the moving coordinate, otherwise it stays an uncontrolled fixed dogleg.
-    """
-    source_collapsed = (
-        abs(axis.source_flank_coordinate - axis.coordinate) <= COORD_TOLERANCE
-    )
-    target_collapsed = (
-        abs(axis.target_flank_coordinate - axis.coordinate) <= COORD_TOLERANCE
-    )
-    ranks: list[int] = []
-    if source_collapsed:
-        ranks.extend((0, 1))
-    ranks.extend((2, 3))
-    if target_collapsed:
-        ranks.extend((4, 5))
-    return tuple(ranks)
-
-
-class _ConvergenceRoleKind(Enum):
-    """The plan field one convergence control role names."""
-
-    SKELETON = "point"
-    LANDING_JOIN = "join"
-    LANDING_OPENING = "opening"
-    LANDING_OPENING_END = "opening-end"
-    CONTINUATION_START = "start"
-    FEEDER_ENDPOINT = "endpoint"
-
-
-def _convergence_dependant_roles(
-    plan: ConvergencePlan,
-) -> Iterator[tuple[str, _ConvergenceRoleKind, EmissionMemberId]]:
-    """Role slug, field kind and owning member of every dependant role.
-
-    The single source for the dependant role shapes -- one per landing join,
-    per opening turn present and the end of that turn's descent, per
-    continuation start and per feeder ownership endpoint.  The completeness
-    oracle, the recipe builder and the grant applier all consume this in the
-    same order, so a slug rename lands in one place rather than silently
-    desyncing hand-written copies.
-    """
-    for landing in plan.landings:
-        yield (
-            f"landing:{landing.member_id}|join",
-            _ConvergenceRoleKind.LANDING_JOIN,
-            landing.member_id,
-        )
-        if landing.opening_turn_segment is not None:
-            yield (
-                f"landing:{landing.member_id}|opening",
-                _ConvergenceRoleKind.LANDING_OPENING,
-                landing.member_id,
-            )
-            yield (
-                f"landing:{landing.member_id}|opening-end",
-                _ConvergenceRoleKind.LANDING_OPENING_END,
-                landing.member_id,
-            )
-    for continuation in plan.outgoing_continuations:
-        yield (
-            f"continuation:{continuation.member_id}|start",
-            _ConvergenceRoleKind.CONTINUATION_START,
-            continuation.member_id,
-        )
-    for ownership in plan.endpoint_ownership:
-        if ownership.role is ConvergenceEndpointRole.FEEDER:
-            yield (
-                f"feeder:{ownership.member_id}|endpoint",
-                _ConvergenceRoleKind.FEEDER_ENDPOINT,
-                ownership.member_id,
-            )
-
-
-def _convergence_dependant_role_slugs(plan: ConvergencePlan) -> Iterator[str]:
-    """Bare role-slug for every dependant one eligible plan's scalar governs."""
-    for slug, _kind, _member_id in _convergence_dependant_roles(plan):
-        yield slug
-
-
-def _convergence_recipe_role_ids(
-    plan: ConvergencePlan, variable_id: str
-) -> frozenset[str]:
-    """Every control role one eligible plan's complete recipe must name.
-
-    Derived by structural identity -- the trunk skeleton the scalar states plus
-    one role per landing join, per opening turn and its descent's end, per
-    continuation start and per feeder ownership endpoint the setters move --
-    never by geometry.  This is the completeness oracle: a recipe naming a
-    different set is missing or inventing a dependant.
-    """
-    axis = plan.trunk_axis
-    assert axis is not None
-    roles = {
-        f"{variable_id}|point:{rank}" for rank in _skeleton_controlled_point_ranks(axis)
-    }
-    roles |= {
-        f"{variable_id}|{slug}" for slug in _convergence_dependant_role_slugs(plan)
-    }
-    return frozenset(roles)
-
-
-def _validate_convergence_recipe_completeness(
-    plan: ConvergencePlan,
-    variable_id: str,
-    recipe: CorridorScalarControlRecipe,
-) -> None:
-    """Fail closed unless *recipe* names exactly the plan's dependant roles.
-
-    Completeness is measured against the plan-derived structural enumeration, so
-    a recipe missing one landing join, opening turn or its end, continuation
-    start or feeder endpoint -- or inventing one the plan does not hold -- raises
-    rather than validating a partial recipe.
-    """
-    named = {point.role_id for point in recipe.controlled_points} | {
-        point.role_id for point in recipe.fixed_points
-    }
-    if named != _convergence_recipe_role_ids(plan, variable_id):
-        raise ConvergenceInvariantError(
-            f"planned convergence {plan.id} has an incomplete control recipe"
-        )
-
-
-def _dependant_anchor_target(
-    owner_id: str,
-    variable_id: str,
-    edge: Edge,
-    connector_ids: tuple[ConnectorId, ...],
-    role_slug: str,
-    point: tuple[float, float],
-) -> tuple[CorridorCohortTarget, str, tuple[str, str, str]]:
-    """One immutable single-point target a dependant control role resolves onto.
-
-    The dependant lives on its own synthetic target, never spliced into the
-    trunk route: the trunk skeleton's five segment ranks stay exactly what the
-    scalar states.
-    """
-    member_id = f"{variable_id}|{role_slug}|anchor"
-    edge_key = (
-        f"{member_id}|source",
-        f"{member_id}|target",
-        f"{member_id}|line",
-    )
-    route = RoutedPath(edge, edge.line_id, [point], is_inter_section=True)
-    target = CorridorCohortTarget(
-        member_id,
-        owner_id,
-        edge_key,
-        RouteFamilyId.MERGE_TRUNK,
-        connector_ids,
-        route,
-        False,
-    )
-    return target, member_id, edge_key
-
-
-def _dependant_control_point(
-    owner_id: str,
-    variable_id: str,
-    edge: Edge,
-    connector_ids: tuple[ConnectorId, ...],
-    role_slug: str,
-    point: tuple[float, float],
-    control_axis: int,
-    source_coordinate: float,
-    co_moving: bool,
-) -> tuple[
-    CorridorCohortTarget,
-    CorridorScalarControlledPoint | CorridorScalarFixedPoint,
-    str,
-]:
-    """Build a dependant's anchor target and its controlled or fixed control.
-
-    A dependant sharing the scalar's coordinate co-moves and is controlled by an
-    offset from it; one that keeps its own coordinate is fixed under the scalar
-    and named at that coordinate rather than left invisible.
-    """
-    role_id = f"{variable_id}|{role_slug}"
-    target, member_id, edge_key = _dependant_anchor_target(
-        owner_id, variable_id, edge, connector_ids, role_slug, point
-    )
-    control: CorridorScalarControlledPoint | CorridorScalarFixedPoint
-    if co_moving:
-        control = CorridorScalarControlledPoint(
-            member_id=member_id,
-            edge_key=edge_key,
-            connector_ids=connector_ids,
-            point_rank=0,
-            axis=control_axis,
-            source_offset=point[control_axis] - source_coordinate,
-            role_id=role_id,
-        )
-    else:
-        control = CorridorScalarFixedPoint(
-            member_id=member_id,
-            edge_key=edge_key,
-            connector_ids=connector_ids,
-            point_rank=0,
-            axis=control_axis,
-            coordinate=point[control_axis],
-            role_id=role_id,
-        )
-    return target, control, role_id
-
-
-_OPENING_DESCENT_AXIS = 1
-"""Point index an opening turn's descent runs along, whatever the trunk's axis."""
-
-
-def _convergence_dependant_recipe(
-    plan: ConvergencePlan,
-    variable_id: str,
-    edge: Edge,
-    connector_ids: tuple[ConnectorId, ...],
-    curve_radius: float,
-) -> tuple[
-    tuple[CorridorScalarControlledPoint, ...],
-    tuple[CorridorScalarFixedPoint, ...],
-    tuple[CorridorScalarDirectedRunway, ...],
-    tuple[CorridorCohortTarget, ...],
-]:
-    """Name every per-element dependant one eligible plan's scalar governs.
-
-    Each landing join, continuation start and feeder endpoint relates to the
-    scalar on its lateral coordinate.  An opening turn is a vertical descent, so
-    its column is an x-value whatever the trunk's axis; the central scalar never
-    moves that column, so it is always fixed.  The descent's end co-moves
-    exactly when it lands on the lane its landing joins on, so the descent keeps
-    reaching the trunk the join moves to.  Every landing carries its approach
-    runway as a directed feasibility invariant anchored on the feeder's own
-    fixed turn, rather than a re-derived length.  A co-moving descent end
-    carries one too, anchored on the descent's fixed start: the descent turns
-    at both ends, so it owes a full curve radius to each turn.
-    """
-    axis = plan.trunk_axis
-    assert axis is not None
-    lateral = 1 if axis.axis is DemandAxis.X else 0
-    source_coordinate = axis.coordinate
-    plan_owner_id = str(plan.id)
-
-    controlled: list[CorridorScalarControlledPoint] = []
-    fixed: list[CorridorScalarFixedPoint] = []
-    runways: list[CorridorScalarDirectedRunway] = []
-    targets: list[CorridorCohortTarget] = []
-
-    def add(
-        role_slug: str,
-        point: tuple[float, float],
-        control_axis: int,
-        co_moving: bool | None = None,
-    ) -> str:
-        if co_moving is None:
-            co_moving = control_axis == lateral and _on_central_run(point, axis)
-        target, control, role_id = _dependant_control_point(
-            plan_owner_id,
-            variable_id,
-            edge,
-            connector_ids,
-            role_slug,
-            point,
-            control_axis,
-            source_coordinate,
-            co_moving,
-        )
-        targets.append(target)
-        if isinstance(control, CorridorScalarControlledPoint):
-            controlled.append(control)
-        else:
-            fixed.append(control)
-        return role_id
-
-    def add_runway(
-        controlled_role_id: str,
-        axis_index: int,
-        direction_sign: int,
-        minimum_distance: float,
-        anchor_coordinate: float,
-    ) -> None:
-        anchor_member = f"{controlled_role_id}|anchor"
-        runways.append(
-            CorridorScalarDirectedRunway(
-                owner_id=plan_owner_id,
-                member_id=anchor_member,
-                edge_key=(
-                    f"{anchor_member}|source",
-                    f"{anchor_member}|target",
-                    f"{anchor_member}|line",
-                ),
-                controlled_role_id=controlled_role_id,
-                axis=axis_index,
-                direction_sign=direction_sign,
-                minimum_distance=minimum_distance,
-                anchor_coordinate=anchor_coordinate,
-            )
-        )
-
-    role_slugs = _convergence_dependant_role_slugs(plan)
-    for landing in plan.landings:
-        join_point = landing.join_point
-        join_co_moving = _on_central_run(join_point, axis)
-        join_role = add(next(role_slugs), join_point, lateral)
-        if landing.opening_turn_segment is not None:
-            assert landing.opening_turn_coordinate is not None
-            add(
-                next(role_slugs),
-                (landing.opening_turn_coordinate, join_point[1]),
-                0,
-                co_moving=False,
-            )
-            opening_start, opening_end = landing.opening_turn_segment
-            end_co_moving = (
-                join_co_moving
-                and abs(opening_end[lateral] - join_point[lateral]) <= COORD_TOLERANCE
-            )
-            end_role = add(
-                next(role_slugs), opening_end, lateral, co_moving=end_co_moving
-            )
-            if end_co_moving and lateral == _OPENING_DESCENT_AXIS:
-                add_runway(
-                    end_role,
-                    _OPENING_DESCENT_AXIS,
-                    1 if opening_end[1] > opening_start[1] else -1,
-                    2 * curve_radius,
-                    opening_start[_OPENING_DESCENT_AXIS],
-                )
-        approach_index = landing.approach_axis.point_index
-        direction_sign = int(landing.approach_direction.sign)
-        add_runway(
-            join_role,
-            approach_index,
-            direction_sign,
-            curve_radius,
-            landing.join_point[approach_index]
-            - landing.minimum_runway * direction_sign,
-        )
-    for continuation in plan.outgoing_continuations:
-        add(next(role_slugs), continuation.start_point, lateral)
-    for ownership in plan.endpoint_ownership:
-        if ownership.role is ConvergenceEndpointRole.FEEDER:
-            add(next(role_slugs), ownership.endpoint, lateral)
-
-    return tuple(controlled), tuple(fixed), tuple(runways), tuple(targets)
-
-
-def _convergence_corridor_target(
-    plan: ConvergencePlan,
-    ctx: _RoutingCtx,
-) -> (
-    tuple[
-        CorridorCohortTarget,
-        tuple[CorridorCohortTarget, ...],
-        CorridorScalarVariable,
-        CorridorScalarControlRecipe,
-    ]
-    | None
-):
-    """Expose one plan-owned trunk skeleton and its dependants as one variable.
-
-    The scalar variable states the central run; its two endpoints, named in the
-    control recipe, are the pivots the flank connectors turn on.  A flank
-    collapsed onto the trunk coordinate has no connector to turn, so its flank
-    run stands on the moving coordinate: its endpoints join the recipe too, so it
-    moves with the trunk rather than standing on the coordinate uncontrolled.  A
-    flank that keeps its own coordinate stays an uncontrolled, immutable dogleg.
-
-    The recipe also names every per-element dependant the setters move -- each
-    landing join, opening turn and its end, continuation start and feeder
-    endpoint -- as a controlled point where it shares the scalar's coordinate or
-    a fixed point where it keeps its own, each resolving onto its own immutable
-    single-point target rather than a vertex spliced into the trunk route.
-    """
-    axis = plan.trunk_axis
-    if axis is None or plan.primary_trunk_member_id is None:
-        return None
-    ownership = next(
-        (
-            item
-            for item in plan.endpoint_ownership
-            if item.member_id == plan.primary_trunk_member_id
-        ),
-        None,
-    )
-    if ownership is None:
-        return None
-    edge_key = (ownership.edge.source, ownership.edge.target, ownership.edge.line_id)
-    edge = ctx.edge_by_key.get(edge_key)
-    if edge is None:
-        return None
-    points = _trunk_skeleton_travel_points(axis)
-    route = RoutedPath(edge, edge.line_id, points, is_inter_section=True)
-    owner_id = str(plan.id)
-    variable_id = f"convergence-trunk|{owner_id}"
-    member_id = f"{variable_id}|footprint"
-    target_edge_key = (
-        f"{variable_id}|source",
-        f"{variable_id}|target",
-        f"{variable_id}|line",
-    )
-    coordinate_axis = 1 if axis.axis is DemandAxis.X else 0
-    source_collapsed = (
-        abs(axis.source_flank_coordinate - axis.coordinate) <= COORD_TOLERANCE
-    )
-    target_collapsed = (
-        abs(axis.target_flank_coordinate - axis.coordinate) <= COORD_TOLERANCE
-    )
-    skeleton_points = tuple(
-        CorridorScalarControlledPoint(
-            member_id=member_id,
-            edge_key=target_edge_key,
-            connector_ids=ownership.connector_ids,
-            point_rank=point_rank,
-            axis=coordinate_axis,
-            source_offset=0.0,
-            role_id=f"{variable_id}|point:{point_rank}",
-        )
-        for point_rank in _skeleton_controlled_point_ranks(axis)
-    )
-    (
-        dependant_controlled,
-        dependant_fixed,
-        dependant_runways,
-        dependant_targets,
-    ) = _convergence_dependant_recipe(
-        plan, variable_id, edge, ownership.connector_ids, ctx.curve_radius
-    )
-    recipe = CorridorScalarControlRecipe(
-        owner_id=owner_id,
-        source_coordinate=axis.coordinate,
-        controlled_points=(*skeleton_points, *dependant_controlled),
-        fixed_points=dependant_fixed,
-        directed_runways=dependant_runways,
-        governed_member_ids=frozenset(str(member_id) for member_id in plan.member_ids),
-    )
-    _validate_convergence_recipe_completeness(plan, variable_id, recipe)
-    legal_crossings = {_TRUNK_SKELETON_CENTRAL_RANK, *_TRUNK_SKELETON_CONNECTOR_RANKS}
-    if source_collapsed:
-        legal_crossings.add(_TRUNK_SKELETON_SOURCE_FLANK_RANK)
-    if target_collapsed:
-        legal_crossings.add(_TRUNK_SKELETON_TARGET_FLANK_RANK)
-    target = CorridorCohortTarget(
-        member_id,
-        owner_id,
-        target_edge_key,
-        RouteFamilyId.MERGE_TRUNK,
-        ownership.connector_ids,
-        route,
-        True,
-        legal_crossing_segment_ranks=frozenset(legal_crossings),
-        system_id=str(plan.system_id),
-        carrier_ids=_trunk_carrier_ids(plan),
-    )
-    variable = CorridorScalarVariable(
-        variable_id=variable_id,
-        owner_kind=CorridorScalarOwnerKind.CONVERGENCE_TRUNK,
-        owner_id=owner_id,
-        member_id=member_id,
-        edge_key=target_edge_key,
-        connector_ids=ownership.connector_ids,
-        segment_rank=_TRUNK_SKELETON_CENTRAL_RANK,
-        axis=coordinate_axis,
-        coordinate=axis.coordinate,
-    )
-    return target, dependant_targets, variable, recipe
-
-
-def _recipe_drags_entry_port(
-    plan: ConvergencePlan,
-    recipe: CorridorScalarControlRecipe,
-    targets: Iterable[CorridorCohortTarget],
-) -> bool:
-    """Whether *recipe* moves a point standing on an entry-port lane end.
-
-    Every continuation ends on the lane of the entry port it enters, a station
-    the scalar never moves.  A controlled point on that lane end is the port
-    itself: moving the scalar would carry the route off the station it has to
-    enter, so the trunk's coordinate is pinned to the one it stands on.
-    """
-    targets_by_identity = {
-        (target.member_id, target.edge_key): target for target in targets
-    }
-    return any(
-        _points_coincide(
-            targets_by_identity[(point.member_id, point.edge_key)].route.points[
-                point.point_rank
-            ],
-            continuation.end_point,
-        )
-        for point in recipe.controlled_points
-        for continuation in plan.outgoing_continuations
-    )
-
-
-def _pinned_convergence_preference(
-    plan: ConvergencePlan, variable_id: str
-) -> tuple[float, CorridorCoordinateDomain]:
-    """Pin a trunk whose recipe drags an entry port to the coordinate it holds.
-
-    Its only feasible coordinate is that one, whatever clearance band the
-    corridor around it would otherwise allow.
-    """
-    axis = plan.trunk_axis
-    assert axis is not None
-    return axis.coordinate, CorridorCoordinateDomain(
-        variable_id,
-        minimum_coordinate=axis.coordinate,
-        maximum_coordinate=axis.coordinate,
-    )
-
-
-def _convergence_corridor_preference(
-    plan: ConvergencePlan,
-    graph: MetroGraph,
-    variable_id: str,
-) -> tuple[float, CorridorCoordinateDomain]:
-    """Read one trunk's preferred coordinate and complete feasible domain."""
-    axis = plan.trunk_axis
-    assert axis is not None
-    coordinate_axis = 1 if axis.axis is DemandAxis.X else 0
-    band = corridor_clearance_band(
-        graph,
-        axis=coordinate_axis,
-        section_ids=tuple(_plan_section_ids(plan, graph)),
-        coordinate=axis.coordinate,
-        run_start=axis.extent_start,
-        run_end=axis.extent_end,
-    )
-    if band is None:
-        return axis.coordinate, CorridorCoordinateDomain(variable_id)
-    minimum_coordinate = band.lo if math.isfinite(band.lo) else None
-    maximum_coordinate = band.hi if math.isfinite(band.hi) else None
-    preferred_coordinate = axis.coordinate
-    if minimum_coordinate is not None:
-        preferred_coordinate = max(preferred_coordinate, minimum_coordinate)
-    if maximum_coordinate is not None:
-        preferred_coordinate = min(preferred_coordinate, maximum_coordinate)
-    return (
-        preferred_coordinate,
-        CorridorCoordinateDomain(
-            variable_id,
-            minimum_coordinate=minimum_coordinate,
-            maximum_coordinate=maximum_coordinate,
-        ),
-    )
-
-
-def _convergence_corridor_region(
-    plan: ConvergencePlan,
-    graph: MetroGraph,
-) -> RowGapRegion | ColumnGapRegion | None:
-    """Name the adjacent layout boundary containing a planned trunk."""
-    axis = plan.trunk_axis
-    assert axis is not None
-    if axis.axis is DemandAxis.X:
-        upper_row = inter_row_gap_upper_row(graph, axis.coordinate)
-        return None if upper_row is None else RowGapRegion(upper_row, upper_row + 1)
-    gap = gap_lo_for_x(
-        graph,
-        axis.coordinate,
-        axis.extent_start,
-        axis.extent_end,
-    )
-    return None if gap is None else ColumnGapRegion(gap[0], gap[0] + 1)
-
-
-def convergence_corridor_requests(
-    plans: tuple[ConvergencePlan, ...],
-    graph: MetroGraph,
-    ctx: _RoutingCtx,
-) -> tuple[tuple[CorridorCohortTarget, ...], tuple[CorridorScalarRequest, ...]]:
-    """Publish every planned trunk skeleton as one owner-typed scalar request.
-
-    The complete eligible population is fixed before any target is extracted, so
-    an eligible plan can only leave through a raised error, never a silent
-    ``None``: a plan that owns geometry and holds a trunk axis is guaranteed a
-    request.
-    """
-    eligible = tuple(
-        plan for plan in plans if plan.owns_geometry and plan.trunk_axis is not None
-    )
-    owner_ids = [str(plan.id) for plan in eligible]
-    if len(set(owner_ids)) != len(owner_ids):
-        raise ConvergenceInvariantError(
-            "convergence corridor requests have duplicate plan owners"
-        )
-    targets: list[CorridorCohortTarget] = []
-    requests: list[CorridorScalarRequest] = []
-    for plan in eligible:
-        exposed = _convergence_corridor_target(plan, ctx)
-        if exposed is None:
-            raise ConvergenceInvariantError(
-                f"planned convergence {plan.id} has an incomplete trunk identity"
-            )
-        target, dependant_targets, variable, recipe = exposed
-        preferred_coordinate, domain = (
-            _pinned_convergence_preference(plan, variable.variable_id)
-            if _recipe_drags_entry_port(plan, recipe, (target, *dependant_targets))
-            else _convergence_corridor_preference(plan, graph, variable.variable_id)
-        )
-        targets.append(target)
-        targets.extend(dependant_targets)
-        requests.append(
-            CorridorScalarRequest(
-                variable,
-                preferred_coordinate,
-                domain,
-                region=_convergence_corridor_region(plan, graph),
-                control_recipe=recipe,
-            )
-        )
-    return tuple(targets), tuple(requests)
-
-
-CONVERGENCE_CORRIDOR_GRANT_APPLIED = "convergence-corridor-grant-applied"
-"""Diagnostic code naming a trunk whose applied corridor grant moved it."""
-
-_SKELETON_RANK_FIELDS = {
-    0: "source_flank_coordinate",
-    1: "source_flank_coordinate",
-    2: "coordinate",
-    3: "coordinate",
-    4: "target_flank_coordinate",
-    5: "target_flank_coordinate",
-}
-
-
-def _with_axis_value(
-    point: tuple[float, float], axis: int, value: float
-) -> tuple[float, float]:
-    return (value, point[1]) if axis == 0 else (point[0], value)
-
-
-@dataclass(frozen=True)
-class _ConvergenceRoleField:
-    """The plan field one recipe role id names.
-
-    A ``SKELETON`` field is the trunk travel point at ``rank``; every other
-    kind is a field of the member ``member_id`` names.
-    """
-
-    kind: _ConvergenceRoleKind
-    rank: int | None = None
-    member_id: EmissionMemberId | None = None
-
-
-def _convergence_role_fields(
-    plan: ConvergencePlan, variable_id: str
-) -> dict[str, _ConvergenceRoleField]:
-    """The field every role id of *plan*'s recipe names, keyed by role id."""
-    roles = {
-        f"{variable_id}|point:{rank}": _ConvergenceRoleField(
-            _ConvergenceRoleKind.SKELETON, rank=rank
-        )
-        for rank in _SKELETON_RANK_FIELDS
-    }
-    for slug, kind, member_id in _convergence_dependant_roles(plan):
-        roles[f"{variable_id}|{slug}"] = _ConvergenceRoleField(
-            kind, member_id=member_id
-        )
-    return roles
-
-
-def _runway_frame_holds(
-    runway: CorridorScalarDirectedRunway,
-    kind: _ConvergenceRoleKind,
-    landing: ConvergenceLanding,
-    controlled: float,
-    anchor: float,
-) -> bool:
-    """Whether *runway* matches the landing field the plan holds."""
-    if kind is _ConvergenceRoleKind.LANDING_JOIN:
-        return (
-            runway.axis == landing.approach_axis.point_index
-            and runway.direction_sign == int(landing.approach_direction.sign)
-            and abs(
-                runway.direction_sign * (controlled - anchor) - landing.minimum_runway
-            )
-            <= COORD_TOLERANCE_FINE
-        )
-    segment = landing.opening_turn_segment
-    return (
-        segment is not None
-        and runway.axis == _OPENING_DESCENT_AXIS
-        and abs(anchor - segment[0][runway.axis]) <= COORD_TOLERANCE_FINE
-        and runway.direction_sign * (controlled - anchor) > 0.0
-    )
-
-
-def _granted_landing_runways(
-    variable_id: str,
-    recipe: CorridorScalarControlRecipe,
-    roles: Mapping[str, _ConvergenceRoleField],
-    landings: Mapping[EmissionMemberId, ConvergenceLanding],
-    role_point: Callable[[str], tuple[float, float]],
-    written: Mapping[str, tuple[int, float]],
-) -> dict[EmissionMemberId, float]:
-    """Hold every directed runway *recipe* names against the grant's *written* values.
-
-    Raises when a runway was taken on a stale frame or the grant leaves it
-    short of its minimum; returns the new runway of each landing join it moved.
-    """
-    runways: dict[EmissionMemberId, float] = {}
-    for runway in recipe.directed_runways:
-        runway_role = roles.get(runway.controlled_role_id)
-        if runway_role is None or runway_role.kind not in (
-            _ConvergenceRoleKind.LANDING_JOIN,
-            _ConvergenceRoleKind.LANDING_OPENING_END,
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} runway names no landing join or "
-                "opening descent end"
-            )
-        member_id = runway_role.member_id
-        assert member_id is not None
-        landing = landings[member_id]
-        if runway.anchor_coordinate is not None:
-            current_anchor = moved_anchor = runway.anchor_coordinate
-        else:
-            assert runway.anchor_role_id is not None
-            current_anchor = role_point(runway.anchor_role_id)[runway.axis]
-            anchor_write = written.get(runway.anchor_role_id)
-            moved_anchor = (
-                anchor_write[1]
-                if anchor_write is not None and anchor_write[0] == runway.axis
-                else current_anchor
-            )
-        current = role_point(runway.controlled_role_id)[runway.axis]
-        if not _runway_frame_holds(
-            runway, runway_role.kind, landing, current, current_anchor
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} runway of {runway.controlled_role_id} "
-                "was taken on a stale frame"
-            )
-        controlled_write = written.get(runway.controlled_role_id)
-        moved = (
-            controlled_write[1]
-            if controlled_write is not None and controlled_write[0] == runway.axis
-            else current
-        )
-        if moved == current and moved_anchor == current_anchor:
-            continue
-        distance = runway.direction_sign * (moved - moved_anchor)
-        if distance < runway.minimum_distance - COORD_TOLERANCE_FINE:
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} leaves {runway.controlled_role_id} a "
-                f"{distance:g}px directed runway, short of the "
-                f"{runway.minimum_distance:g}px its turns need"
-            )
-        if runway_role.kind is _ConvergenceRoleKind.LANDING_JOIN:
-            runways[member_id] = distance
-    return runways
-
-
-def _granted_convergence_plan(
-    plan: ConvergencePlan,
-    request: CorridorScalarRequest,
-    grant: CorridorScalarGrant,
-) -> tuple[ConvergencePlan, RoutePlanDiagnostic | None]:
-    """Build the plan *grant* leaves, validating it against *request*'s frame.
-
-    Every controlled role is read in its plan field and must sit on the recipe's
-    source frame before anything is written; each is then written with exactly
-    ``grant.coordinate + source_offset`` and nothing else changes except the
-    runway a moved join owes its fixed turn.  The solver round-trips every
-    coordinate through a decimal rational, so a grant within
-    ``COORD_TOLERANCE_FINE`` of its source is that source re-expressed rather
-    than a move, and leaves *plan* as it is.
-    """
-    variable = request.variable
-    variable_id = variable.variable_id
-    recipe = request.control_recipe
-    assert recipe is not None
-    axis = plan.trunk_axis
-    if axis is None or not plan.owns_geometry:
-        raise ConvergenceInvariantError(
-            f"corridor grant {variable_id} names no eligible convergence plan"
-        )
-    lateral = 1 if axis.axis is DemandAxis.X else 0
-    if (
-        abs(axis.coordinate - recipe.source_coordinate) > COORD_TOLERANCE_FINE
-        or abs(variable.coordinate - recipe.source_coordinate) > COORD_TOLERANCE_FINE
-        or variable.axis != lateral
-    ):
-        raise ConvergenceInvariantError(
-            f"corridor grant {variable_id} was taken on a stale trunk frame"
-        )
-    _validate_convergence_recipe_completeness(plan, variable_id, recipe)
-    roles = _convergence_role_fields(plan, variable_id)
-    skeleton = _trunk_skeleton_travel_points(axis)
-    landings = {landing.member_id: landing for landing in plan.landings}
-    continuations = {item.member_id: item for item in plan.outgoing_continuations}
-    feeders = {
-        item.member_id: item
-        for item in plan.endpoint_ownership
-        if item.role is ConvergenceEndpointRole.FEEDER
-    }
-
-    def role_point(role_id: str) -> tuple[float, float]:
-        role = roles[role_id]
-        if role.kind is _ConvergenceRoleKind.SKELETON:
-            assert role.rank is not None
-            return skeleton[role.rank]
-        member_id = role.member_id
-        assert member_id is not None
-        if role.kind is _ConvergenceRoleKind.CONTINUATION_START:
-            return continuations[member_id].start_point
-        if role.kind is _ConvergenceRoleKind.FEEDER_ENDPOINT:
-            return feeders[member_id].endpoint
-        landing = landings[member_id]
-        if role.kind is _ConvergenceRoleKind.LANDING_JOIN:
-            return landing.join_point
-        assert landing.opening_turn_segment is not None
-        assert landing.opening_turn_coordinate is not None
-        if role.kind is _ConvergenceRoleKind.LANDING_OPENING:
-            return (landing.opening_turn_coordinate, landing.join_point[1])
-        return landing.opening_turn_segment[1]
-
-    def stale(role_id: str, axis_index: int, expected: float) -> bool:
-        return (
-            axis_index not in (0, 1)
-            or abs(role_point(role_id)[axis_index] - expected) > COORD_TOLERANCE_FINE
-        )
-
-    for fixed in recipe.fixed_points:
-        if stale(fixed.role_id, fixed.axis, fixed.coordinate):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} fixed role {fixed.role_id} was taken "
-                "on a stale frame"
-            )
-    written: dict[str, tuple[int, float]] = {}
-    trunk_fields: dict[str, float] = {}
-    dependant_writes: dict[
-        tuple[_ConvergenceRoleKind, EmissionMemberId], tuple[int, float]
-    ] = {}
-    for point in recipe.controlled_points:
-        if stale(
-            point.role_id, point.axis, recipe.source_coordinate + point.source_offset
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} controlled role {point.role_id} was "
-                "taken on a stale frame"
-            )
-        value = grant.coordinate + point.source_offset
-        written[point.role_id] = (point.axis, value)
-        role = roles[point.role_id]
-        if role.kind is _ConvergenceRoleKind.SKELETON:
-            assert role.rank is not None
-            name = _SKELETON_RANK_FIELDS[role.rank]
-            if point.axis != lateral or trunk_fields.setdefault(name, value) != value:
-                raise ConvergenceInvariantError(
-                    f"corridor grant {variable_id} states trunk {name} inconsistently"
-                )
-            continue
-        if role.kind is _ConvergenceRoleKind.LANDING_OPENING:
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} controls fixed opening column "
-                f"{point.role_id}"
-            )
-        assert role.member_id is not None
-        dependant_writes[(role.kind, role.member_id)] = (point.axis, value)
-    if trunk_fields.get("coordinate") is None:
-        raise ConvergenceInvariantError(
-            f"corridor grant {variable_id} does not control its trunk run"
-        )
-
-    runways = _granted_landing_runways(
-        variable_id, recipe, roles, landings, role_point, written
-    )
-
-    for name in ("source_flank_coordinate", "target_flank_coordinate"):
-        flank = getattr(axis, name)
-        if (
-            name not in trunk_fields
-            and (flank - axis.coordinate) * (flank - trunk_fields["coordinate"]) <= 0.0
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} would reverse its trunk's "
-                f"{name.removesuffix('_coordinate').replace('_', ' ')} connector"
-            )
-
-    if abs(grant.coordinate_delta) <= COORD_TOLERANCE_FINE:
-        return plan, None
-
-    def moved(
-        kind: _ConvergenceRoleKind,
-        member_id: EmissionMemberId,
-        point: tuple[float, float],
-    ) -> tuple[float, float]:
-        write = dependant_writes.get((kind, member_id))
-        return point if write is None else _with_axis_value(point, *write)
-
-    try:
-        granted = replace(
-            plan,
-            trunk_axis=replace(
-                axis,
-                coordinate=trunk_fields["coordinate"],
-                source_flank_coordinate=trunk_fields.get(
-                    "source_flank_coordinate", axis.source_flank_coordinate
-                ),
-                target_flank_coordinate=trunk_fields.get(
-                    "target_flank_coordinate", axis.target_flank_coordinate
-                ),
-            ),
-            landings=tuple(
-                replace(
-                    landing,
-                    join_point=moved(
-                        _ConvergenceRoleKind.LANDING_JOIN,
-                        landing.member_id,
-                        landing.join_point,
-                    ),
-                    minimum_runway=runways.get(
-                        landing.member_id, landing.minimum_runway
-                    ),
-                    opening_turn_segment=(
-                        None
-                        if landing.opening_turn_segment is None
-                        else (
-                            landing.opening_turn_segment[0],
-                            moved(
-                                _ConvergenceRoleKind.LANDING_OPENING_END,
-                                landing.member_id,
-                                landing.opening_turn_segment[1],
-                            ),
-                        )
-                    ),
-                )
-                for landing in plan.landings
-            ),
-            outgoing_continuations=tuple(
-                replace(
-                    item,
-                    start_point=moved(
-                        _ConvergenceRoleKind.CONTINUATION_START,
-                        item.member_id,
-                        item.start_point,
-                    ),
-                )
-                for item in plan.outgoing_continuations
-            ),
-            endpoint_ownership=tuple(
-                replace(
-                    item,
-                    endpoint=moved(
-                        _ConvergenceRoleKind.FEEDER_ENDPOINT,
-                        item.member_id,
-                        item.endpoint,
-                    ),
-                )
-                if item.role is ConvergenceEndpointRole.FEEDER
-                else item
-                for item in plan.endpoint_ownership
-            ),
-        )
-    except ValueError as error:
-        raise ConvergenceInvariantError(
-            f"corridor grant {variable_id} leaves an invalid convergence plan: {error}"
-        ) from error
-    return granted, RoutePlanDiagnostic(
-        plan.primary_trunk_member_id,
-        CONVERGENCE_CORRIDOR_GRANT_APPLIED,
-        f"convergence {plan.id} trunk granted "
-        f"{recipe.source_coordinate:g} -> {grant.coordinate:g}",
-        blocking=False,
-    )
-
-
-def apply_convergence_corridor_grants(
-    execution: ConvergencePlanExecution,
-    requests: Sequence[CorridorScalarRequest],
-    grants: Sequence[CorridorScalarGrant],
-) -> ConvergencePlanExecution:
-    """Materialise accepted trunk grants through their frozen control recipes.
-
-    A materialiser, not a planner: the request and grant populations are
-    validated whole and every replacement plan is built before any is
-    published, so a defect anywhere leaves *execution* untouched.  Each
-    controlled role receives exactly ``grant.coordinate + source_offset`` in the
-    one plan field it names; nothing is discovered from current geometry, no
-    direction is re-derived, and a move that would shorten a landing's directed
-    runway below its turn, or reverse a flank connector, raises rather than
-    flipping either.
-    """
-    requests_by_id: dict[str, CorridorScalarRequest] = {}
-    for request in requests:
-        if request.variable.variable_id in requests_by_id:
-            raise ConvergenceInvariantError(
-                f"corridor request {request.variable.variable_id} is duplicated"
-            )
-        requests_by_id[request.variable.variable_id] = request
-    grants_by_id: dict[str, CorridorScalarGrant] = {}
-    for grant in grants:
-        if grant.variable_id in grants_by_id:
-            raise ConvergenceInvariantError(
-                f"corridor grant {grant.variable_id} is duplicated"
-            )
-        grants_by_id[grant.variable_id] = grant
-    missing = sorted(requests_by_id.keys() - grants_by_id.keys())
-    extra = sorted(grants_by_id.keys() - requests_by_id.keys())
-    if missing or extra:
-        raise ConvergenceInvariantError(
-            "corridor grants do not complete their requests: "
-            f"missing={missing}, extra={extra}"
-        )
-    plans_by_id = {str(plan.id): plan for plan in execution.plans}
-    replacements: dict[ConvergencePlanId, ConvergencePlan] = {}
-    granted_plan_ids: set[ConvergencePlanId] = set()
-    diagnostics: list[RoutePlanDiagnostic] = []
-    for variable_id in sorted(requests_by_id):
-        request = requests_by_id[variable_id]
-        grant = grants_by_id[variable_id]
-        variable = request.variable
-        if (
-            variable.owner_kind is not CorridorScalarOwnerKind.CONVERGENCE_TRUNK
-            or grant.owner_kind is not CorridorScalarOwnerKind.CONVERGENCE_TRUNK
-            or grant.owner_id != variable.owner_id
-            or variable.owner_id not in plans_by_id
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} has the wrong owner"
-            )
-        recipe = request.control_recipe
-        if (
-            recipe is None
-            or grant.control_recipe != recipe
-            or recipe.owner_id != variable.owner_id
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} does not carry its request's "
-                "control recipe"
-            )
-        if (
-            not math.isfinite(grant.coordinate)
-            or not math.isfinite(grant.coordinate_delta)
-            or abs(
-                grant.coordinate_delta - (grant.coordinate - recipe.source_coordinate)
-            )
-            > COORD_TOLERANCE_FINE
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} has a non-finite or inconsistent "
-                "coordinate"
-            )
-        domain = request.domain
-        if (
-            domain.minimum_coordinate is not None
-            and grant.coordinate < domain.minimum_coordinate - COORD_TOLERANCE_FINE
-        ) or (
-            domain.maximum_coordinate is not None
-            and grant.coordinate > domain.maximum_coordinate + COORD_TOLERANCE_FINE
-        ):
-            raise ConvergenceInvariantError(
-                f"corridor grant {variable_id} lies outside its request's domain"
-            )
-        plan = plans_by_id[variable.owner_id]
-        if plan.id in granted_plan_ids:
-            raise ConvergenceInvariantError(
-                f"convergence {plan.id} carries more than one corridor grant"
-            )
-        granted_plan_ids.add(plan.id)
-        granted, diagnostic = _granted_convergence_plan(plan, request, grant)
-        if granted is not plan:
-            replacements[plan.id] = granted
-        if diagnostic is not None:
-            diagnostics.append(diagnostic)
-    if not replacements:
-        return execution
-    plans = tuple(replacements.get(plan.id, plan) for plan in execution.plans)
-    return replace(
-        execution,
-        plans=plans,
-        diagnostics=(*execution.diagnostics, *diagnostics),
-        query=_query(
-            plans, execution.query._edge_order, execution.clearance_requirements
-        ),
     )
 
 
@@ -6241,6 +3057,12 @@ def _assert_landing_geometry(
 
 
 def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
+    """Bind *route* to its convergence plan and seat it where the plan names.
+
+    A route drawn on its corridor record keeps every run and corner the record
+    states; the plan owns where its end lands along its last run."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     query = ctx.convergences
     if query is None:
         return
@@ -6293,7 +3115,6 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             route,
             landing.opening_turn_coordinate,
             ctx.graph,
-            planned=True,
             # The trunk member's every run and both endpoints are stated by the
             # plan, and the seat below puts each on the coordinate it names.
             carry_tail=plan.primary_trunk_member_id != membership.member_id,
@@ -6314,12 +3135,15 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
         assert plan.trunk_axis is not None
         lane_rank = plan.lane_order.index(route.line_id)
         lane_offset = (len(plan.lane_order) - lane_rank - 1) * ctx.offset_step
-        _seat_route_on_trunk_flanks(
-            route,
-            plan.trunk_axis,
-            ctx.graph,
-            lane_offset,
-        )
+        if not drawn_on_record(
+            ctx, (route.edge.source, route.edge.target, route.line_id)
+        ):
+            _seat_route_on_trunk_flanks(
+                route,
+                plan.trunk_axis,
+                ctx.graph,
+                lane_offset,
+            )
         route.convergence_owned_segment_ranks = ordered_unique(
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))

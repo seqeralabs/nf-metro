@@ -312,7 +312,16 @@ class _Track(NamedTuple):
 
 
 def _join_tracks(a: _Track, b: _Track) -> _Track:
-    """*a* continued by *b*, which starts where *a* ends."""
+    """*a* continued by *b*, which starts where *a* ends.  Where the two run
+    straight through that point and a drawn corner beside it curves past it,
+    the point is no waypoint: the stroke is on the curve there."""
+    if min(len(a.points), len(b.points)) >= 2:
+        before, joint, after = a.points[-2], b.points[0], b.points[1]
+        if (
+            math.dist(before, joint) < a.radii[-2]
+            or math.dist(joint, after) < b.radii[1]
+        ) and point_on_polyline(joint, [before, after], EDGE_CONNECT_TOLERANCE):
+            return _Track(a.points[:-1] + b.points[1:], a.radii[:-1] + b.radii[1:])
     return _Track(a.points + b.points[1:], a.radii[:-1] + [0.0] + b.radii[1:])
 
 

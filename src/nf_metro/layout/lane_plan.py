@@ -19,14 +19,7 @@ The record holds:
   on the side facing the exit leaves the exit's band on its far side, so one
   line keeps one path per grid row;
 - the :class:`TrackPlan`: every in-section ``(node, line)``'s lane, from which
-  every exit's order is read, and every perpendicular port's offsets;
-- the *gap legs*: per inter-column gap, the connectors landing in it and the
-  way they run.  A connector into a LEFT or RIGHT entry that reaches it from
-  off its level lands from a leg in the gap on the entry's side: one passing
-  round its own band (a bypass or U-turn approach) runs to the entry from
-  the side it passes on, one from a section in the gap's other column from
-  its source's level.  Legs running opposite ways over a shared row are one
-  allocation of the gap.
+  every exit's order is read, and every perpendicular port's offsets.
 
 A port's *lane sense* is whether its travel-left to travel-right order runs
 up or down the section's lane index.  A port reads its order in its own
@@ -362,20 +355,6 @@ class ForcedCrossing:
     :attr:`port`, past the rest where they turn into nearer ones."""
 
 
-@dataclass(frozen=True, slots=True)
-class GapLeg:
-    """A connector's leg into a LEFT or RIGHT entry from off its level, in the
-    inter-column gap on the entry's side (see the module docstring)."""
-
-    entry_id: str
-    source_id: str
-    lines: tuple[str, ...]
-    rows: tuple[int, int]
-    """The grid rows the leg's ends lie in, lowest first."""
-    down: bool
-    """Whether the leg runs down the screen to the entry."""
-
-
 def _frozen(mapping: Mapping[_K, _V]) -> Mapping[_K, _V]:
     return MappingProxyType(dict(mapping))
 
@@ -433,11 +412,6 @@ class LanePlan(_Sealed):
     """``(entry, exit, line)`` of every connector that leaves its exit's band
     on its far side."""
     tracks: TrackPlan
-    gap_legs: Mapping[int, tuple[GapLeg, ...]] = field(default_factory=dict)
-    """Keyed by the gap's lower column: the legs landing in it."""
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "gap_legs", _frozen(self.gap_legs))
 
 
 class _Frames:
@@ -3665,62 +3639,7 @@ def build_lane_plan(graph: MetroGraph) -> LanePlan:
         port_orders=port_orders,
         far_sides=_far_sides(planner.builder),
         tracks=planner.plan(port_orders.orders),
-        gap_legs=_gap_legs(graph, port_orders),
     )
-
-
-def _gap_legs(
-    graph: MetroGraph, port_orders: PortOrderPlan
-) -> dict[int, tuple[GapLeg, ...]]:
-    legs: dict[int, list[GapLeg]] = {}
-    for entry_id, port in sorted(graph.ports.items()):
-        if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
-            continue
-        sec = graph.section_for_port(port)
-        left = port.side is PortSide.LEFT
-        gap = sec.grid_col - 1 if left else sec.grid_col + sec.grid_col_span - 1
-        by_source: dict[str, list[str]] = {}
-        for edge in graph.edges_to(entry_id):
-            source = approach_source(graph, edge.source, edge.line_id)
-            by_source.setdefault(source, []).append(edge.line_id)
-        for source_id, lines in by_source.items():
-            approach = port_orders.approaches.get((entry_id, source_id))
-            src_port = run_port(graph, source_id, leaving=True)
-            src = graph.section_for_port(graph.ports[src_port]) if src_port else sec
-            dy = graph.stations[entry_id].y - graph.stations[source_id].y
-            if approach is not None and approach.kind is not ApproachKind.LEVEL:
-                down = approach.side * direction_vector(port_travel(port))[0] < 0
-            elif (
-                approach is None
-                and abs(dy) > SAME_Y_TOLERANCE
-                and (src.grid_col + src.grid_col_span if left else src.grid_col)
-                == gap + 1
-            ):
-                down = dy > 0
-            else:
-                continue
-            rows = sorted((src.grid_row, sec.grid_row))
-            legs.setdefault(gap, []).append(
-                GapLeg(entry_id, source_id, tuple(lines), (rows[0], rows[1]), down)
-            )
-    return {gap: tuple(found) for gap, found in sorted(legs.items())}
-
-
-def gap_counter_runners(
-    graph: MetroGraph, entry_id: str, line_id: str
-) -> tuple[int, list[GapLeg]] | None:
-    """The gap *line_id*'s recorded leg into *entry_id* lands in, with the
-    legs running the other way through it over a shared row."""
-    plan = recorded_lane_plan(graph)
-    for gap, legs in (plan.gap_legs if plan is not None else {}).items():
-        for mine in (g for g in legs if g.entry_id == entry_id and line_id in g.lines):
-            lo, hi = mine.rows
-            return gap, [
-                g
-                for g in legs
-                if g.down is not mine.down and g.rows[0] <= hi and lo <= g.rows[1]
-            ]
-    return None
 
 
 def draw_sign(graph: MetroGraph, port: Port) -> int:

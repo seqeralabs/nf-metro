@@ -40,78 +40,8 @@
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_align_merge_fed_confluence_to_band",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
         "callee": "_clear_bypass_v_label_strikes",
         "removed_by": "B3",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_coincide_fanout_opening_descents",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_coincide_same_line_tracks",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_materialize_gap_slots",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_materialize_trunk_slots",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_nest_bypass_above_over_top_wrap",
-        "removed_by": "B2",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "7go-2b",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -124,36 +54,8 @@
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_separate_opposing_inter_row_trunks",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_settle_same_destination_approach_bundles",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
         "callee": "_spread_diagonal_bundles",
         "removed_by": "B2",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_stagger_convergent_distinct_lines",
-        "removed_by": "7go-2a",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -204,62 +106,6 @@
       },
       {
         "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_align_merge_fed_confluence_to_band",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_materialize_trunk_slots",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "rerun",
-        "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
-        "callee": "_materialize_trunk_slots",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_size_patched_corners",
         "callee": "_size_concentric_cohorts",
         "removed_by": "A4 (mirrored passes)",
@@ -275,106 +121,8 @@
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_bundle_same_destination_tails",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_coincide_fanout_opening_descents",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_coincide_same_line_tracks",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_materialize_gap_slots",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_materialize_trunk_slots",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_size_concentric_cohorts",
         "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_separate_opposing_inter_row_trunks",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_settle_same_destination_approach_bundles",
-        "removed_by": "7go-2b",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_stagger_convergent_distinct_lines",
-        "removed_by": "7go-2a",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "rerun",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_coincide_same_line_tracks",
-        "removed_by": "7go-2a",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
@@ -418,28 +166,12 @@
       }
     ],
     "pinned_later_passes": [
-      "_align_merge_fed_confluence_to_band",
-      "_bundle_divergent_distinct_traverses",
       "_clear_bypass_v_label_strikes",
-      "_coincide_fanout_opening_descents",
-      "_coincide_same_line_fanout_traverses",
-      "_coincide_same_line_tracks",
-      "_hold_runs_in_corridor_clearance",
-      "_materialize_gap_slots",
-      "_materialize_trunk_slots",
-      "_nest_bypass_above_over_top_wrap",
-      "_reconcile_port_peeloff_risers",
-      "_separate_fused_cotravelling_runs",
-      "_separate_opposing_inter_row_trunks",
-      "_settle_same_destination_approach_bundles",
       "_size_concentric_cohorts",
       "_spread_diagonal_bundles",
-      "_stagger_convergent_distinct_lines",
       "_unify_coincident_corner_radii"
     ],
-    "pinned_nested_passes": [
-      "_bundle_same_destination_tails"
-    ]
+    "pinned_nested_passes": []
   },
   "placement": {
     "gate": "List owned by #2171 (the placement programme): engine.py, geometric_bypass.py, phases/ and the other placement modules guard.PLACEMENT_MODULES names.  A new hit fails the test, and an entry that matches no hit must be deleted.",

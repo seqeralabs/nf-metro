@@ -850,7 +850,7 @@ def branch_line_planner(
     graph = directed_graph(sorted({n for edge in edges for n in edge}), edges)
     sink = min(
         (n for n in graph if graph.out_degree(n) == 0),
-        key=lambda n: (-len(nx.ancestors(graph, n)), -graph.in_degree(n), key(n)),
+        key=lambda n: (-len(nx.ancestors(graph, n)), -graph.in_degree[n], key(n)),
     )
     trunk = _longest_path(graph, key, sink)
     lines: LinePlan = [(("main", "Main"), list(pairwise(trunk)))]

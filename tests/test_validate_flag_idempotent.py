@@ -82,19 +82,19 @@ VALIDATE_ABORTS: dict[str, Abort] = {
     ),
     "curve_invariant_repros/inter_row_corridor_overflow": (
         PhaseInvariantError,
-        "after final: exit port 'marking__exit_right' at y=543.6 is off its carrier "
+        "after final: exit port 'marking__exit_right' at y=555.6 is off its carrier "
         "row",
     ),
-    "curve_invariant_repros/rl_return_row_convergence": (
-        LayoutInvariantError,
-        _SETTLED_FINAL,
-    ),
     "hash_seed_determinism/seed_15": (SettledRouteValidationError, _DEFECTIVE_CURVES),
+    "hash_seed_determinism/seed_41": (
+        PhaseInvariantError,
+        "after final: section 's10': exit port 's10__exit_left' leaves a 8.0px gap",
+    ),
     "hash_seed_determinism/seed_77": (SettledRouteValidationError, _DEFECTIVE_CURVES),
     "regressions/approach_order_bottom_entry_refused": (
         PhaseInvariantError,
-        "final: foreign fan diagonal strikes horizontal label(s): 's4n0' "
-        "('assemble_pca')",
+        "after final: row 0 trunk cy drift: section 'sec2' cy=130.0 vs section "
+        "'sec0' cy=122.0",
     ),
     "regressions/approach_order_carry_crossing": (
         PhaseInvariantError,
@@ -127,21 +127,13 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         PhaseInvariantError,
         "after final: station 'q2x0' borders wider fan port 'z2__entry_left'",
     ),
-    "regressions/cohort_grant_beside_seated_runs": (
-        SettledRouteValidationError,
-        _DEFECTIVE_CURVES,
-    ),
     "regressions/cohort_junction_fed_gap_boundary": (
         PhaseInvariantError,
         "after final: entry port 'sec2__entry_left' sits on the flow-END (lo) edge",
     ),
     "regressions/cohort_line_split_branches": (
-        LayoutInvariantError,
-        _SETTLED_FINAL,
-    ),
-    "regressions/cohort_pinned_member_past_fixed_lane": (
-        LayoutInvariantError,
-        _SETTLED_FINAL,
+        SettledRouteValidationError,
+        _DEFECTIVE_CURVES,
     ),
     "regressions/cohort_top_exit_landing_order": (
         PhaseInvariantError,
@@ -172,7 +164,6 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         PhaseInvariantError,
         "final: foreign fan diagonal strikes horizontal label(s): 'q3x2' ('Q3X2')",
     ),
-    "regressions/outward_loop_top_left_entry": (LayoutInvariantError, _SETTLED_FINAL),
     "regressions/perp_entry_column_feeder_conflict": (
         PhaseInvariantError,
         "final: bypass-V flat run collapsed below the minimum visible length at "
@@ -182,13 +173,9 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         PhaseInvariantError,
         "after final: station 's1n3' borders wider fan port 'sec1__exit_right'",
     ),
-    "regressions/perp_entry_column_opposite_side_fan": (
-        SettledRouteValidationError,
-        _DEFECTIVE_CURVES,
-    ),
     "regressions/perp_entry_column_straight_drop": (
-        PhaseInvariantError,
-        "after final: station 's4n3' borders wider fan port 'sec4__exit_right'",
+        LayoutInvariantError,
+        _SETTLED_FINAL,
     ),
     "regressions/perp_exit_single_feeder_landing": (
         PhaseInvariantError,
@@ -197,7 +184,7 @@ VALIDATE_ABORTS: dict[str, Abort] = {
     ),
     "regressions/riboseq_row_trunk_subrun": (
         PhaseInvariantError,
-        "after final: exit port 'psite_id__exit_right' at y=543.6 is off its carrier",
+        "after final: exit port 'psite_id__exit_right' at y=555.6 is off its carrier",
     ),
 }
 

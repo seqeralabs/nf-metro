@@ -98,20 +98,20 @@ def _radius_at(relative_path: str, line_id: str, corner: Point) -> float:
     [
         pytest.param(
             "examples/genomeassembly.mmd",
-            {("hic_reads", (785.0, 243.0)): 14.0, ("assemblies", (781.0, 239.0)): 10.0},
+            {("hic_reads", (792.0, 243.0)): 14.0, ("assemblies", (788.0, 239.0)): 10.0},
             id="genomeassembly",
         ),
         pytest.param(
             "examples/topologies/exit_run_three_drop_columns.mmd",
-            {("report", (814.0, 328.0)): 14.0, ("main", (818.0, 324.0)): 10.0},
+            {("report", (822.0, 328.0)): 14.0, ("main", (826.0, 324.0)): 10.0},
             id="exit_run_three_drop_columns",
         ),
         pytest.param(
             "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd",
             {
-                ("somatic", (570.0, 1557.4)): 18.0,
-                ("tumor_only", (574.0, 1561.4)): 14.0,
-                ("germline", (578.0, 1565.4)): 10.0,
+                ("somatic", (570.0, 1472.2)): 18.0,
+                ("tumor_only", (574.0, 1476.2)): 14.0,
+                ("germline", (578.0, 1480.2)): 10.0,
             },
             id="cross_column_perp_entry_overflow",
         ),

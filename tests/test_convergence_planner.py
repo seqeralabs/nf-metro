@@ -5,11 +5,13 @@ from __future__ import annotations
 import warnings
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
+import nf_metro.layout.routing.normalize as routing_normalize
 from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.geometry import point_to_polyline_distance
@@ -58,14 +60,14 @@ from nf_metro.layout.routing.invariants import (
     check_merge_feeders_land_on_trunk,
 )
 from nf_metro.parser.model import Edge, MetroGraph, PortSide, Station
-from nf_metro.parser.route_topology import ResolvedEdge, build_route_topology_query
+from nf_metro.parser.route_topology import build_route_topology_query
 
 ROOT = Path(__file__).parents[1]
 TOPOLOGIES = ROOT / "examples" / "topologies"
 GUIDE = ROOT / "examples" / "guide"
 FROZEN = ROOT / "tests" / "fixtures" / "hash_seed_determinism"
 STAGGERED_ASSEMBLY = ROOT / "examples" / "genomeassembly_staggered.mmd"
-SEED_15_ABORT = "collinear overlay: line 'l0'"
+SEED_15_ABORT = r"bundle order \(line crosses its bundle-mate\)"
 
 
 def _observe(path: Path):
@@ -73,10 +75,6 @@ def _observe(path: Path):
     offsets = compute_station_offsets(graph)
     observed = observe_route_edges(graph, station_offsets=offsets)
     return graph, offsets, observed
-
-
-def _edge_order(observed) -> tuple[ResolvedEdge, ...]:
-    return tuple(member.edge for member in observed.plan.members)
 
 
 def _observe_text(text: str):
@@ -139,26 +137,13 @@ ROUTABLE_CORPUS = tuple(
     if "nextflow" not in path.parts and "invalid" not in path.parts
 )
 
-# A convergence whose shared-terminal carrier would strand its own exit turn
-# fails closed to the compatibility emitter: no planned geometry draws it
-# correctly, so the retreat is the intended outcome, not a planner gap.
-EXPECTED_CONVERGENCE_DECLINES = frozenset(
-    {
-        (
-            "convergence_shared_terminal_exit_turn.mmd",
-            "convergence landing conflicts with an upstream exit turn",
-        ),
-    }
-)
-
 
 @corpus_check(ROUTABLE_CORPUS)
 def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
     path: Path,
 ) -> None:
     """No map in the corpus reaches emission with a convergence the planner
-    declined, save the fail-closed retreats named in
-    :data:`EXPECTED_CONVERGENCE_DECLINES`.
+    declined.
 
     A ``legacy_reason`` names a decision the planner could not make, which sends
     the whole route system to the compatibility emitter instead of to geometry
@@ -178,10 +163,7 @@ def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
         if item.legacy_reason is not None
         or item.disposition is ConvergenceDisposition.LEGACY
     ]
-    unexpected = [
-        item for item in declined if item not in EXPECTED_CONVERGENCE_DECLINES
-    ]
-    assert unexpected == []
+    assert declined == []
 
 
 @pytest.mark.parametrize(
@@ -243,9 +225,11 @@ def test_planned_convergence_publishes_trunk_and_landing_resources() -> None:
 
 
 def test_overlapping_foreign_convergence_axes_are_indexed() -> None:
-    _graph, _offsets, observed = _observe(
-        TOPOLOGIES / "merge_feeders_three_columns.mmd"
-    )
+    """A convergence of another system whose trunk overlaps this one's is
+    indexed against this trunk and against the corridor reservation this
+    system holds along it.  ``merge_right_entry``'s trunk runs in the bypass
+    band under the bottom row, which its system reserves."""
+    _graph, _offsets, observed = _observe(TOPOLOGIES / "merge_right_entry.mmd")
     first = observed.plan.convergence_plans[0]
     second = replace(
         first,
@@ -388,8 +372,8 @@ def test_multiple_lines_share_the_target_entry_bundle_order() -> None:
 def test_frozen_recovery_seeds_have_complete_planned_convergences(name: str) -> None:
     graph, offsets, observed = _observe(FROZEN / name)
     if name == "seed_15.mmd":
-        # seed_15's convergences plan; its render aborts on two lines sharing
-        # one channel.
+        # seed_15's convergences plan; its render aborts on a line crossing
+        # its bundle-mate.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
@@ -531,7 +515,7 @@ def test_runtime_guard_rejects_a_mutated_planned_opening_segment() -> None:
     execution = replace(
         convergence_routing.empty_convergence_plan_execution(),
         plans=(plan,),
-        query=convergence_routing._query((plan,), _edge_order(observed)),
+        query=convergence_routing._query((plan,)),
     )
 
     with pytest.raises(ConvergenceInvariantError, match="planned opening"):
@@ -773,8 +757,8 @@ def test_perpendicular_entry_convergences_plan_one_trunk_per_crossing_column() -
 def test_a_planned_feeder_leaves_its_fan_on_its_own_line_s_column() -> None:
     """One line leaves one source on one column, plan or no plan.
 
-    ``_divergent_source_groups`` fuses each line's descents at a shared source
-    onto the column its bundled member holds there.  A plan that froze its
+    Every descent of a line out of a shared source stands on the column its
+    bundled member holds there.  A plan that froze its
     feeder's own handler column would stand that descent one lane off its own
     colour: the line drawn twice, and drawn over the neighbouring line whose lane
     it took.
@@ -923,7 +907,7 @@ def test_runtime_guard_rejects_reduced_planned_landing_runway() -> None:
     execution = replace(
         convergence_routing.empty_convergence_plan_execution(),
         plans=(plan,),
-        query=convergence_routing._query((plan,), _edge_order(observed)),
+        query=convergence_routing._query((plan,)),
     )
 
     with pytest.raises(ConvergenceInvariantError, match="runway"):
@@ -986,11 +970,18 @@ def test_convergence_construction_failures_are_not_registered_dispositions() -> 
     assert not set(CONVERGENCE_CONSTRUCTION_FAILURES) & registered.keys()
 
 
+def _unrecorded_ctx() -> SimpleNamespace:
+    """A routing context with no corridor record, so no route is drawn on one."""
+    return SimpleNamespace(graph=MetroGraph(), seats=None)
+
+
 def test_absent_shared_terminal_axis_is_an_optional_construction_result() -> None:
     route = RoutedPath(Edge("source", "target", "line"), "line", [(0.0, 0.0)])
 
     with pytest.raises(convergence_routing._NoSharedTerminalAxis):
-        convergence_routing._shared_terminal_axis((route,), (10.0, 10.0))
+        convergence_routing._shared_terminal_axis(
+            (route,), (10.0, 10.0), _unrecorded_ctx()
+        )
 
 
 @pytest.mark.parametrize(
@@ -1005,17 +996,56 @@ def test_required_shared_terminal_axis_names_the_broken_contract(reason: str) ->
 
     with pytest.raises(UnsupportedConvergenceError, match=reason):
         convergence_routing._required_shared_terminal_axis(
-            (route,), (10.0, 10.0), reason
+            (route,), (10.0, 10.0), reason, _unrecorded_ctx()
         )
 
 
-def test_absent_shared_terminal_axis_selects_the_outgoing_continuation() -> None:
-    observed = _observe(ROOT / "examples" / "riboseq_metro.mmd")[2]
+def test_absent_shared_terminal_axis_selects_the_outgoing_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A convergence whose feeders end on no run the continuation's end shares
+    takes the continuation as its trunk, from the merge to the entry port.
 
-    assert any(
-        plan.primary_trunk_reason is ConvergenceTrunkReason.OUTGOING_CONTINUATION
-        for plan in observed.plan.convergence_plans
+    Every committed map's feeders end on such a run, so each convergence of
+    the map is built a second time from its own inputs with no shared
+    terminal axis; that build reads the inputs and publishes nothing."""
+    real_build = convergence_routing._build_planned_convergence
+    rebuilt: list[tuple[object, object]] = []
+
+    def no_axis(*_args, **_kwargs):
+        raise convergence_routing._NoSharedTerminalAxis
+
+    def build_twice(graph, ctx, scaffold, view, membership, *rest):
+        plan = real_build(graph, ctx, scaffold, view, membership, *rest)
+        with monkeypatch.context() as patch:
+            patch.setattr(convergence_routing, "_shared_terminal_axis", no_axis)
+            again = real_build(graph, ctx, scaffold, view, membership, *rest)
+        (continuation,) = (
+            edge for edge in membership[1] if edge.source == view.junction_id
+        )
+        rebuilt.append((again, continuation))
+        return plan
+
+    monkeypatch.setattr(convergence_routing, "_build_planned_convergence", build_twice)
+    graph, _offsets, _observed = _observe(
+        ROOT / "tests" / "fixtures" / "ambiguous_exit_continuation.mmd"
     )
+
+    assert rebuilt
+    for plan, continuation in rebuilt:
+        assert plan.primary_trunk_reason is ConvergenceTrunkReason.OUTGOING_CONTINUATION
+        assert continuation in plan.resolved_member_edges
+        merge = graph.stations[continuation.source]
+        entry = graph.stations[continuation.target]
+        trunk = plan.trunk_axis
+        assert trunk is not None
+        along = 0 if trunk.axis is DemandAxis.X else 1
+        assert trunk.source_endpoint_coordinate == pytest.approx(
+            (merge.x, merge.y)[along]
+        )
+        assert trunk.target_endpoint_coordinate == pytest.approx(
+            (entry.x, entry.y)[along]
+        )
 
 
 @pytest.mark.parametrize("error", (AssertionError("bug"), TypeError("bug")))
@@ -1043,14 +1073,27 @@ def test_incomplete_semantic_membership_is_a_planning_error(
         _observe(FROZEN / "seed_15.mmd")
 
 
-def test_member_geometry_owns_a_system_when_convergence_declines() -> None:
-    path = TOPOLOGIES / "exit_run_three_drop_columns.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph, offset_step=10.0)
-    observed = observe_route_edges(
-        graph,
-        station_offsets=offsets,
-        offset_step=10.0,
+def test_member_geometry_owns_a_system_when_convergence_declines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A convergence whose feeder landing would move an upstream exit turn
+    declines, and member geometry owns its system.
+
+    No committed map's landing moves an exit turn, so the landing here also
+    moves the second point of the route it lands, the start of its exit
+    turn, as a landing that strands its exit turn would."""
+    real_land = routing_normalize._land_feeder_on_run
+
+    def land_moving_the_exit_turn(route, run, ctx):
+        real_land(route, run, ctx)
+        x, y = route.points[1]
+        route.points[1] = (x + 2.0, y)
+
+    monkeypatch.setattr(
+        routing_normalize, "_land_feeder_on_run", land_moving_the_exit_turn
+    )
+    _graph, _offsets, observed = _observe(
+        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
     plans = observed.plan.convergence_plans
 
@@ -1103,7 +1146,7 @@ def test_runtime_guard_names_the_plan_member_and_broken_join() -> None:
     execution = replace(
         convergence_routing.empty_convergence_plan_execution(),
         plans=(plan,),
-        query=convergence_routing._query((plan,), _edge_order(observed)),
+        query=convergence_routing._query((plan,)),
     )
 
     with pytest.raises(ConvergenceInvariantError) as error:
@@ -1145,7 +1188,7 @@ def test_runtime_guard_rejects_a_disconnected_diagonal_trunk() -> None:
     execution = replace(
         convergence_routing.empty_convergence_plan_execution(),
         plans=(plan,),
-        query=convergence_routing._query((plan,), _edge_order(observed)),
+        query=convergence_routing._query((plan,)),
     )
 
     with pytest.raises(ConvergenceInvariantError, match="does not emit planned"):
@@ -1178,7 +1221,7 @@ def test_runtime_guard_rejects_a_missing_terminal_trunk_cap() -> None:
     execution = replace(
         convergence_routing.empty_convergence_plan_execution(),
         plans=(plan,),
-        query=convergence_routing._query((plan,), _edge_order(observed)),
+        query=convergence_routing._query((plan,)),
     )
 
     with pytest.raises(ConvergenceInvariantError, match="does not emit planned"):

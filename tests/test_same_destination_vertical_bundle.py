@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +16,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.lane_plan import build_lane_plan
 from nf_metro.layout.routing import common as routing_common
-from nf_metro.layout.routing import compute_station_offsets, normalize, route_edges
+from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing import invariants as routing_invariants
 from nf_metro.layout.routing.common import OffsetRegime, RoutedPath
 from nf_metro.layout.routing.corners import resolve_curve_radii
@@ -65,20 +64,20 @@ def test_seed_72_bundles_same_destination_verticals_at_four_pixel_pitch() -> Non
 
     assert purple.points == (
         (200.0, 124.0),
-        (256.0, 124.0),
-        (256.0, 196.0),
-        (564.0, 196.0),
-        (564.0, 120.0),
+        (254.0, 124.0),
+        (254.0, 207.0),
+        (549.0, 207.0),
+        (549.0, 120.0),
         (662.0, 120.0),
     )
     assert purple.curve_radii == (18.0, 10.0, 10.0, 14.0)
     assert blue.points == (
         (530.0, 506.0),
-        (568.0, 506.0),
-        (568.0, 124.0),
+        (553.0, 506.0),
+        (553.0, 124.0),
         (662.0, 124.0),
     )
-    assert blue.curve_radii == (14.0, 10.0)
+    assert blue.curve_radii == (10.0, 10.0)
     assert blue.points[1][0] - purple.points[3][0] == 4.0
     purple_straight = (
         purple.points[4][1] + purple.curve_radii[3],
@@ -91,10 +90,10 @@ def test_seed_72_bundles_same_destination_verticals_at_four_pixel_pitch() -> Non
     assert (
         max(purple_straight[0], blue_straight[0]),
         min(purple_straight[1], blue_straight[1]),
-    ) == (134.0, 186.0)
-    assert _arc_centre(purple, 3) == pytest.approx((578.0, 134.0))
-    assert _arc_centre(blue, 1) == pytest.approx((578.0, 134.0))
-    assert nearby.points[3][0] == 546.0
+    ) == (134.0, 197.0)
+    assert _arc_centre(purple, 3) == pytest.approx((563.0, 134.0))
+    assert _arc_centre(blue, 1) == pytest.approx((563.0, 134.0))
+    assert nearby.points[3][0] == 575.0
 
 
 def _synthetic(
@@ -246,36 +245,9 @@ def _synthetic(
         offset_step=4.0,
         curve_radius=CURVE_RADIUS,
         station_offsets={("entry", "a"): 0.0, ("entry", "b"): 4.0},
-        reversed_sections=set(),
         reserved_bands=ReservedCorridors(),
     )
     return graph, routes, ctx
-
-
-@pytest.mark.parametrize("side", [PortSide.LEFT, PortSide.RIGHT])
-@pytest.mark.parametrize("vertical_sign", [-1, 1], ids=["up", "down"])
-def test_same_target_vertical_bundle_has_mirror_parity(
-    side: PortSide, vertical_sign: int
-) -> None:
-    _graph, routes, ctx = _synthetic(side, vertical_sign)
-    before_radii = [list(route.curve_radii or []) for route in routes]
-
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-
-    by_line = {route.line_id: route for route in routes}
-    follows_port = vertical_sign == (-1 if side is PortSide.LEFT else 1)
-    if side is PortSide.LEFT:
-        expected = (
-            {"a": 170.0, "b": 174.0} if follows_port else {"a": 174.0, "b": 170.0}
-        )
-    else:
-        expected = (
-            {"a": 146.0, "b": 150.0} if follows_port else {"a": 150.0, "b": 146.0}
-        )
-    assert {
-        line_id: route.points[1][0] for line_id, route in by_line.items()
-    } == expected
-    assert [route.curve_radii for route in routes] == before_radii
 
 
 @pytest.mark.parametrize(
@@ -291,7 +263,7 @@ def test_same_target_vertical_bundle_has_mirror_parity(
         "rail",
     ],
 )
-def test_ineligible_same_target_group_is_refused_atomically(case: str) -> None:
+def test_ineligible_same_target_group_is_not_checked_as_a_bundle(case: str) -> None:
     kwargs = {
         "planned": {"planned": True},
         "obstructed": {"obstructed": True},
@@ -302,33 +274,9 @@ def test_ineligible_same_target_group_is_refused_atomically(case: str) -> None:
         "distant": {"separation": EDGE_TO_BUNDLE_CLEARANCE + 1.0},
         "rail": {"rail": True},
     }[case]
-    _graph, routes, ctx = _synthetic(PortSide.LEFT, -1, **kwargs)
-    before = copy.deepcopy(routes)
-
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-
-    assert routes == before
+    _graph, routes, _ctx = _synthetic(PortSide.LEFT, -1, **kwargs)
     checker = routing_invariants.check_same_destination_approach_bundle
     assert checker(_graph, routes) == []
-
-
-def test_same_target_vertical_bundle_is_idempotent_across_freeze_calls() -> None:
-    _graph, routes, ctx = _synthetic(PortSide.LEFT, -1)
-
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    settled = [
-        (copy.deepcopy(route.points), copy.deepcopy(route.curve_radii))
-        for route in routes
-    ]
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    normalize._settle_same_destination_approach_bundles(
-        routes, ctx, movable_route_ids=frozenset(id(route) for route in routes)
-    )
-    for route in routes:
-        route.route_system_owned_segment_ranks = (1,)
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-
-    assert [(route.points, route.curve_radii) for route in routes] == settled
 
 
 def _proposal_inputs(graph, routes, ctx):
@@ -343,18 +291,7 @@ def _proposal_inputs(graph, routes, ctx):
     return bundle, slots
 
 
-def _route_geometry_state(routes):
-    return tuple(
-        (
-            tuple(route.points),
-            tuple(route.gap_slots),
-            tuple(route.curve_radii or ()),
-        )
-        for route in routes
-    )
-
-
-def test_new_plan_owned_riser_conflict_refuses_tail_move_atomically() -> None:
+def test_new_plan_owned_riser_conflict_refuses_tail_move() -> None:
     graph, routes, ctx = _synthetic(PortSide.LEFT, -1, crossing_blocker=True)
     bundle, slots = _proposal_inputs(graph, routes, ctx)
     moving_route = next(route for route in routes if route.line_id == "a")
@@ -389,12 +326,6 @@ def test_new_plan_owned_riser_conflict_refuses_tail_move_atomically() -> None:
         is None
     )
 
-    before = _route_geometry_state(routes)
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    assert _route_geometry_state(routes) == before
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    assert _route_geometry_state(routes) == before
-
 
 def test_preexisting_riser_conflict_does_not_veto_safe_tail_move() -> None:
     graph, routes, ctx = _synthetic(PortSide.LEFT, -1, preexisting_blocker=True)
@@ -416,11 +347,8 @@ def test_preexisting_riser_conflict_does_not_veto_safe_tail_move() -> None:
     assert baseline_conflicts
     assert not proposed_conflicts - baseline_conflicts
 
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    assert next(route for route in routes if route.line_id == "a").points[1][0] == 170.0
 
-
-def test_near_section_edge_refuses_tail_move_and_retry_is_stable() -> None:
+def test_near_section_edge_refuses_tail_move() -> None:
     graph, routes, ctx = _synthetic(PortSide.LEFT, -1)
     bundle, slots = _proposal_inputs(graph, routes, ctx)
     target_x = slots["a"].peel_x
@@ -435,17 +363,12 @@ def test_near_section_edge_refuses_tail_move_and_retry_is_stable() -> None:
         bbox_h=140.0,
     )
 
-    before = _route_geometry_state(routes)
     assert (
         routing_common.feasible_same_destination_approach_proposals(
             graph, routes, bundle, slots
         )
         is None
     )
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    assert _route_geometry_state(routes) == before
-    normalize._settle_same_destination_approach_bundles(routes, ctx)
-    assert _route_geometry_state(routes) == before
 
 
 def test_same_target_vertical_bundle_guard_is_fail_loud_and_non_vacuous() -> None:
@@ -484,8 +407,8 @@ def test_same_target_vertical_bundle_guard_catches_seed_72_prefix() -> None:
         is_inter_section=True,
         curve_radii=list(observed_blue.curve_radii),
     )
-    purple.points[3] = (558.0, purple.points[3][1])
-    purple.points[4] = (558.0, purple.points[4][1])
+    purple.points[3] = (543.0, purple.points[3][1])
+    purple.points[4] = (543.0, purple.points[4][1])
     checker = getattr(
         routing_invariants, "check_same_destination_approach_bundle", None
     )
@@ -495,7 +418,7 @@ def test_same_target_vertical_bundle_guard_catches_seed_72_prefix() -> None:
     assert [
         (violation.line_id, violation.actual_x, violation.expected_x)
         for violation in violations
-    ] == [("l6", 558.0, 564.0)]
+    ] == [("l6", 543.0, 549.0)]
 
 
 def _stepped_bundle(directive: str):

@@ -29,6 +29,7 @@ from nf_metro.layout import route_plan as route_plan_module
 from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.route_plan import RoutePlan, serialize_route_plan
 from nf_metro.layout.routing import (
+    centrelines,
     core,
     corridor_cohort_integration,
     member_geometry,
@@ -40,10 +41,9 @@ ROOT = Path(__file__).parents[1]
 
 MERGE_RIGHT_ENTRY = "examples/topologies/merge_right_entry.mmd"
 
-MOVED_GRANT = "tests/data/corridor_cohort_witnesses/moved_trunk_grant_entry_feed.mmd"
-# The compile grants MOVED_GRANT's one convergence trunk this move off its
-# source coordinate.
-MOVED_GRANT_DELTA = 4.0
+# Its accepted plan holds the member segments the solve seats on runs the
+# corridor record does not draw.
+SEATED_SEGMENTS = "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd"
 
 GRANTED_FIXTURES = (
     MERGE_RIGHT_ENTRY,
@@ -73,7 +73,6 @@ class _SettleCall:
 @dataclass
 class _Trace:
     calls: list[_SettleCall] = field(default_factory=list)
-    compiling_plans: list[RoutePlan] = field(default_factory=list)
 
 
 @contextmanager
@@ -120,19 +119,12 @@ def _traced(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Trace]:
             stack[-1].executions.append(execution)
         return execution
 
-    real_moved = svg._corridor_grant_moved_plan_ids
-
-    def moved(plan):
-        trace.compiling_plans.append(plan)
-        return real_moved(plan)
-
     monkeypatch.setattr(svg, "_settle_render_geometry", settle)
     monkeypatch.setattr(svg, "observe_route_edges_centred", observe)
     monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", compile_cohorts)
     monkeypatch.setattr(corridor_cohort_integration, "solve_corridor_cohorts", solve)
     monkeypatch.setattr(planning, "prepare_route_system_planning", prepare)
     monkeypatch.setattr(core, "prepare_route_system_planning", prepare)
-    monkeypatch.setattr(svg, "_corridor_grant_moved_plan_ids", moved)
     yield trace
 
 
@@ -149,47 +141,32 @@ def _render(path: str) -> RoutePlan:
 def test_accepted_cohort_plan_is_persisted_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The published record is the accepting execution's, carried onto the
+    canvas by the one move that places the map."""
+    moves: list[tuple[float, float]] = []
+    place = svg._move_onto_the_canvas
+
+    def capture_move(graph, settled, move):
+        moves.append(move)
+        return place(graph, settled, move)
+
+    monkeypatch.setattr(svg, "_move_onto_the_canvas", capture_move)
     with _traced(monkeypatch) as trace:
-        published = _render(MOVED_GRANT)
+        published = _render(SEATED_SEGMENTS)
 
     record = published.accepted_corridor_cohort_plan
     assert record is not None, "the published plan carries no accepted cohort plan"
     assert all(len(call.accepting) <= 1 for call in trace.calls)
     (accepting,) = trace.calls[-1].accepting
-    assert accepting.accepted_corridor_cohort_plan == record
-    trunk = corridor_cohort_integration.AcceptedCorridorOwnerKind.CONVERGENCE_TRUNK
-    assert [
-        owner.coordinate_delta for owner in record.owners if owner.kind is trunk
-    ] == [pytest.approx(MOVED_GRANT_DELTA)]
-
-
-class _Compiled(Exception):
-    """Ends a render at its corridor-cohort compile."""
-
-
-def test_the_moved_grant_witness_compiles_a_trunk_move(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Read at the compile, before settlement checks the grant against the
-    trunk it seats, so a grant that does not move fails here."""
-    real_compile = member_geometry._compile_corridor_cohorts
-    trunk = corridor_cohort_integration.CorridorScalarOwnerKind.CONVERGENCE_TRUNK
-    deltas: list[float] = []
-
-    def compile_and_stop(*args, **kwargs):
-        cohorts = real_compile(*args, **kwargs)[0]
-        assert cohorts is not None
-        deltas.extend(
-            grant.coordinate_delta
-            for grant in cohorts.scalar_grants
-            if grant.owner_kind is trunk
-        )
-        raise _Compiled
-
-    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", compile_and_stop)
-    with pytest.raises(_Compiled):
-        _render(MOVED_GRANT)
-    assert deltas == [pytest.approx(MOVED_GRANT_DELTA)]
+    (move,) = moves
+    assert accepting.accepted_corridor_cohort_plan.translated(move) == record
+    cohorts = accepting.member_geometry.corridor_cohorts
+    assert cohorts is not None
+    segment = corridor_cohort_integration.AcceptedCorridorOwnerKind.MEMBER_SEGMENT
+    assert [owner.kind for owner in record.owners] == [segment] * len(
+        cohorts.allocations
+    )
+    assert record.owners
 
 
 def test_serialized_published_plan_carries_the_accepted_plan(
@@ -250,25 +227,46 @@ def test_serialized_plan_is_independent_of_the_hash_seed() -> None:
     assert len(digests) == 1
 
 
-def test_moved_grant_selects_its_plan_without_diagnostics(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real_moved = svg._corridor_grant_moved_plan_ids
-    with _traced(monkeypatch) as trace:
-        _render(MOVED_GRANT)
+def _trunk_frame(owner_id: str, delta: float):
+    """A convergence-trunk frame of *owner_id* moving its trunk by *delta*."""
+    return corridor_cohort_integration.AcceptedCorridorOwnerFrame(
+        corridor_cohort_integration.AcceptedCorridorOwnerKind.CONVERGENCE_TRUNK,
+        f"convergence-trunk|{owner_id}",
+        owner_id,
+        (f"member|{owner_id}", ("source", "target", "line"), 2),
+        1,
+        100.0,
+        100.0 + delta,
+    )
 
-    moved = [plan for plan in trace.compiling_plans if real_moved(plan)]
-    assert moved, "no observation applied a convergence corridor grant"
-    for plan in moved:
-        record = plan.accepted_corridor_cohort_plan
-        assert record is not None
-        stripped = replace(plan, diagnostics=())
-        assert real_moved(stripped) == {
-            frame.owner_id
-            for frame in record.trunk_grants
-            if abs(frame.coordinate_delta) > COORD_TOLERANCE_FINE
-        }
-        assert real_moved(plan) == real_moved(stripped)
+
+def test_moved_grant_selects_its_plan_without_diagnostics() -> None:
+    """The plans a corridor grant moved are read from the accepted record
+    alone: a trunk frame that moves a published convergence plan's trunk names
+    that plan, one that leaves its trunk where it is or belongs to no published
+    plan does not, and the plan's diagnostics change nothing."""
+    published = _render(MERGE_RIGHT_ENTRY)
+    assert published.diagnostics
+    plan_id = str(published.convergence_plans[0].id)
+
+    def moved(*frames) -> tuple[frozenset[str], frozenset[str]]:
+        owners = tuple(sorted(frames, key=corridor_cohort_integration._owner_order))
+        record = corridor_cohort_integration.AcceptedCorridorCohortPlan(
+            corridor_cohort_integration._accepted_plan_id(owners, ()), owners
+        )
+        plan = replace(published, accepted_corridor_cohort_plan=record)
+        return (
+            svg._corridor_grant_moved_plan_ids(plan),
+            svg._corridor_grant_moved_plan_ids(replace(plan, diagnostics=())),
+        )
+
+    assert moved(
+        _trunk_frame(plan_id, 4.0), _trunk_frame("convergence|unpublished", 4.0)
+    ) == ({plan_id}, {plan_id})
+    assert moved(_trunk_frame(plan_id, COORD_TOLERANCE_FINE / 2)) == (
+        frozenset(),
+        frozenset(),
+    )
 
 
 def _packed_cell_aperture_trace(monkeypatch: pytest.MonkeyPatch) -> _Trace:
@@ -302,7 +300,7 @@ def test_cohorts_compile_at_most_twice_per_settle_call_and_never_after_intent(
         assert all(rank <= intent for rank in call.solve_observations)
 
 
-def _accepted_inputs(monkeypatch: pytest.MonkeyPatch, path: str = MERGE_RIGHT_ENTRY):
+def _accepted_inputs(monkeypatch: pytest.MonkeyPatch, path: str = SEATED_SEGMENTS):
     with _traced(monkeypatch) as trace:
         published = _render(path)
     (execution,) = trace.calls[-1].accepting
@@ -311,26 +309,54 @@ def _accepted_inputs(monkeypatch: pytest.MonkeyPatch, path: str = MERGE_RIGHT_EN
     return published.accepted_corridor_cohort_plan, cohorts, owned
 
 
+def _movable_record_cohorts(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> list[corridor_cohort_integration.CorridorCohortPlan]:
+    """The plan each cohort compile of *path* returns when every target the
+    corridor record draws enters it movable, as a run the solve may seat.
+
+    The render draws its own compile's plan; the second compile reads copies
+    and publishes nothing.
+    """
+    real_compile = member_geometry._compile_corridor_cohorts
+    plans: list[corridor_cohort_integration.CorridorCohortPlan] = []
+
+    def compile_twice(*args, **kwargs):
+        result = real_compile(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(centrelines, "drawn_on_record", lambda _ctx, _key: False)
+            cohorts = real_compile(*args, **kwargs)[0]
+        if cohorts is not None:
+            plans.append(cohorts)
+        return result
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", compile_twice)
+    _render(path)
+    return plans
+
+
 def test_accepted_plan_identity_survives_input_permutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Lock: the record's identity and order depend on content alone."""
-    record, cohorts, owned = _accepted_inputs(
+    cohorts = _movable_record_cohorts(
         monkeypatch, "examples/topologies/plan_owned_distinct_lane_separation.mmd"
-    )
+    )[-1]
+    record = corridor_cohort_integration.accept_corridor_cohort_plan(cohorts, (), ())
     permuted = replace(
         cohorts,
         allocations=cohorts.allocations[::-1],
         landings=cohorts.landings[::-1],
     )
     rebuilt = corridor_cohort_integration.accept_corridor_cohort_plan(
-        permuted, owned[::-1], record.coordinate_translations
+        permuted, (), record.coordinate_translations
     )
     assert rebuilt == record
     assert [frame.identity for frame in rebuilt.owners] == [
         frame.identity for frame in record.owners
     ]
     assert len(record.owners) > 3
+    assert cohorts.landings
 
 
 def test_accepted_plan_records_every_moved_coordinate_and_no_other(
@@ -341,9 +367,7 @@ def test_accepted_plan_records_every_moved_coordinate_and_no_other(
     assert len(record.owners) == (
         len(cohorts.allocations) + len(cohorts.landings) + len(owned)
     )
-    (trunk,) = record.trunk_grants
-    assert trunk.recipe is not None
-    assert trunk.recipe.controlled_points
+    assert record.owners
 
 
 def _rebuilt(record, owners):
@@ -386,8 +410,11 @@ def _reorder_owners(record):
 
 
 def _recipe_of_another_owner(record):
-    (trunk,) = record.trunk_grants
-    return replace(trunk, owner_id=trunk.owner_id + "|other")
+    first = record.owners[0]
+    recipe = corridor_cohort_integration.CorridorScalarControlRecipe(
+        first.owner_id + "|other", first.source_coordinate, ()
+    )
+    return replace(first, recipe=recipe)
 
 
 def _nan_coordinate(record):

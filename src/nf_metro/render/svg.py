@@ -42,6 +42,8 @@ from nf_metro.layout.constants import (
     SECTION_Y_GAP,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_membership import RecordError
+from nf_metro.layout.corridor_order import SeatError
 from nf_metro.layout.envelope_settlement import (
     EnvelopeSettlement,
     attach_reroute_ledger_delta,
@@ -86,33 +88,22 @@ from nf_metro.layout.phases.junctions import reanchor_junctions
 from nf_metro.layout.phases.spacing import _bypass_label_obstacles
 from nf_metro.layout.route_plan import (
     ConvergencePlan,
-    DemandAxis,
     ExitTurnPlan,
-    GridSpan,
-    RouteFamilyId,
     RouteMemberGeometryPlan,
     RoutePlan,
     RoutePlanDiagnostic,
     RouteSystem,
     SettlementStage,
     SettlementStageTrace,
-    grid_span_for_sections,
     register_settlement_stage,
     translate_point,
 )
 from nf_metro.layout.route_reservations import (
     CanvasRect,
-    CanvasRegion,
-    ColumnGapRegion,
-    CorridorOrientation,
     FinalCanvasGeometry,
-    GapCorridorBand,
     ReservationCoordinateTranslation,
-    RowGapRegion,
     adopt_route_reservation_ledger,
     attach_reservation_ids_to_routes,
-    gap_corridor_clearance_band,
-    project_reservation_coordinate,
     realise_route_reservations,
 )
 from nf_metro.layout.routing import (
@@ -121,6 +112,8 @@ from nf_metro.layout.routing import (
     compute_station_offsets,
     observe_route_edges_centred,
 )
+from nf_metro.layout.routing.centrelines import SeamError
+from nf_metro.layout.routing.context import assert_seats_hold
 from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.corners import (
     corner_arc_controls,
@@ -135,10 +128,12 @@ from nf_metro.layout.routing.corridor_cohort_integration import (
     CorridorCohortCompilationError,
 )
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-from nf_metro.layout.routing.families import BYPASS_ROUTE_FAMILIES
 from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
+    RecordRunClearanceError,
     assert_render_curve_invariants,
+    check_record_corner_concentricity,
+    check_record_run_clearance,
 )
 from nf_metro.layout.routing.landing_deal import planned_landing_orders
 from nf_metro.layout.routing.offsets import drawn_bundle_span, drawn_line_offsets
@@ -155,7 +150,7 @@ from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
     BoundaryClearanceRequirementKind,
 )
-from nf_metro.layout.title_band import logo_site
+from nf_metro.layout.title_band import logo_site, title_band_bottom
 from nf_metro.manifest import manifest_metadata_svg, node_data_attrs
 from nf_metro.options import LogoSite, Placement
 from nf_metro.parser.model import (
@@ -1051,15 +1046,26 @@ def build_observed_render_plan(
     return ObservedRenderPlan(plan, route_plan)
 
 
-_FOLD_REFRAMED_ABORTS = (
+class TitleBandRunError(RuntimeError):
+    """A run is drawn inside the canvas-top title/logo band."""
+
+
+# The engine's own self-checks that a routed render can fail, from the corridor
+# record's stages through routing to header placement.
+ROUTING_ABORTS = (
     ConvergenceInvariantError,
     CorridorCohortCompilationError,
     CurveInvariantError,
     ExitTurnInvariantError,
     FanRouteInvariantError,
-    LayoutInvariantError,
+    RecordError,
+    RecordRunClearanceError,
+    SeamError,
+    SeatError,
     SectionHeaderClashError,
+    TitleBandRunError,
 )
+_FOLD_REFRAMED_ABORTS = (*ROUTING_ABORTS, LayoutInvariantError)
 
 
 def _fold_threshold_error(graph: MetroGraph) -> FoldThresholdError | None:
@@ -1503,153 +1509,6 @@ def _attach_published_reservation_attribution(
     """Attach the adopted ledger's claimant-exact reservations to each route."""
     attach_reservation_ids_to_routes(routes, plan.reservations)
     validate_published_route_attribution(routes, plan)
-
-
-def _ledger_changes_live_derived_band(
-    graph: MetroGraph,
-    plan: RoutePlan,
-    routes: list[RoutedPath],
-    coordinate_translations: tuple[ReservationCoordinateTranslation, ...] = (),
-) -> bool:
-    """Whether consuming *plan* can change any route-system placement.
-
-    Gap corridors compare the ledger bands with the bands derived from the live
-    route legs.  Canvas bypasses and top-entry columns also consume frozen
-    route-system state before a claim segment exists, while standard L-shaped
-    columns consume the reserved band's centre.  Those placements therefore
-    need their route-family checks in addition to the segment comparisons.
-    """
-    if any(
-        (
-            isinstance(reservation.region, CanvasRegion)
-            and not BYPASS_ROUTE_FAMILIES.isdisjoint(reservation.route_family_ids)
-        )
-        or (
-            isinstance(reservation.region, ColumnGapRegion)
-            and RouteFamilyId.TOP_ENTRY_L_SHAPE in reservation.route_family_ids
-        )
-        for reservation in plan.reservations
-    ):
-        return True
-    corridors = build_reserved_corridors(graph, plan)
-    spans: dict[int, GridSpan | None] = {}
-    live_bands: dict[tuple[int, int, CorridorOrientation], GapCorridorBand | None] = {}
-
-    def route_span(path_rank: int) -> GridSpan | None:
-        if path_rank in spans:
-            return spans[path_rank]
-        route = routes[path_rank]
-        section_ids = tuple(
-            station.section_id
-            for station_id in (route.edge.source, route.edge.target)
-            if (station := graph.stations.get(station_id)) is not None
-            and station.section_id in graph.sections
-        )
-        spans[path_rank] = (
-            grid_span_for_sections(graph, section_ids) if section_ids else None
-        )
-        return spans[path_rank]
-
-    def live_band(
-        path_rank: int, rank: int, orientation: CorridorOrientation
-    ) -> GapCorridorBand | None:
-        key = (path_rank, rank, orientation)
-        if key in live_bands:
-            return live_bands[key]
-        span = route_span(path_rank)
-        if span is None:
-            return None
-        start, end = routes[path_rank].points[rank : rank + 2]
-        horizontal = orientation is CorridorOrientation.HORIZONTAL
-        live_bands[key] = gap_corridor_clearance_band(
-            graph,
-            orientation,
-            span,
-            start[1] if horizontal else start[0],
-            *sorted((start[0], end[0]) if horizontal else (start[1], end[1])),
-        )
-        return live_bands[key]
-
-    for reservation in plan.reservations:
-        region = reservation.region
-        if not isinstance(region, RowGapRegion | ColumnGapRegion):
-            continue
-        boundary = (
-            region.lower_row
-            if isinstance(region, RowGapRegion)
-            else region.right_column
-        )
-        if (
-            isinstance(region, ColumnGapRegion)
-            and RouteFamilyId.STANDARD_L_SHAPE in reservation.route_family_ids
-            and (band := corridors.columns.at(boundary)) is not None
-        ):
-            occupied = [claim.allocation_coordinate for claim in reservation.claims]
-            if (band.lo + band.hi) / 2 != (min(occupied) + max(occupied)) / 2:
-                return True
-        for claim in reservation.claims:
-            route = routes[claim.path_rank]
-            for rank in range(claim.segment_rank, claim.segment_end_rank + 1):
-                derived = live_band(claim.path_rank, rank, reservation.orientation)
-                ledger = corridors.for_segment(
-                    route.edge.source, route.edge.target, route.line_id, rank
-                )
-                allocation_coordinate = project_reservation_coordinate(
-                    claim.allocation_coordinate,
-                    DemandAxis.Y
-                    if reservation.orientation is CorridorOrientation.HORIZONTAL
-                    else DemandAxis.X,
-                    claim.member_id,
-                    coordinate_translations,
-                )
-                if ledger is not None and (
-                    derived is None
-                    or derived.boundary != boundary
-                    or derived.lo != ledger.lo
-                    or derived.hi != ledger.hi
-                    # Only a translation can make a claim's coordinate a
-                    # consequence of consuming the ledger.  A run that hugs the
-                    # box edge its entry port sits on is outside the clearance
-                    # band by construction, so reading an untranslated claim
-                    # against the band would re-route for a position the frozen
-                    # pass had already chosen.
-                    or (
-                        allocation_coordinate != claim.allocation_coordinate
-                        and not ledger.lo - COORD_TOLERANCE_FINE
-                        <= allocation_coordinate
-                        <= ledger.hi + COORD_TOLERANCE_FINE
-                    )
-                ):
-                    return True
-
-    for path_rank, route in enumerate(routes):
-        if not route.is_inter_section:
-            continue
-        if route_span(path_rank) is None:
-            continue
-        for rank, (start, end) in enumerate(zip(route.points, route.points[1:])):
-            dx = abs(end[0] - start[0])
-            dy = abs(end[1] - start[1])
-            if (dx > SAME_COORD_TOLERANCE) == (dy > SAME_COORD_TOLERANCE):
-                continue
-            horizontal = dx > SAME_COORD_TOLERANCE
-            derived = live_band(
-                path_rank,
-                rank,
-                CorridorOrientation.HORIZONTAL
-                if horizontal
-                else CorridorOrientation.VERTICAL,
-            )
-            if derived is None:
-                continue
-            reserved = (corridors.rows if horizontal else corridors.columns).at(
-                derived.boundary
-            )
-            if reserved is not None and (
-                reserved.lo != derived.lo or reserved.hi != derived.hi
-            ):
-                return True
-    return False
 
 
 class _DigestSink:
@@ -2382,12 +2241,7 @@ def _settle_render_geometry(
     settlement = settle_route_envelopes(
         graph, frozen_plan, clearance=_measure_clearance
     )
-    if settlement.translations or _ledger_changes_live_derived_band(
-        graph,
-        frozen_plan,
-        frozen_routes,
-        settlement.coordinate_translations,
-    ):
+    if settlement.translations:
         rerouted_settlement = settlement
         pending_clearance = bool(frozen_plan.boundary_clearance_requirements)
         station_offsets, routes, routed_plan = _resettle(
@@ -2633,6 +2487,7 @@ def _assert_settled_geometry_is_drawable(
         include_deferred_final=deferred_final_route_guards,
     )
     assert_render_header_clearance(graph, strict=effective_strict)
+    assert_seats_hold(graph, settled.station_offsets, settled.routes)
 
 
 def _move_onto_the_canvas(
@@ -2835,7 +2690,6 @@ def _build_render_plan_scaled(
             graph,
             theme.section_label_font_size,
             header_polylines,
-            theme.title_font_size,
             badges=theme.number_sections,
         )
         call_guard(
@@ -2843,11 +2697,32 @@ def _build_render_plan_scaled(
         )
         call_guard(_guard_section_headers_fit_box_width, graph, header_placements)
         call_guard(
+            _guard_record_runs_keep_their_clearance,
+            graph,
+            routes,
+            route_polylines,
+            header_placements,
+        )
+        call_guard(
+            _guard_runs_stand_below_the_title_band,
+            graph,
+            routes,
+            route_polylines,
+            title_band_bottom(graph),
+        )
+        call_guard(
+            _guard_record_corners_are_concentric,
+            graph,
+            routes,
+            route_polylines,
+            route_curve_radii,
+            radius,
+        )
+        call_guard(
             _guard_section_headers_hold_the_reserved_band,
             graph,
             header_placements,
             theme.section_label_font_size,
-            theme.title_font_size,
         )
 
     max_x, max_y = _compute_canvas_bounds(graph, routes, debug, header_placements)
@@ -3983,6 +3858,63 @@ def _guard_section_headers_clear_routes(
         raise SectionHeaderClashError("; ".join(c.message() for c in clashes))
 
 
+def _guard_record_runs_keep_their_clearance(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    polylines: list[list[tuple[float, float]]],
+    placements: dict[str, SectionHeaderPlacement],
+) -> None:
+    """Fail loudly if a run drawn on its corridor record stands closer to a
+    section box or header than its axis's clearance."""
+    found = check_record_run_clearance(
+        graph,
+        routes,
+        polylines,
+        {sid: placement.keepout for sid, placement in placements.items()},
+    )
+    if found:
+        raise RecordRunClearanceError("; ".join(item.message() for item in found))
+
+
+def _guard_runs_stand_below_the_title_band(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    polylines: list[list[tuple[float, float]]],
+    band: float,
+) -> None:
+    """Fail loudly if a run is drawn above ``band``, the bottom of the
+    canvas-top band the map's title or standalone logo is drawn in (0 when it
+    draws neither, as a bare render does).  *polylines* are the drawn ones, on
+    the placed canvas."""
+    if band <= 0.0:
+        return
+    found = [
+        f"{route.edge.source!r}->{route.edge.target!r} line {route.line_id!r} "
+        f"is drawn at y={top:.1f}, inside the canvas-top title/logo band "
+        f"(bottom {band:.1f})"
+        for route, points in zip(routes, polylines, strict=True)
+        if points and (top := min(y for _, y in points)) < band - SAME_COORD_TOLERANCE
+    ]
+    if found:
+        raise TitleBandRunError("; ".join(found))
+
+
+def _guard_record_corners_are_concentric(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    polylines: list[list[tuple[float, float]]],
+    curve_radii: list[list[float] | None],
+    curve_radius: float,
+) -> None:
+    """Fail loudly if two record routes turning together draw arcs about two
+    centres."""
+    found = check_record_corner_concentricity(
+        graph, routes, polylines, curve_radii, curve_radius
+    )
+    if found:
+        raise CurveInvariantError("; ".join(item.message() for item in found))
+
+
 def _guard_section_headers_fit_box_width(
     graph: MetroGraph,
     placements: dict[str, SectionHeaderPlacement],
@@ -4000,11 +3932,10 @@ def _guard_section_headers_hold_the_reserved_band(
     graph: MetroGraph,
     placements: dict[str, SectionHeaderPlacement],
     label_font_size: float,
-    title_font_size: float,
 ) -> None:
     """Fail loudly if a caption reaches past the band its own side leaves free."""
     overreaching = check_section_headers_hold_the_reserved_band(
-        graph, placements, label_font_size, title_font_size
+        graph, placements, label_font_size
     )
     if overreaching:
         raise SectionHeaderBandError(

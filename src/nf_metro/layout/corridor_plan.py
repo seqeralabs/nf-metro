@@ -27,6 +27,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Self, TypeVar
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_order import CorridorRecord
     from nf_metro.layout.routing.common import Direction
     from nf_metro.layout.routing.families import RouteFamilyId
     from nf_metro.layout.routing.reserved_bands import EdgeKey
@@ -100,19 +101,24 @@ class CorridorPath:
     travel, :attr:`CorridorShape.FAN_CORNER` or
     :attr:`CorridorShape.BESIDE_SOURCE`.  ``level`` is set where the family
     leaves its source on a level against a channel: ``None`` for the descent.
+    ``carrier`` is set for :attr:`CorridorShape.HANDOFF` only: the section
+    whose branch of the connection's line it leaves its source on.
     """
 
     family: RouteFamilyId
     shape: CorridorShape | None = None
     fan_turns: Mapping[Direction, CorridorShape] | None = None
     level: CorridorLevel | None = None
+    carrier: str | None = None
 
 
 @dataclass(frozen=True)
 class CorridorPlan:
-    """Every inter-section connection's :class:`CorridorPath`."""
+    """Every inter-section connection's :class:`CorridorPath` and, where the
+    stage states one, the record of the corridors they run through."""
 
     paths: Mapping[EdgeKey, CorridorPath]
+    record: CorridorRecord | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paths", MappingProxyType(dict(self.paths)))
@@ -133,6 +139,14 @@ def start_corridor_plan(graph: MetroGraph) -> None:
     Rebinds, never mutates: a deep copy of the graph shares the plan object.
     """
     graph._corridor_plan = None
+    graph._lanes_between = {}
+
+
+def corridor_record_of(graph: MetroGraph) -> CorridorRecord | None:
+    """*graph*'s corridor record, ``None`` where its corridor stage has
+    stated none."""
+    plan = graph._corridor_plan
+    return plan.record if plan is not None else None
 
 
 def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:
@@ -145,17 +159,6 @@ def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:
             f"({edge.line_id}) is read before its layout decides it"
         )
     return plan.paths[(edge.source, edge.target, edge.line_id)]
-
-
-def require_decided(value: _T | None, edge: Edge) -> _T:
-    """*value*, the outcome of the corridor *edge*'s path decided, which a
-    decided path never leaves unresolved."""
-    if value is None:
-        raise CorridorPlanNotDecided(
-            f"{edge.source} -> {edge.target} ({edge.line_id}) is decided to take "
-            "a corridor that resolves to no route"
-        )
-    return value
 
 
 def decided_shape(
@@ -174,15 +177,6 @@ def decided_shape(
 def decided_level(graph: MetroGraph, edge: Edge) -> CorridorLevel | None:
     """The level *edge*'s path leaves its source on against its channel."""
     return corridor_path(graph, edge).level
-
-
-def decided_rise_direction(graph: MetroGraph, edge: Edge) -> Direction:
-    """The vertical travel *edge*'s path reaches its channel by: up for a
-    rise, else down."""
-    from nf_metro.layout.routing.common import Direction
-
-    rises = corridor_path(graph, edge).level is CorridorLevel.RISE
-    return Direction.U if rises else Direction.D
 
 
 def turns_at_fan_corner(graph: MetroGraph, edge: Edge, travel: Direction) -> bool:

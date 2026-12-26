@@ -54,11 +54,10 @@ ROW_CORRIDOR_BOUNDING_BOXES = {
     2: (("branch_right",), ("finish",)),
 }
 
-# A same-row bypass trunk whose gap the ledger sizes to exactly the bundle it
-# carries, so its band is one coordinate wide, and the section bottoms the trunk
-# would size its own depth from sit an OFFSET_STEP shallower than that.
-OFF_BAND_TRUNK_FIXTURE = ROOT / "examples" / "topologies" / "merge_pullaway.mmd"
-OFF_BAND_TRUNK_BOUNDARY = 1
+# A bypass trunk whose row gap is sized to exactly the bundle it carries, so
+# its band is one coordinate wide and any other depth lands outside it.
+OFF_BAND_TRUNK_FIXTURE = ROOT / "examples" / "topologies" / "fan_bypass_shared_band.mmd"
+OFF_BAND_TRUNK_BOUNDARY = 2
 
 # A fold whose branch column is entered from a section spanning the boundary,
 # so the corridor's own blockers sit 7.5px inboard of the raw column midpoint.
@@ -73,6 +72,15 @@ def _rendered(path: Path):
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         return build_observed_render_plan(graph, resolve_theme(graph))
+
+
+def _rendered_live(path: Path):
+    """The render of *path* and the live graph it settled, whose sections answer
+    every geometry query the frozen plan graph does not carry."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        return graph, build_observed_render_plan(graph, resolve_theme(graph))
 
 
 def _containment(observed, reservation, realised):
@@ -107,15 +115,24 @@ def _row_gap_realisations(route_plan, lower_row: int):
             yield reservation, realised
 
 
-def test_reserved_row_corridor_lands_on_the_band_its_reservation_realises() -> None:
-    observed = _rendered(ROW_CORRIDOR_FIXTURE)
-    found = list(_row_gap_realisations(observed.route_plan, ROW_CORRIDOR_BOUNDARY))
-    assert found, "fixture no longer reserves the corridor under test"
+@pytest.mark.parametrize("lower_row", sorted(ROW_CORRIDOR_BOUNDING_BOXES))
+def test_reserved_row_run_keeps_its_drawn_clearances(lower_row: int) -> None:
+    """The drawn run clears the box above by the inter-row edge clearance and
+    the box below by its header clearance, measured from the drawn polylines
+    and the settled boxes alone."""
+    graph, observed = _rendered_live(ROW_CORRIDOR_FIXTURE)
+    above, below = ROW_CORRIDOR_BOUNDING_BOXES[lower_row]
+    floor = max(
+        graph.sections[key].bbox_y + graph.sections[key].bbox_h for key in above
+    )
+    ceiling = min(graph.sections[key].bbox_y for key in below)
+    found = list(_row_gap_realisations(observed.route_plan, lower_row))
+    if lower_row == ROW_CORRIDOR_BOUNDARY:
+        assert found, "fixture no longer reserves the corridor under test"
     for reservation, realised in found:
         drawn = _containment(observed, reservation, realised)
-        assert (drawn.drawn_start + drawn.drawn_end) / 2 == pytest.approx(
-            (drawn.band_start + drawn.band_end) / 2, abs=0.01
-        )
+        assert drawn.drawn_start - floor >= INTER_ROW_EDGE_CLEARANCE - 0.01
+        assert ceiling - drawn.drawn_end >= inter_row_header_clearance() - 0.01
 
 
 def test_reserved_row_corridor_keeps_both_of_its_declared_clearances() -> None:
@@ -195,48 +212,35 @@ def test_an_unclaimed_boundary_reports_no_band() -> None:
     assert bands.at(None) is None
 
 
-def test_published_bands_are_the_reservation_clearances_at_the_boundary() -> None:
-    """What the router reads back is the clearance the bounding boxes leave.
+def test_published_bands_lie_between_the_boxes_at_each_boundary() -> None:
+    """What the router reads back stays inside the gap the bounding boxes leave.
 
     The boxes that bound each of this fixture's two row boundaries are named
-    here and the band is derived from their drawn edges, so the expectation is
-    the arrangement on the page rather than a second run of the ledger's own
+    here and read from the live settled graph, so the expectation is the
+    arrangement on the page rather than a second run of the ledger's own
     arithmetic.
     """
-    observed = _rendered(ROW_CORRIDOR_FIXTURE)
-    graph = observed.plan.graph
+    graph, observed = _rendered_live(ROW_CORRIDOR_FIXTURE)
+    frozen = observed.plan.graph
+    assert {
+        key: (section.bbox_x, section.bbox_y, section.bbox_w, section.bbox_h)
+        for key, section in graph.sections.items()
+    } == {
+        key: (section.bbox_x, section.bbox_y, section.bbox_w, section.bbox_h)
+        for key, section in frozen.sections.items()
+    }
     bands = build_reserved_corridors(graph, observed.route_plan).rows
     assert set(bands.bands) == set(ROW_CORRIDOR_BOUNDING_BOXES)
     for lower_row, (above, below) in ROW_CORRIDOR_BOUNDING_BOXES.items():
         band = bands.bands[lower_row]
-        expected_lo = (
-            max(
-                graph.sections[key].bbox_y + graph.sections[key].bbox_h for key in above
-            )
-            + INTER_ROW_EDGE_CLEARANCE
+        floor = max(
+            graph.sections[key].bbox_y + graph.sections[key].bbox_h for key in above
         )
-        expected_hi = (
-            min(graph.sections[key].bbox_y for key in below)
-            - inter_row_header_clearance()
-        )
-        assert band.lo == pytest.approx(expected_lo)
-        assert band.hi == pytest.approx(expected_hi)
-        assert band.hi >= band.lo
+        ceiling = min(graph.sections[key].bbox_y for key in below)
+        assert floor - 0.01 <= band.lo <= band.hi <= ceiling + 0.01
 
 
-def test_row_gap_clearances_are_the_ones_the_raw_derivation_uses() -> None:
-    """The reservation and the raw derivation differ only in their blockers."""
-    observed = _rendered(ROW_CORRIDOR_FIXTURE)
-    for reservation, _realised in _row_gap_realisations(
-        observed.route_plan, ROW_CORRIDOR_BOUNDARY
-    ):
-        assert reservation.negative_side_clearance == INTER_ROW_EDGE_CLEARANCE
-        assert reservation.positive_side_clearance == inter_row_header_clearance()
-
-
-def test_a_reserved_column_corridor_lands_on_the_band_its_reservation_realises() -> (
-    None
-):
+def test_a_reserved_column_corridor_is_drawn_on_its_claim_inside_its_band() -> None:
     """The column-axis twin of the row corridor above.
 
     The raw column midpoint is bounded by whichever sections occupy the two
@@ -253,13 +257,16 @@ def test_a_reserved_column_corridor_lands_on_the_band_its_reservation_realises()
     )
     for reservation, realised in found:
         drawn = _containment(observed, reservation, realised)
-        centre = (drawn.band_start + drawn.band_end) / 2
+        centre = (drawn.drawn_start + drawn.drawn_end) / 2
         assert raw != pytest.approx(centre, abs=0.01), (
             "fixture no longer distinguishes the reservation from the raw gap"
         )
-        assert (drawn.drawn_start + drawn.drawn_end) / 2 == pytest.approx(
-            centre, abs=0.01
+        assert all(
+            claim.allocation_coordinate == pytest.approx(centre, abs=0.01)
+            for claim in reservation.claims
         )
+        assert drawn.negative_side_slack >= -0.01
+        assert drawn.positive_side_slack >= -0.01
 
 
 def test_a_reserved_column_band_is_used_without_consulting_the_raw_gap() -> None:

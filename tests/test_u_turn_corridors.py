@@ -16,18 +16,15 @@ import pytest
 from conftest import (
     LANE_REACH_ABORT,
     LANE_REACH_STEMS,
-    RIGHT_ENTRY_WRAP_LANE_ABORT,
     lane_reach_param,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
-import nf_metro.layout.routing.exit_turns as exit_turns_module
-import nf_metro.layout.routing.inter_section_handlers as handlers_module
+import nf_metro.layout.routing.centrelines as centrelines_module
 import nf_metro.render.svg as svg
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
-from nf_metro.layout.pass_metrics import bypass_clearance
 from nf_metro.layout.phases.guards import LayoutInvariantError
 from nf_metro.layout.port_order_plan import (
     Approach,
@@ -45,7 +42,6 @@ from nf_metro.layout.port_order_plan import (
 from nf_metro.layout.routing.common import (
     RoutedPath,
     right_normal_axis_sign,
-    section_header_safe_cap,
 )
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import build_render_plan
@@ -275,7 +271,6 @@ def test_opposite_runs_on_one_band_take_opposite_sides() -> None:
             assert max(ys) > max(s.bbox_y + s.bbox_h for s in band), key
 
 
-@RIGHT_ENTRY_WRAP_LANE_ABORT
 def test_a_feeder_starting_beyond_a_traverse_closes_that_corridor() -> None:
     """f8404507's l2 reaches sec3's LEFT entry from the row above, beyond the
     traverse of the over-the-top corridor of the sec2 loop into the same entry,
@@ -455,9 +450,7 @@ OPTION_SET_ONLY = frozenset({"f8400004", "f8400369"})
 @pytest.mark.parametrize(
     "path",
     [
-        pytest.param(p, marks=RIGHT_ENTRY_WRAP_LANE_ABORT)
-        if p.stem == "f8404507"
-        else lane_reach_param(p)
+        lane_reach_param(p)
         for p in sorted(CANVAS_DATA.glob("*.mmd"))
         if p.stem not in OPTION_SET_ONLY
     ],
@@ -687,8 +680,29 @@ graph LR
 
 def test_a_u_turn_drawn_through_a_section_aborts_the_render() -> None:
     """A connector recorded as a U-turn is drawn on the side whose legs the
-    record found clear; one drawn through a section anyway aborts the render
+    record found clear; one seated through a section anyway aborts the render
     instead of warning."""
+    real = centrelines_module.run_seats
+
+    def through(ctx: object, key: tuple[str, str, str]) -> list[float | None]:
+        seats = list(real(ctx, key))
+        if key == ("d__exit_left", "a__entry_left", "l0"):
+            graph = ctx.graph  # type: ignore[attr-defined]
+            tall, source = graph.sections["c"], graph.stations[key[0]]
+            seats[2] = (tall.bbox_y + source.y) / 2
+        return seats
+
+    with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(TALL_ROUNDED)
+        mp.setattr(centrelines_module, "run_seats", through)
+        with pytest.raises(LayoutInvariantError, match=r"\[u-turn pass-through\]"):
+            build_render_plan(graph, resolve_theme(graph))
+
+
+def test_a_u_turn_recorded_below_clears_the_tallest_box_it_passes() -> None:
+    """A U-turn recorded below its band runs under every section it rounds,
+    the tallest one included."""
 
     def below(self: PortOrderBuilder, group: list[_CorridorHop]) -> None:
         for hop in group:
@@ -699,89 +713,11 @@ def test_a_u_turn_drawn_through_a_section_aborts_the_render() -> None:
         warnings.simplefilter("ignore")
         mp.setattr(PortOrderBuilder, "decide_corridors", below)
         graph = prepare_graph(TALL_ROUNDED)
-        with pytest.raises(LayoutInvariantError, match=r"\[u-turn pass-through\]"):
-            build_render_plan(graph, resolve_theme(graph))
-
-
-# Same-row RIGHT-entry loops recorded round below: (map, connector).
-SAME_ROW_UNDER: tuple[tuple[str, _Key], ...] = (
-    ("f8402075", ("sec2__entry_right", "sec1__exit_right")),
-    ("f8403977", ("sec2__entry_right", "sec1__exit_right")),
-)
-
-
-def _below_channels(path: Path, key: _Key) -> set[float]:
-    """Every around-below channel routing and the exit-turn planner read for
-    *key*'s connector while *path* renders."""
-    seen: set[float] = set()
-    real = handlers_module._right_entry_below_channel_y
-
-    def spy(facts: handlers_module._InterFacts) -> float:
-        value = real(facts)
-        if facts.edge.target == key[0]:
-            seen.add(value)
-        return value
-
-    with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        mp.setattr(handlers_module, "_right_entry_below_channel_y", spy)
-        mp.setattr(exit_turns_module, "_right_entry_below_channel_y", spy)
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        build_render_plan(graph, resolve_theme(graph))
-    return seen
-
-
-@pytest.mark.parametrize(
-    ("stem", "key"), SAME_ROW_UNDER, ids=[stem for stem, _key in SAME_ROW_UNDER]
-)
-def test_same_row_right_under_run_stays_in_row_gap(stem: str, key: _Key) -> None:
-    """A same-row loop into a RIGHT entry recorded round below traverses the
-    gap under its own row, in the one channel the exit-turn planner and routing
-    both read."""
-    path = CANVAS_DATA / f"{stem}.mmd"
-    laid = _laid(path)
-    graph = laid.drawn
-    assert _screen(graph, key) == "below"
-    depths, (x0, x1) = _traverse_depths(laid, key)
-    source = graph.sections[graph.ports[key[1]].section_id]
-    target = graph.sections[graph.ports[key[0]].section_id]
-    lower_tops = [
-        s.bbox_y
-        for s in graph.sections.values()
-        if s.bbox_w > 0
-        and s.grid_row > source.grid_row
-        and s.grid_col <= target.grid_col
-        and source.grid_col <= s.grid_col + s.grid_col_span - 1
-    ]
-    assert lower_tops
-    assert max(depths) < min(lower_tops)
-    for section in graph.sections.values():
-        if section.bbox_w <= 0 or not (
-            section.bbox_x < x1 and x0 < section.bbox_x + section.bbox_w
-        ):
-            continue
-        if section.grid_row == source.grid_row:
-            bottom = section.bbox_y + section.bbox_h
-            assert min(depths) >= bottom + bypass_clearance(), section.id
-        elif section.grid_row > source.grid_row:
-            assert max(depths) <= section_header_safe_cap(section), section.id
-    assert _below_channels(path, key) == {min(depths)}
-
-
-def test_a_row_under_run_reads_every_column_a_section_spans() -> None:
-    """The under-run reads a section by every column it spans: a lower-row
-    box reaching into the capped columns caps the run, and a row box
-    reaching into the passed columns lifts its floor."""
-    under = handlers_module._row_under_run_y
-    graph = copy.deepcopy(_laid(CANVAS_DATA / "f8402075.mmd").drawn)
-    export, gather = graph.sections["sec2"], graph.sections["sec1"]
-    report, vcf = graph.sections["sec4"], graph.sections["sec0"]
-    floor = max(s.bbox_y + s.bbox_h for s in (export, gather))
-    assert under(graph, 0, 1, 2, None) == floor + bypass_clearance()
-    report.grid_col_span = 2
-    assert under(graph, 0, 1, 2, None) == section_header_safe_cap(report)
-    report.grid_col_span = 1
-    vcf.grid_col_span = 2
-    vcf_floor = vcf.bbox_y + vcf.bbox_h
-    assert vcf_floor > floor
-    assert under(graph, 0, 1, 2, None) == vcf_floor + bypass_clearance()
+        plan = build_render_plan(graph, resolve_theme(graph))
+    loop = next(
+        route
+        for route in plan.routes
+        if (route.edge.source, route.edge.target) == ("d__exit_left", "a__entry_left")
+    )
+    floor = max(s.bbox_y + s.bbox_h for s in plan.graph.sections.values())
+    assert max(y for _x, y in loop.points) > floor

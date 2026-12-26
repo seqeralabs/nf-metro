@@ -20,7 +20,6 @@ from typing import NamedTuple
 
 import pytest
 from conftest import (
-    RIGHT_ENTRY_WRAP_LANE_ABORT,
     lane_reach_param,
     parse_and_layout,
 )
@@ -326,7 +325,7 @@ def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
     [
         lane_reach_param(CANVAS / "f8402199.mmd"),
         lane_reach_param(CANVAS / "f8402283.mmd"),
-        pytest.param(CANVAS / "f8404507.mmd", marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
+        CANVAS / "f8404507.mmd",
         CANVAS / "f8500171.mmd",
         DRAFT_OFF_LANE,
         SEAM,

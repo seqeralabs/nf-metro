@@ -33,8 +33,6 @@ import pytest
 from conftest import (
     CONTENT_PLACEMENT_PHASES,
     INHERITED_LANE_REACH_ABORT,
-    PROBE_LAYOUT_ABORTS,
-    layout_at_probe,
 )
 from corpus_sweep import (
     corpus_check,
@@ -318,21 +316,7 @@ ALL_FIXTURES = _discover_fixtures()
 
 def _y_spacing_55_fixtures() -> list[Any]:
     """``ALL_FIXTURES`` for a check laid out at ``y_spacing=55``."""
-    return [
-        pytest.param(
-            name,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=ValueError,
-                reason="#2218: at y_spacing=55 this map's routing raises 'one "
-                "coincidence group contains conflicting planned axes', which "
-                "its layout's label probe surfaces",
-            ),
-        )
-        if name == "genomeassembly_staggered.mmd"
-        else name
-        for name in ALL_FIXTURES
-    ]
+    return list(ALL_FIXTURES)
 
 
 _FEATURE_MANIFEST = json.loads(
@@ -1479,17 +1463,7 @@ def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
     "fixture",
     (
         "hash_seed_determinism/seed_15.mmd",
-        pytest.param(
-            "hash_seed_determinism/seed_41.mmd",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=PROBE_LAYOUT_ABORTS[
-                    "tests/fixtures/hash_seed_determinism/seed_41.mmd"
-                ][0],
-                reason="the layout's label probe routes this map and raises its "
-                "registered abort (PROBE_LAYOUT_ABORTS)",
-            ),
-        ),
+        "hash_seed_determinism/seed_41.mmd",
         "hash_seed_determinism/seed_72.mmd",
         "hash_seed_determinism/seed_77.mmd",
     ),
@@ -1497,17 +1471,6 @@ def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
 def test_hash_seed_flow_exit_carrier_anchors_are_reconciled(fixture):
     """Every frozen recovery seed honours the shared carrier predicate."""
     graph = _layout(fixture, center_ports=False)
-    _guard_flow_exit_anchored_to_carrier(graph, "test")
-
-
-def test_seed_41_flow_exit_carrier_anchors_hold_where_its_routing_aborts():
-    """seed_41's routing aborts, so its carrier anchors are read from the
-    layout its label probe reaches."""
-    rel = "tests/fixtures/hash_seed_determinism/seed_41.mmd"
-    path = FIXTURES / "hash_seed_determinism" / "seed_41.mmd"
-    graph = layout_at_probe(
-        path.read_text(), PROBE_LAYOUT_ABORTS[rel], source_dir=str(path.parent)
-    )
     _guard_flow_exit_anchored_to_carrier(graph, "test")
 
 
@@ -2264,31 +2227,6 @@ def test_merge_fanout_pivots_share_first_corner(fixture):
     assert not violations, "; ".join(v.message() for v in violations)
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "topologies/merge_around_below_leftmost.mmd",
-        "topologies/merge_trunk_out_of_range_section.mmd",
-        "topologies/merge_bottom_row_bypass.mmd",
-    ],
-)
-def test_merge_fanout_shares_corner_by_construction(fixture, monkeypatch):
-    """Merge fan-outs share their corner without the divergent-descent passes.
-
-    With ``_divergent_source_groups`` stubbed to a no-op, a merge fan-out's
-    same-direction branches still share their first corner, so the sharing is
-    held by the routes as emitted rather than by a later reconciliation pass.
-    """
-    import nf_metro.layout.routing.normalize as normalize_mod
-
-    monkeypatch.setattr(normalize_mod, "_divergent_source_groups", lambda routes: [])
-    graph = _layout(fixture, _cache=False)
-    routes = route_edges(graph)
-    offsets = compute_station_offsets(graph)
-    violations = check_merge_fanout_pivots_shared(graph, routes, offsets)
-    assert not violations, "; ".join(v.message() for v in violations)
-
-
 @corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_symfan_pairs_share_y(fixture):
     """When a section has exactly two full-bundle stations in the same
@@ -2885,11 +2823,10 @@ def test_distinct_trunk_not_hidden_behind_exempt(fixture):
     """A distinct-line bypass trunk must not sit within a bundle gap of an
     exempt trunk it overlaps in X.
 
-    ``normalize_exempt`` runs are placed by their own handler and the channel
-    normaliser never sees them, so a different-line trunk drawn less than one
-    ``OFFSET_STEP`` away (the stroke width) is painted over by the exempt run
-    and hidden (issue #484: a whole stretch of the SNV-VCF line vanished under
-    the BAM line).  ``_dogleg_off_exempt_trunks`` nudges it to a full gap.
+    ``normalize_exempt`` runs are placed by their own handler, and a
+    different-line trunk drawn less than one ``OFFSET_STEP`` away (the stroke
+    width) is painted over by the exempt run and hidden, so every such trunk
+    stands at least a full gap from it.
     """
     from nf_metro.layout.constants import OFFSET_STEP
     from nf_metro.layout.routing.normalize import _collect_htrunks
@@ -2988,22 +2925,21 @@ def test_inter_row_trunks_bundle_tightly(fixture):
     tight bundle; opposite-direction flows sit on separate, clear bands.
 
     Several bypass routes dipping into one inter-row channel would otherwise
-    land at a loose smear of distinct Ys (issue #484).
-    ``_materialize_trunk_slots`` splits the channel by traversal direction
-    (``sign_x``) and lays each direction on its own band: SAME-direction
-    co-travellers fan tight (``OFFSET_STEP``), while OPPOSITE-direction flows
-    are pushed onto separate bands with a clear ``BUNDLE_TO_BUNDLE_CLEARANCE``
-    gap so they never smoosh together (and no distinct line is hidden behind
-    another).  Opposite directions are NOT counted as bundle-mates.
+    land at a loose smear of distinct Ys (issue #484).  The channel is split
+    by traversal direction (``sign_x``), each direction on its own band:
+    SAME-direction co-travellers fan tight (``OFFSET_STEP``), while
+    OPPOSITE-direction flows sit on separate bands with a clear
+    ``BUNDLE_TO_BUNDLE_CLEARANCE`` gap so they never smoosh together (and no
+    distinct line is hidden behind another).  Opposite directions are NOT
+    counted as bundle-mates.
     """
-    from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
-    from nf_metro.layout.routing.context import _build_routing_context
-    from nf_metro.layout.routing.normalize import _collect_htrunks, _inter_row_gap_band
+    from nf_metro.layout.constants import OFFSET_STEP
+    from nf_metro.layout.routing.common import inter_row_gap_band
+    from nf_metro.layout.routing.normalize import _collect_htrunks
 
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
 
     trunks = _collect_htrunks(routes, include_exempt=True)
 
@@ -3016,14 +2952,14 @@ def test_inter_row_trunks_bundle_tightly(fixture):
     for i, t in enumerate(trunks):
         if t.route.normalize_exempt:
             continue
-        gap = _inter_row_gap_band(ctx, t.y)
+        gap = inter_row_gap_band(graph, t.y)
         if gap is None:
             continue
         nearest = None
         for j, o in enumerate(trunks):
             if i == j or o.route.line_id == t.route.line_id or o.sign_x != t.sign_x:
                 continue
-            if t.dips_down != o.dips_down or _inter_row_gap_band(ctx, o.y) != gap:
+            if t.dips_down != o.dips_down or inter_row_gap_band(graph, o.y) != gap:
                 continue
             if not (t.x_lo < o.x_hi and o.x_lo < t.x_hi):
                 continue
@@ -3047,35 +2983,30 @@ def test_opposite_direction_trunks_on_separate_bands(fixture):
     """Opposite-direction flows sharing one inter-row gap must sit on separate,
     clear bands - never smooshed into one tight bundle (issue #484).
 
-    ``_materialize_trunk_slots`` splits a shared inter-row channel by traversal
-    direction (``sign_x``) and lays each direction on its own band with a clear
-    ``BUNDLE_TO_BUNDLE_CLEARANCE`` gap.  Two overlapping trunks of OPPOSITE
-    direction must therefore never fan to within one ``OFFSET_STEP`` of each
-    other; they stay at least a bundle gap apart.
+    A shared inter-row channel is split by traversal direction (``sign_x``),
+    each direction on its own band with a clear ``BUNDLE_TO_BUNDLE_CLEARANCE``
+    gap.  Two overlapping trunks of OPPOSITE direction must therefore never
+    fan to within one ``OFFSET_STEP`` of each other; they stay at least a
+    bundle gap apart.
     """
-    from nf_metro.layout.constants import (
-        BUNDLE_TO_BUNDLE_CLEARANCE,
-        CURVE_RADIUS,
-        DIAGONAL_RUN,
-    )
-    from nf_metro.layout.routing.context import _build_routing_context
-    from nf_metro.layout.routing.normalize import _collect_htrunks, _inter_row_gap_band
+    from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
+    from nf_metro.layout.routing.common import inter_row_gap_band
+    from nf_metro.layout.routing.normalize import _collect_htrunks
 
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
 
     trunks = _collect_htrunks(routes, include_exempt=True)
     sep_checked = False
     for i, t in enumerate(trunks):
-        gap = _inter_row_gap_band(ctx, t.y)
+        gap = inter_row_gap_band(graph, t.y)
         if gap is None:
             continue
         for j, o in enumerate(trunks):
             if j <= i or o.sign_x == t.sign_x:
                 continue
-            if t.dips_down != o.dips_down or _inter_row_gap_band(ctx, o.y) != gap:
+            if t.dips_down != o.dips_down or inter_row_gap_band(graph, o.y) != gap:
                 continue
             if not (t.x_lo < o.x_hi and o.x_lo < t.x_hi):
                 continue
@@ -3097,7 +3028,7 @@ def test_inter_row_trunk_bands_crossing_optimal(fixture):
     minimises crossings between their peel-off risers and trunk legs.
 
     Two corridors dipping into one gap (e.g. from different junction fans) are
-    ordered by ``_plan_trunk_band``.  When the realized order lets one slot's
+    ordered by the corridor record.  When the realized order lets one slot's
     risers needlessly cross another slot's leg, swapping the two strictly
     reduces crossings; the planner must pick the crossing-minimal order so no
     such avoidable swap remains in the routed output.
@@ -9441,17 +9372,20 @@ def test_inter_section_route_y_stays_within_row_band(fixture):
     Catches the variantbenchmarking case (issue #317) where 3-4 and 4-5
     inter-section bands dipped 250+ px through the lower-row Y band.
     """
+    from nf_metro.layout.phases.guards import _section_crown
+
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    # Compute Y bounds per grid row from rowspan=1 sections.
+    # Y bounds per grid row from rowspan=1 sections: each box and the header
+    # standing above it.
     row_band: dict[int, tuple[float, float]] = {}
     for sec in graph.sections.values():
         if sec.bbox_h <= 0 or sec.grid_row_span != 1:
             continue
         cur = row_band.get(sec.grid_row)
-        top = sec.bbox_y
+        top = _section_crown(graph, sec)
         bot = sec.bbox_y + sec.bbox_h
         if cur is None:
             row_band[sec.grid_row] = (top, bot)
@@ -11826,3 +11760,25 @@ def test_half_grid_stations_straddle_in_pairs(fixture):
                 f"anchor y={anchor:.1f}, with nothing at the mirrored slot "
                 f"y={2 * anchor - st.y:.1f} to straddle it"
             )
+
+
+def test_a_route_turning_back_in_one_strip_crosses_the_way_its_run_states():
+    """A route that passes a strip, takes one run across and passes the same
+    strip back is seated with the leg that run starts from on the side the
+    run leaves.  At ``y_spacing=55`` the raw assembly's feeder of genome
+    statistics goes round below: it descends left of the section, runs right
+    beneath it and rises into its entry, all in the one strip."""
+    graph = _layout("genomeassembly_staggered.mmd", y_spacing=55.0, _cache=False)
+    routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
+    (feeder,) = (
+        route
+        for route in routes
+        if route.edge.source == "__junction_raw_asm__exit_right"
+        and "genome_statistics" in route.edge.target
+    )
+    descent, riser = (
+        a[0]
+        for a, b in zip(feeder.points, feeder.points[1:], strict=False)
+        if a[0] == b[0] and a[1] != b[1]
+    )
+    assert descent < riser

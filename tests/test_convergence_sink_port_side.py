@@ -18,11 +18,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import layout_at_probe
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import FoldThresholdError
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.phases.guards import iter_opposing_line_overlaps
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
 from nf_metro.parser.resolve import _expected_flow_side
@@ -76,40 +76,41 @@ def _assert_flow_ports_face_connections(graph) -> None:
                 )
 
 
-# Maps whose fold aborts its routing: their label probe raises the fold's
-# authoring error, so the port sides are read from the layout the probe reached.
-_FOLD_ABORTS = {"genomeassembly"}
+def _prepare(name: str, fold: int):
+    path = EXAMPLES / f"{name}.mmd"
+    return prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"fold_threshold": fold},
+    )
 
 
 def _layout(name: str, fold: int, *, validate: bool = False):
     text = (EXAMPLES / f"{name}.mmd").read_text()
-    if name in _FOLD_ABORTS:
-        return layout_at_probe(
-            text,
-            (FoldThresholdError, f"fold_threshold={fold} is too small"),
-            layout_options={"fold_threshold": fold},
-        )
     graph = parse_metro_mermaid(text, max_station_columns=fold)
     compute_layout(graph, validate=validate)
     return graph
 
 
 @pytest.mark.parametrize("fold", [3, 5, 7, 9, 11])
-def test_genomeassembly_gates_lowered_fold_as_authoring_error(fold: int) -> None:
-    """Under a lowered fold the 5-section grid over-compresses (all 5 relocate),
-    collapsing the inter-section ``assemblies`` fan onto a single row where the
-    line folds back over its own track.  The doubled-back legs draw collinear on
-    the trunk, so the render emits no curve self-check and would otherwise show a
-    silently-tangled map; laying it out or rendering it raises a clean
-    :class:`FoldThresholdError` instead (#1187).
-    """
-    with pytest.raises(FoldThresholdError) as exc:
-        graph = prepare_graph(
-            (EXAMPLES / "genomeassembly.mmd").read_text(),
-            layout_options={"fold_threshold": fold},
-        )
+def test_genomeassembly_draws_under_a_lowered_fold(fold: int) -> None:
+    """Under a lowered fold all 5 sections relocate, and the ``assemblies``
+    line forks into three of them.  Each branch takes its own way: no leg
+    doubles back along another."""
+    graph = _prepare("genomeassembly", fold)
+    assert graph._fold_compressed_sections
+    render_svg(graph, THEMES["default"])
+    assert list(iter_opposing_line_overlaps(graph)) == []
+
+
+def test_a_fold_that_doubles_a_line_back_is_an_authoring_error() -> None:
+    """Folded to 7 columns, ``variant_calling`` runs a line out along a track
+    and straight back along it.  The legs draw collinear, so no curve check
+    sees them; the render refuses the map and names the fold (#1187)."""
+    graph = _prepare("variant_calling", 7)
+    assert list(iter_opposing_line_overlaps(graph))
+    with pytest.raises(FoldThresholdError, match="fold_threshold=7 is too small"):
         render_svg(graph, THEMES["default"])
-    assert "fold" in str(exc.value).lower()
 
 
 def test_genomeassembly_sink_exit_and_entry_face_inward() -> None:

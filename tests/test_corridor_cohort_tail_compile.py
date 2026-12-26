@@ -18,12 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from conftest import curve_abort_softened, known_curve_abort
-from packed_cell_aperture import (
-    PACKED_CELL,
-    REQUIRED_APERTURE,
-    direct_assembled_past_reference,
-)
+from packed_cell_aperture import PACKED_CELL
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import route_reservations
@@ -40,6 +35,7 @@ from nf_metro.layout.routing import (
     member_geometry,
     planning,
 )
+from nf_metro.layout.routing.centrelines import drawn_on_record, run_seats
 from nf_metro.layout.routing.common import OffsetRegime
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.layout.settlement_demand import (
@@ -129,23 +125,6 @@ def test_packed_cell_corridor_compiles_in_its_drawn_order(
     """Every lane pair in the column-2 corridor is drawn at least its clearance
     apart, so the compile keeps the drawn order and ``qc``'s feeders fit."""
     _assert_planned(PACKED_CELL, monkeypatch)
-
-
-def test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The fixture's ``track_gap: 2`` pitches its lanes 5px apart, and the
-    aperture it requires is measured at that pitch."""
-    added = direct_assembled_past_reference(monkeypatch)
-    _graph, plans = _tail_plans(PACKED_CELL, monkeypatch)
-    assert added
-    (plan,) = plans
-    (requirement,) = _aperture_requirements(plan)
-    assert requirement.axis is SettlementAxis.COLUMN
-    assert requirement.boundary == 2
-    assert requirement.required == pytest.approx(REQUIRED_APERTURE)
-    assert requirement.negative_section_ids == ("assemble",)
-    assert requirement.positive_section_ids == ("qc",)
 
 
 @pytest.mark.parametrize(
@@ -432,41 +411,38 @@ def test_forced_same_line_loop_crossing_is_not_a_forbidden_interval(
         ),
     ),
 )
-def test_trunk_slot_materialisation_leaves_convergence_context_in_place(
+def test_member_geometry_leaves_convergence_context_in_place(
     relative_path: str,
     layout_options: dict[str, object] | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A convergence leg rides member geometry only as gap-population context;
-    its convergence plan emits it, so trunk-slot materialisation must not move
-    the copy the cohort compiler later binds as a fixed claim.  It still stacks
-    that copy with the candidate trunks in its channel, as an anchor they take
-    their tracks around: at ``label_angle: 10`` a stack without it seats
-    ``annotation`` 2px from ``riboseq`` and the render fails its curve
-    invariants."""
+    its convergence plan emits it, so no member-geometry pass moves the copy
+    the cohort compiler later binds as a fixed claim."""
     context_routes: list = []
     real_context_route = member_geometry._convergence_context_route
-    real_materialize = member_geometry._materialize_trunk_slots
-    materialised = 0
+    real_execution = planning.build_member_geometry_execution
+    executions = 0
 
     def record_context(ctx, key, family_id):
         route = real_context_route(ctx, key, family_id)
         if route is not None:
-            context_routes.append(route)
+            context_routes.append((route, list(route.points)))
         return route
 
-    def check_materialize(routes, ctx, **kwargs):
-        nonlocal materialised
-        before = [(route, list(route.points)) for route in context_routes]
-        real_materialize(routes, ctx, **kwargs)
-        materialised += 1
-        for route, points in before:
+    def check_execution(*args, **kwargs):
+        nonlocal executions
+        context_routes.clear()
+        execution = real_execution(*args, **kwargs)
+        executions += 1
+        for route, points in context_routes:
             assert route.points == points, route.edge
+        return execution
 
     monkeypatch.setattr(member_geometry, "_convergence_context_route", record_context)
-    monkeypatch.setattr(member_geometry, "_materialize_trunk_slots", check_materialize)
+    monkeypatch.setattr(planning, "build_member_geometry_execution", check_execution)
     _assert_planned(relative_path, monkeypatch, layout_options)
-    assert materialised
+    assert executions
     assert any(
         (route.edge.source, route.edge.target, route.line_id)
         == (
@@ -474,8 +450,47 @@ def test_trunk_slot_materialisation_leaves_convergence_context_in_place(
             "__merge_orf_calling__entry_left__riboseq",
             "riboseq",
         )
-        for route in context_routes
+        for route, _points in context_routes
     )
+
+
+def _capture_compiled_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[object, dict[tuple[str, str, str], object]]]:
+    """Each cohort compile's routing context and its targets by edge."""
+    compiled: list[tuple[object, dict[tuple[str, str, str], object]]] = []
+    contexts: list[object] = []
+    compile_cohorts = member_geometry._compile_corridor_cohorts
+    compile_plan = member_geometry.compile_corridor_cohort_plan
+
+    def capture_ctx(ledger, candidates, context_candidates, scaffold, ctx, **kwargs):
+        contexts.append(ctx)
+        return compile_cohorts(
+            ledger, candidates, context_candidates, scaffold, ctx, **kwargs
+        )
+
+    def capture_plan(ledger, targets, **kwargs):
+        compiled.append((contexts[-1], {target.edge_key: target for target in targets}))
+        return compile_plan(ledger, targets, **kwargs)
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", capture_ctx)
+    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", capture_plan)
+    return compiled
+
+
+def _held_on_record_seat(ctx, target, rank: int, axis: int) -> float:
+    """Segment *rank*'s *axis* coordinate as the compile holds it, after
+    checking that the corridor record draws the edge, so the compile reads it
+    fixed, and seats one of its runs there."""
+    key = target.edge_key
+    coordinate = target.route.points[rank][axis]
+    assert target.route.points[rank + 1][axis] == pytest.approx(coordinate)
+    assert drawn_on_record(ctx, key), key
+    assert not target.mutable, key
+    assert coordinate in [
+        pytest.approx(seat) for seat in run_seats(ctx, key) if seat is not None
+    ], key
+    return coordinate
 
 
 RIBOSEQ_TOP_CORRIDOR_EDGES = (
@@ -488,10 +503,10 @@ RIBOSEQ_TOP_CORRIDOR_EDGES = (
 @pytest.mark.parametrize(
     ("relative_path", "coordinates"),
     (
-        ("examples/riboseq_metro.mmd", (341.8, 333.8, 337.8)),
+        ("examples/riboseq_metro.mmd", (337.8, 329.8, 333.8)),
         (
             "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
-            (341.8, 333.8, 337.8),
+            (337.8, 329.8, 333.8),
         ),
     ),
 )
@@ -503,19 +518,13 @@ def test_unowned_lane_pair_seats_on_the_side_its_end_turns_take(
     """Three lines drop from the right into one row corridor, run left, and drop
     again.  ``rnaseq`` turns down at an end inside ``riboseq``'s run and
     ``riboseq`` turns up at an end inside ``rnaseq``'s, so ``rnaseq`` seats
-    below ``riboseq`` whatever their connector ranks say.  ``annotation``'s run
-    spans both lanes' ends, which turn opposite ways, so no seat avoids a
-    crossing; drawn one pitch clear of each, between them, it keeps that
-    lane.  The compile seats every lane where the render draws it."""
-    compiled = []
-    real_compile = member_geometry.compile_corridor_cohort_plan
-
-    def record(*args, **kwargs):
-        cohort_plan = real_compile(*args, **kwargs)
-        compiled.append(cohort_plan)
-        return cohort_plan
-
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", record)
+    below ``riboseq`` whatever their connector ranks say.  ``rnaseq`` joins and
+    leaves inside ``annotation``'s run, from above and downward, so the two
+    cross once whichever is lower; ``rnaseq`` seats below ``annotation``, on
+    the side it leaves by, and ``riboseq`` and ``annotation`` run on to the
+    left margin one pitch apart.  The compile holds every lane where the
+    render draws it."""
+    compiled = _capture_compiled_targets(monkeypatch)
     _graph, observed, plans = _tail_render(relative_path, monkeypatch)
     for plan in plans:
         assert plan.corridor_cohort_ledger is not None
@@ -529,11 +538,10 @@ def test_unowned_lane_pair_seats_on_the_side_its_end_turns_take(
         (_run_x, run_y), (_end_x, end_y) = rendered[edge_key][2:4]
         assert run_y == pytest.approx(coordinate) == end_y
     assert compiled
-    for cohort_plan in compiled:
+    for ctx, targets in compiled:
         seated = {
-            allocation.edge_key: allocation.coordinate
-            for allocation in cohort_plan.allocations
-            if allocation.edge_key in expected and allocation.segment_rank == 2
+            edge_key: _held_on_record_seat(ctx, targets[edge_key], 2, 1)
+            for edge_key in expected
         }
         assert seated == pytest.approx(expected)
 
@@ -551,23 +559,17 @@ def test_merge_fed_confluence_descent_compiles_where_it_is_drawn(
     """``annotation`` enters section 4 directly while ``riboseq`` arrives
     through a merge junction whose convergence owns its west descent, so
     ``annotation``'s free descent is drawn one pitch inboard of ``riboseq``'s,
-    the side its corridor lane takes.  The last compile reads the same
-    descent, once moved by the one move that places the canvas after it."""
-    compiled = []
+    the side its corridor lane takes.  The last compile holds the same
+    descent on its record seat, once moved by the one move that places the
+    canvas after it."""
+    compiled = _capture_compiled_targets(monkeypatch)
     moves = []
-    real_compile = member_geometry.compile_corridor_cohort_plan
     place = svg._move_onto_the_canvas
-
-    def record(*args, **kwargs):
-        cohort_plan = real_compile(*args, **kwargs)
-        compiled.append(cohort_plan)
-        return cohort_plan
 
     def record_move(graph, settled, move):
         moves.append(move)
         return place(graph, settled, move)
 
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", record)
     monkeypatch.setattr(svg, "_move_onto_the_canvas", record_move)
     _graph, observed, _plans = _tail_render(relative_path, monkeypatch)
     (move,) = moves
@@ -577,13 +579,10 @@ def test_merge_fed_confluence_descent_compiles_where_it_is_drawn(
         for route in observed.plan.routes
         if (route.edge.source, route.edge.target, route.line_id) == edge_key
     )
-    descent = [
-        allocation.coordinate + move[allocation.axis]
-        for allocation in compiled[-1].allocations
-        if allocation.edge_key == edge_key and allocation.segment_rank == 3
-    ]
+    ctx, targets = compiled[-1]
+    descent = _held_on_record_seat(ctx, targets[edge_key], 3, 0) + move[0]
     assert drawn[3][0] == pytest.approx(34.0) == drawn[4][0]
-    assert descent == pytest.approx([drawn[3][0]])
+    assert descent == pytest.approx(drawn[3][0])
 
 
 def test_endpoint_section_lead_is_not_filed_in_a_neighbouring_gap(
@@ -652,21 +651,11 @@ CROSS_COLUMN_OVERFLOW_OPTIONS = {"section_x_gap": 30.0, "y_spacing": 90.0}
 
 
 @pytest.mark.parametrize(
-    ("relative_path", "layout_options", "softened"),
-    (
-        (
-            "examples/topologies/target_lane_transition.mmd",
-            {"line_order": "span"},
-            False,
-        ),
-        (CROSS_COLUMN_OVERFLOW, CROSS_COLUMN_OVERFLOW_OPTIONS, True),
-    ),
+    "relative_path",
+    ("examples/topologies/merge_right_entry.mmd", "examples/riboseq_metro.mmd"),
 )
 def test_exit_turn_gap_allocation_pass_compiles_no_corridor_cohorts(
-    relative_path: str,
-    layout_options: dict[str, object],
-    softened: bool,
-    monkeypatch: pytest.MonkeyPatch,
+    relative_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only the settled allocation survives the member-geometry execution that
     allocates pending exit-turn gaps; the execution that re-plans against it
@@ -679,17 +668,13 @@ def test_exit_turn_gap_allocation_pass_compiles_no_corridor_cohorts(
             (
                 bool(kwargs["pending_exit_turn_plan_ids"]),
                 bool(kwargs["settled_exit_turn_plan_ids"]),
-                kwargs["corridor_cohort_ledger"] is not None
-                or bool(kwargs["corridor_targets"])
-                or bool(kwargs["corridor_scalar_requests"]),
+                kwargs["corridor_cohort_ledger"] is not None,
             )
         )
         return real_execution(*args, **kwargs)
 
     monkeypatch.setattr(planning, "build_member_geometry_execution", record)
-    with warnings.catch_warnings(), curve_abort_softened(softened):
-        warnings.simplefilter("ignore")
-        _assert_planned(relative_path, monkeypatch, layout_options)
+    _assert_planned(relative_path, monkeypatch)
     assert not any(
         compiles for allocates, _settles, compiles in executions if allocates
     )
@@ -699,15 +684,6 @@ def test_exit_turn_gap_allocation_pass_compiles_no_corridor_cohorts(
     )
 
 
-@known_curve_abort(
-    "#2108",
-    "#2154",
-    reason="at section_x_gap 30 and y_spacing 90, germline, tumor_only and "
-    "somatic each descend from __junction_preprocessing__exit_right and "
-    "__junction_post_vc__exit_right into their merge as two parallel strokes "
-    "10px apart, and germline and somatic run 2px apart under the 4px nesting "
-    "step over about 1416px",
-)
 def test_cross_column_overflow_at_narrow_spacing_renders_without_a_curve_abort() -> (
     None
 ):
@@ -772,67 +748,6 @@ def test_granted_short_destination_cohort_is_seated_on_the_tail_observation(
     (observed_routes,) = tail_routes
     for edge_key, points in drawn.items():
         assert observed_routes[edge_key] == pytest.approx(points), edge_key
-
-
-RENDER_STAGES = frozenset(
-    {
-        SettlementStage.DISCOVERY,
-        SettlementStage.GENERAL_SETTLEMENT,
-        SettlementStage.COHORT_FINAL,
-        SettlementStage.VALIDATION,
-    }
-)
-
-
-def test_packed_cell_aperture_grant_widens_its_column_boundary_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Under the order it cannot afford, ``qc``'s aperture is 2.0px short at
-    column boundary 2; one settlement of the observed plan pays it with a 2.0px
-    translation, carrying ``qc`` and nothing on the negative side, which its
-    own translation record shows, and the render is 2.0px wider for it."""
-    path = ROOT / PACKED_CELL
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    drawn_width = svg.build_observed_render_plan(
-        graph, resolve_theme(graph)
-    ).plan.svg_width
-    direct_assembled_past_reference(monkeypatch)
-    batches: list[
-        tuple[RoutePlan, tuple[BoundaryClearanceDemand, ...], EnvelopeSettlement]
-    ] = []
-    real_settle_envelopes = svg.settle_route_envelopes
-
-    def settle_envelopes(graph, plan, clearance=None):
-        owed = () if clearance is None else clearance(graph)
-        settlement = real_settle_envelopes(graph, plan, clearance=clearance)
-        if svg._corridor_cohort_aperture_requirements(plan):
-            batches.append((plan, owed, settlement))
-        return settlement
-
-    monkeypatch.setattr(svg, "settle_route_envelopes", settle_envelopes)
-    _graph, observed, plans = _tail_render(PACKED_CELL, monkeypatch)
-
-    assert len(batches) == len(plans) == 1
-    ((batch_plan, owed, settlement),) = batches
-    (plan,) = plans
-    assert batch_plan is plan
-    (requirement,) = plan.boundary_clearance_requirements
-    assert requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
-    (demand,) = owed
-    assert (demand.axis, demand.boundary) == (SettlementAxis.COLUMN, 2)
-    assert demand.deficit == pytest.approx(2.0)
-    (translation,) = settlement.translations
-    assert (translation.axis, translation.boundary) == (SettlementAxis.COLUMN, 2)
-    assert translation.amount == pytest.approx(2.0)
-    assert translation.amount >= demand.deficit
-    assert set(requirement.positive_section_ids) <= set(translation.section_ids)
-    assert set(translation.section_ids).isdisjoint(requirement.negative_section_ids)
-    assert observed.plan.svg_width == drawn_width + 2
-
-    published = observed.route_plan
-    assert translation.message in {item.message for item in published.diagnostics}
-    records = published.settlement_trace.records
-    assert {record.stage for record in records} <= RENDER_STAGES
 
 
 def _aperture_requirement() -> BoundaryClearanceRequirement:

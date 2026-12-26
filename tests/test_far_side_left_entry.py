@@ -4,7 +4,7 @@ When the source sits to the RIGHT of its target and exits its LEFT edge, while
 the target's entry port is on its own far (LEFT) edge, the bundle leaves the
 exit travelling west, drops below every intervening section, and rises into the
 port from its outward side -- a net half-turn that transposes the bundle
-end-to-end.  ``_route_left_exit_around_below_left_entry`` routes that wrap and
+end-to-end.  The far-side LEFT entry's loop round below routes that wrap and
 the lane plan takes the feeder's delivered order transposed once, so the cable
 order dictates the destination order and no line crosses a bundle-mate.
 """

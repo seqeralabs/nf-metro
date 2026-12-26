@@ -1,31 +1,46 @@
-"""The corridor order census: the order rule on each curated map's drawn
-routes, against the drawn order, and the corridor order record against it.
+"""The corridor record against the drawing.
 
-:mod:`corridor_order_reference` evaluates the rule on the drawn legs (keyed
-by the corridor membership's whole-strip keys), the drawn turns and the drawn
-node positions.  Per map, every co-occurring pair whose rule relation differs
-from its drawn relation is a row of ``RATCHET``, with the map's crossing
-count, drawn and under the rule, by one evaluator.  The record, built from
-the corridor stage's stated inputs, states the same rows.
+:mod:`corridor_drawn_order` reads the legs a render draws (keyed by the
+corridor membership's whole-strip keys) and which of two legs running beside
+one another is drawn on the other's travel-right.  The record's seats, built
+from the corridor stage's stated inputs, are what the drawing is seated from:
+the relation they give every such pair is the drawn one.  How many crossings
+a map may draw is held per map by ``test_drawn_crossings.py``.
 """
 
 from __future__ import annotations
 
 import ast
-import re
 from collections import defaultdict
-from functools import cache
+from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
-import corridor_order_reference as reference
+import corridor_drawn_order as drawn_order
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.layout.inactive.corridor_order import (
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    CURVE_RADIUS,
+    OFFSET_STEP,
+)
+from nf_metro.layout.corridor_membership import flat_legs
+from nf_metro.layout.corridor_order import (
+    CorridorCrossing,
     CorridorOrders,
-    screen_ranks,
+    LegEnd,
+    Vote,
+    VoteKind,
+    _Rule,
+    _Seating,
+    corridor_seats,
     travel_right,
 )
+from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -35,144 +50,128 @@ CURATED = tuple(
     for p in sorted([*EXAMPLES.rglob("*.mmd"), *FIXTURES.rglob("*.mmd")])
     if "invalid" not in p.parts and not p.stem.startswith("seed_")
 )
-RATCHET = ROOT / "tests" / "data" / "corridor_order_ratchet.txt"
-UNSTATED = {
-    "examples/topologies/same_line_fan_distinct_descent.mmd": "a route pass "
-    "moves a fan branch's traverse off its decided gap, so the record and the "
-    "drawing hold different corridors (#2094 A4)",
-}
-"""Maps whose drawn corridors the corridor membership does not state, by why
-and by the #2094 step that owns the decision: the record orders other
-corridors than the drawing holds."""
 
 
-def _rel(path: Path) -> str:
-    return str(path.relative_to(ROOT))
-
-
-@cache
-def _ratchet() -> dict[str, frozenset[str]]:
-    """Per map, the census rows: ``order <strip> <line>:<travel> <line>:<travel>``
-    and ``crossings <drawn> -> <rule>``."""
-    out: dict[str, set[str]] = defaultdict(set)
-    for line in RATCHET.read_text().splitlines():
-        body = line.split("#", 1)[0].strip()
-        if body:
-            rel, row = re.split(r"\s+", body, maxsplit=1)
-            out[rel].add(row)
-    return {rel: frozenset(rows) for rel, rows in out.items()}
-
-
-def _census(
+def _drawn(
     path: Path,
-) -> tuple[list[reference.Entry], reference.Result] | None:
+) -> tuple[list[drawn_order.Entry], dict[tuple[int, int], int]] | None:
+    """The drawn corridor legs of the map at *path* and the drawn relation of
+    each two that run beside one another, or ``None`` where it renders no
+    corridor plan."""
     observed = corpus_observed_render(path)
     found = CORRIDOR_REDECISIONS[path]
     if observed is None or found.plan is None:
         return None
     plan = observed.plan
-    graph = plan.graph
-    entries = reference.drawn_entries(graph, plan, set(found.plan.paths))
-    priority = {lid: i for i, lid in enumerate(graph.lines)}
-    ranks = reference.section_ranks(graph)
-
-    def rank_of(edge: reference.EdgeKey) -> int:
-        return ranks.get(reference.source_section(graph, edge[0]) or "", len(ranks))
-
-    return entries, reference.evaluate(entries, priority, rank_of)
+    entries = drawn_order.drawn_entries(plan.graph, plan, set(found.plan.paths))
+    return entries, drawn_order.drawn_relations(entries)
 
 
-def _rows(
-    entries: list[reference.Entry],
-    relations: dict[tuple[int, int], tuple[int, int]],
-    drawn_crossings: int,
-    crossings: int,
-) -> frozenset[str]:
-    rows = {
-        f"order {a.strip} {a.line}:{a.travel:+d} {b.line}:{b.travel:+d}"
-        for (x, y), (rule, drawn) in relations.items()
-        if rule != drawn
-        for a, b in [(entries[x], entries[y])]
-    }
-    if rows:
-        rows.add(f"crossings {drawn_crossings} -> {crossings}")
-    return frozenset(rows)
+def _nth(legs: Iterable[tuple[Any, Any, int]]) -> dict[tuple[Any, Any, int], int]:
+    """Per ``(edge, key, leg)``, the leg's place among its connection's legs
+    in that key."""
+    seen: dict[tuple[Any, Any], int] = defaultdict(int)
+    out: dict[tuple[Any, Any, int], int] = {}
+    for edge, key, leg in sorted(legs, key=lambda found: (found[0], found[2])):
+        out[(edge, key, leg)] = seen[(edge, key)]
+        seen[(edge, key)] += 1
+    return out
 
 
-def reference_rows(path: Path) -> frozenset[str] | None:
-    """The census rows of the map at *path*, or ``None`` where it renders no
-    corridor plan."""
-    census = _census(path)
-    if census is None:
+def record_seats(
+    path: Path, orders: CorridorOrders | None = None
+) -> tuple[tuple[CorridorCrossing, ...], Mapping[tuple[Any, int], float]] | None:
+    """What the corridor record of the map at *path* states: its crossings
+    and every leg's seat, placed as the last routing pass placed them.  With
+    *orders*, the record the stage seats from them in the place of its
+    rule's."""
+    if corpus_observed_render(path) is None:
         return None
-    entries, result = census
-    return _rows(entries, result.pairs, result.drawn_crossings, result.rule_crossings)
+    record = CORRIDOR_REDECISIONS[path].record
+    placement = CORRIDOR_REDECISIONS[path].placement
+    if record is None or placement is None:
+        return None
+    crossings = record.crossings
+    groups = record.seats
+    if orders is not None:
+        inputs = CORRIDOR_REDECISIONS[path].order_inputs
+        assert inputs is not None
+        crossings = orders.crossings
+        groups = corridor_seats(
+            inputs,
+            orders,
+            pitch=groups.pitch,
+            radius=groups.radius,
+            clearance=groups.clearance,
+        )
+    return crossings, groups.seats(placement.boxes, placement.lanes)
 
 
 def record_rows(
     path: Path, orders: CorridorOrders | None = None
 ) -> frozenset[str] | None:
-    """The census rows the corridor order record (or *orders* in its place)
-    states for the map at *path*: its relation of each drawn co-occurrence,
-    against the drawn one, and its own crossings."""
-    census = _census(path)
-    if census is None:
+    """A row for every two legs drawn beside one another whose order the
+    corridor record of the map at *path* (the record seated from *orders*,
+    given them) states otherwise than drawn:
+    ``order <strip> <line>:<travel> <line>:<travel>``.
+
+    A drawn leg is the record's leg of the same connection and key, in turn."""
+    found = _drawn(path)
+    stated = record_seats(path, orders)
+    record = CORRIDOR_REDECISIONS[path].record
+    if found is None or stated is None or record is None:
         return None
-    entries, result = census
-    found = CORRIDOR_REDECISIONS[path]
-    orders = orders or found.orders
-    assert found.membership is not None and orders is not None
-    ordinal: dict[tuple[reference.EdgeKey, int], int] = {}
-    for edge, legs in found.membership.legs.items():
-        keyed = [i for i, leg in enumerate(legs) if leg.key is not None]
-        ordinal.update({(edge, leg): n for n, leg in enumerate(keyed)})
-    place = {
-        (entry.edge, ordinal[(entry.edge, entry.leg)]): (key, n)
-        for key, items in orders.orders.items()
-        for n, item in enumerate(items)
-        for entry in item.entries
+    entries, drawn_relations = found
+    _crossings, seats = stated
+    keyed = {
+        (edge, key, leg): seats[(edge, leg)]
+        for edge, leg in seats
+        for key in [flat_legs(record.runs[edge])[0][leg].key]
+        if key is not None
     }
-    ranks = screen_ranks(orders.orders, orders.low_travel)
-    relations: dict[tuple[int, int], tuple[int, int]] = {}
-    for (x, y), (_rule, drawn) in result.pairs.items():
-        a = place.get((entries[x].edge, entries[x].ordinal))
-        b = place.get((entries[y].edge, entries[y].ordinal))
-        if a is None or b is None:
-            relations[(x, y)] = (0, drawn)
-            continue
-        d = (ranks[a] - ranks[b]) * travel_right(a[0])
-        relations[(x, y)] = ((d > 0) - (d < 0), drawn)
-    corners = sum(1 for c in orders.crossings if c.corner is not None)
-    return _rows(entries, relations, result.drawn_crossings, corners)
+    turn = _nth(keyed)
+    place = {
+        (edge, (key.axis, key.low, key.high, int(key.travel.sign)), turn[ref]): (
+            key,
+            keyed[ref],
+        )
+        for ref in keyed
+        for edge, key, _leg in [ref]
+    }
+    drawn_turn = _nth((e.edge, e.key, e.ordinal) for e in entries)
+    rows: set[str] = set()
+    for (x, y), drawn in drawn_relations.items():
+        first, second = entries[x], entries[y]
+        a, b = (
+            place.get((e.edge, e.key, drawn_turn[(e.edge, e.key, e.ordinal)]))
+            for e in (first, second)
+        )
+        stated_relation = 0
+        if a is not None and b is not None:
+            d = (a[1] - b[1]) * travel_right(a[0])
+            stated_relation = (d > 0) - (d < 0)
+        if stated_relation != drawn:
+            rows.add(
+                f"order {first.strip} {first.line}:{first.travel:+d} "
+                f"{second.line}:{second.travel:+d}"
+            )
+    return frozenset(rows)
 
 
 @corpus_check(CURATED)
-def test_the_rule_differs_from_the_drawn_order_only_on_the_ratchet(
-    path: Path,
-) -> None:
-    rows = reference_rows(path)
-    if rows is None:
-        pytest.skip("no corridor plan rendered")
-    assert sorted(rows) == sorted(_ratchet().get(_rel(path), frozenset()))
-
-
-@corpus_check(
-    pytest.param(p, marks=pytest.mark.xfail(strict=True, reason=UNSTATED[rel]))
-    if (rel := _rel(p)) in UNSTATED
-    else p
-    for p in CURATED
-)
-def test_the_record_states_the_ratchet(path: Path) -> None:
+def test_the_record_orders_every_pair_as_drawn(path: Path) -> None:
+    """The drawing is seated from the record, so the two state one order:
+    no pair is ordered otherwise by the record than drawn."""
     rows = record_rows(path)
     if rows is None:
         pytest.skip("no corridor plan rendered")
-    assert sorted(rows) == sorted(_ratchet().get(_rel(path), frozenset()))
+    assert sorted(rows) == []
 
 
 def test_the_record_reads_no_drawn_geometry() -> None:
-    """The record reads stated inputs only: no box extent, gap leg, route or
-    polyline is named in it."""
-    source = ROOT / "src" / "nf_metro" / "layout" / "inactive" / "corridor_order.py"
+    """The record reads stated inputs only: no box extent, route or polyline is
+    named in it."""
+    source = ROOT / "src" / "nf_metro" / "layout" / "corridor_order.py"
     names: set[str] = set()
     for node in ast.walk(ast.parse(source.read_text())):
         if isinstance(node, ast.Name):
@@ -188,6 +187,197 @@ def test_the_record_reads_no_drawn_geometry() -> None:
         for name in names
         if name.startswith(("bbox_", "route"))
         or "polyline" in name.lower()
-        or name in {"gap_legs", "GapLeg", "routes", "points", "waypoints"}
+        or name in {"routes", "points", "waypoints"}
     }
     assert not banned
+
+
+def _inside_turn(relation: int, join: bool, *runs: int) -> Vote:
+    edge = ("a", "b", "line")
+    return Vote(
+        0,
+        relation,
+        join,
+        0,
+        LegEnd(edge, runs[0], join),
+        VoteKind.V3,
+        runs=frozenset((edge, run) for run in runs),
+    )
+
+
+def test_a_run_joining_and_leaving_inside_another_lies_on_its_leaving_side() -> None:
+    """A run whose two turns both lie inside another line's run, toward
+    opposite sides, takes the side it turns off to; a join and a turn-off of
+    two different runs keep the joining side.  Several runs making one turn
+    all count as making it, whichever is met first."""
+    off = _inside_turn(1, False, 2)
+
+    for joining, side in (((2,), 1), ((4,), -1), ((2, 4), 1), ((4, 2), 1)):
+        votes = {"join": _inside_turn(-1, True, *joining), "off": off}
+        assert _Rule.decide([0], votes)[0] == {0: side}
+
+
+def test_a_turn_several_runs_make_is_one_vote_naming_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On this map two connections of one line join another line's run at one
+    turn, and only one of them leaves it again inside that run."""
+    path = Path("tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd")
+    decide = _Rule.decide
+    shared: list[tuple[Vote, Vote]] = []
+
+    def record(roots, votes):
+        inside = [v for v in votes.values() if v.kind is VoteKind.V3]
+        shared.extend(
+            (join, off)
+            for join in inside
+            for off in inside
+            if join.join and not off.join and roots[join.co] == roots[off.co]
+            if len(join.runs) > 1 and join.runs & off.runs
+        )
+        return decide(roots, votes)
+
+    monkeypatch.setattr(_Rule, "decide", staticmethod(record))
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    build_render_plan(graph, resolve_theme(graph))
+    assert any(join.runs - off.runs for join, off in shared)
+
+
+def test_a_line_leaving_a_shared_run_early_leaves_no_empty_lane() -> None:
+    """``rnaseq`` joins the row gap's leftward run beside ``annotation`` and
+    turns down off it long before ``riboseq`` and ``annotation`` reach the
+    left margin: those two run one pitch apart, with ``rnaseq`` below."""
+    path = Path("tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd")
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    level = {}
+    for route, points in zip(plan.routes, plan.route_polylines, strict=True):
+        if len(points) == 6 and route.edge.target in {
+            "te__entry_left",
+            "orf_calling__entry_left",
+            "psite_id__entry_left",
+        }:
+            level[route.line_id] = points[2][1]
+
+    assert level["annotation"] - level["riboseq"] == pytest.approx(OFFSET_STEP)
+    assert level["rnaseq"] - level["annotation"] == pytest.approx(OFFSET_STEP)
+
+
+def test_two_walled_blocks_stand_in_the_order_that_leaves_them_room() -> None:
+    """At ``label_angle: 10`` the gap ``riboseq`` descends between two packed
+    sections stands 12px right of the gap ``rnaseq`` descends between two
+    packed sections of the next row, and no grid boundary parts either:
+    ``rnaseq`` lies low of ``riboseq`` by their clearance, the one order with
+    a layout."""
+    path = ROOT / "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"label_angle": 10.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+
+    def descents(source: str, target: str) -> list[float]:
+        (route,) = (
+            r
+            for r in plan.routes
+            if r.edge.source == source and r.edge.target == target
+        )
+        return [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
+
+    riboseq = descents(
+        "__junction_preprocessing__exit_right",
+        "__merge_orf_calling__entry_left__riboseq",
+    )[0]
+    rnaseq = descents("__junction_alignment__exit_right", "te__entry_left")[-1]
+    assert riboseq - rnaseq >= BUNDLE_TO_BUNDLE_CLEARANCE
+
+
+def test_rooms_order_two_walled_blocks_only_where_their_spacing_is_one() -> None:
+    """Two walled blocks stand with the lower room middle low.  Blocks that
+    travel opposite ways and share a line owe each other a spacing that
+    depends on which lies low, so their rooms state no order; without the
+    shared line, or travelling the same way, they do."""
+    seating = SimpleNamespace(
+        walled=lambda members: True, room_middle=lambda block: block.middle
+    )
+
+    def block(right: bool, middle: float) -> SimpleNamespace:
+        return SimpleNamespace(right=right, middle=middle)
+
+    def members(*lines: str) -> list[SimpleNamespace]:
+        return [SimpleNamespace(line=line) for line in lines]
+
+    def low(a: Any, a_lines: Any, b: Any, b_lines: Any) -> bool | None:
+        return _Seating.low_by_room(seating, a, a_lines, b, b_lines)  # type: ignore[arg-type]
+
+    lower, higher = block(True, 100.0), block(False, 140.0)
+    assert low(lower, members("a", "b"), higher, members("b")) is None
+    assert low(higher, members("b"), lower, members("a", "b")) is None
+    assert low(lower, members("a"), higher, members("b")) is True
+    assert low(higher, members("b"), lower, members("a")) is False
+    same_way = block(True, 140.0)
+    assert low(lower, members("a", "b"), same_way, members("b")) is True
+
+    assert low(lower, members("a"), block(False, 100.0), members("b")) is None
+    seating.walled = lambda members: len(members) > 1
+    assert low(lower, members("a"), higher, members("b")) is None
+
+
+@pytest.mark.parametrize("angle", [-45.0, 45.0])
+@pytest.mark.parametrize(
+    "name",
+    ["stacked_top_entry_flanked_riser", "stacked_top_entry_flanked_riser_crossline"],
+)
+def test_a_jog_inside_one_gap_holds_both_its_corners(name: str, angle: float) -> None:
+    """A slanted label widens ``c`` until the riser off its right side stands
+    right of the riser into ``d``, both in the one column gap: the connection
+    jogs back between them, and that jog is two corner radii long."""
+    path = EXAMPLES / "topologies" / f"{name}.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"label_angle": angle},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    (route,) = (
+        r
+        for r in plan.routes
+        if r.edge.source == "c__exit_right" and r.edge.target == "d__entry_left"
+    )
+    risers = [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
+    assert len(risers) == 2
+    assert abs(risers[0] - risers[1]) >= 2 * CURVE_RADIUS
+
+
+@pytest.mark.parametrize(
+    "name", ["packed_cell_cellmate_bypass", "manual_rl_row_nonconsumer_bypass"]
+)
+def test_port_mates_turn_back_as_one_bundle(name: str) -> None:
+    """At ``y_spacing: 90`` the two lines from ``normalization``'s bottom exit
+    to ``consensus``'s top entry turn out and back between the two rows.  They
+    leave one port and reach one port by the same runs, so the run they turn
+    back on holds them a lane pitch apart, one inside the other, and each
+    line's two corners fit that run."""
+    path = EXAMPLES / "topologies" / f"{name}.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"y_spacing": 90.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    routes = [
+        r
+        for r in plan.routes
+        if r.edge.source == "normalization__exit_bottom"
+        and r.edge.target == "consensus__entry_top"
+    ]
+    assert len(routes) == 2
+    turns = []
+    for route in routes:
+        _lead, _out, (a, b), _back, _reach = pairwise(route.points)
+        assert a[0] == b[0]
+        radii = route.curve_radii
+        assert abs(b[1] - a[1]) >= radii[1] + radii[2] - 1e-6
+        turns.append(a[0])
+    assert abs(turns[0] - turns[1]) == pytest.approx(OFFSET_STEP)

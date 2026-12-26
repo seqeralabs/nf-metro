@@ -1,10 +1,9 @@
 """Symbolic trunk slots (#845-D).
 
 ``TrunkSlot`` lets a handler declare *which* inter-row gap a U-shaped bypass
-runs its horizontal trunk through, travelling which way, and the single
-:func:`_materialize_trunk_slots` pass groups the declared trunks by
-``(gap_upper_row, direction)`` and fans them into one concentric band -- the
-horizontal-trunk twin of the gap-slot materialization.
+runs its horizontal trunk through, travelling which way, so the guards can
+tell a declared trunk from an undeclared one -- the horizontal-trunk twin of
+the gap slot.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from conftest import content_corpus
 
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, normalize, route_edges
+from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import RoutedPath, TrunkSlot
 from nf_metro.layout.routing.invariants import check_trunks_declared
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -35,12 +34,6 @@ def test_routed_path_trunk_slot_defaults_to_none():
         points=[(0.0, 0.0), (10.0, 0.0)],
     )
     assert rp.trunk_slot is None
-
-
-def test_normalize_bypass_trunks_is_renamed():
-    """The geometric-rediscovery entry point is replaced by materialization."""
-    assert not hasattr(normalize, "_normalize_bypass_trunks")
-    assert hasattr(normalize, "_materialize_trunk_slots")
 
 
 def _route_corpus(fixture):

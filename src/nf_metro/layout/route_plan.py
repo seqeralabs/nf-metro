@@ -270,10 +270,10 @@ class RouteMemberGapChannel:
 
 @dataclass(frozen=True, slots=True)
 class RouteMemberGeometryPlan:
-    """Pre-normalization template with immutable declared channel ownership.
+    """Member emission template with immutable declared channel ownership.
 
-    ``points`` and ``curve_radii`` seed production emission. Downstream global
-    normalization may adjust geometry outside :attr:`owned_segment_ranks`.
+    ``points`` and ``curve_radii`` seed production emission. The post-emission
+    passes may adjust geometry outside :attr:`owned_segment_ranks`.
     ``gap_channels`` are the exact geometry this plan owns through those passes.
     """
 
@@ -505,19 +505,6 @@ _STATES_NO_GEOMETRY = CompatibilityFamily(
     "order and no shared axis to plan. It is recorded for attribution and never "
     "escalates a system, so there is nothing to retire."
 )
-_GAP_ALLOCATOR_OWNS_THE_DROP_COLUMN = CompatibilityFamily(
-    "A junction dropping almost straight into a same-column entry does turn, "
-    "and the column it turns onto is a slot in an inter-column gap rather than "
-    "a lane the exit group ladders: the handler places it one radius and one "
-    "step outward as a starting guess, and "
-    "``normalize._materialize_gap_slots`` then ranks it against every other "
-    "leg descending that gap -- a population drawn from other exit groups and "
-    "other route systems, which is why it needs every leg in the gap at once "
-    "and a single group cannot do it. An exit group can state this drop's run, "
-    "turn and runway but not its column, and a plan that states the guess "
-    "fuses the drop onto a gap-mate's stroke, so the allocator owns the column "
-    "and support is permanent."
-)
 _LANE_ORDER_CROSSES_OUTSIDE_THE_GROUP = CompatibilityFamily(
     "The station-offset allocator seats the exit port's lane order and the "
     "destination's lane order in separate phases, and here the two disagree: a "
@@ -591,6 +578,7 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                 ),
                 _reasons(
                     _ANOTHER_PLAN_HOLDS_THE_ANCHOR,
+                    "corridor-record-owns-the-turns",
                     "fixed-anchor-owned-by-another-plan",
                     "entry-bundle-owns-the-shared-seam-lanes",
                     "lane-arms-pinned-to-overlapping-corners",
@@ -619,10 +607,6 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                 _reasons(
                     _LANE_ORDER_CROSSES_OUTSIDE_THE_GROUP,
                     "lane-transition-order-inversion",
-                ),
-                _reasons(
-                    _GAP_ALLOCATOR_OWNS_THE_DROP_COLUMN,
-                    "unsupported-family:near-vertical-same-col-junction",
                 ),
             ),
             "fan-plan": _registry(
@@ -1650,6 +1634,11 @@ class FanPlan:
     """Stations another fan states the seat of, which this plan only reads."""
     ceded_member_edges: tuple[ResolvedEdge, ...] = ()
     """Seam edges another fan draws the route on, which this plan only reads."""
+
+    @property
+    def emits_right_landings(self) -> bool:
+        """Whether the stacked RIGHT-landing fan emitter draws every branch."""
+        return bool(self.route_emissions)
 
     def __post_init__(self) -> None:
         planned = self.disposition is FanPlanDisposition.PLANNED

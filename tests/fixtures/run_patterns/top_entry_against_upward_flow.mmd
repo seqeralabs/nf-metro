@@ -1,0 +1,34 @@
+%%metro title: Top Entry Against Upward Flow
+%%metro line: a | A
+%%metro line: b | B
+
+%%metro grid: prepare | 0,1
+%%metro grid: process | 0,0
+%%metro grid: archive | 1,1
+
+graph LR
+    subgraph prepare [Prepare]
+        %%metro direction: BT
+        %%metro exit: top | a,b
+        q1[Stage]
+        q2[Check]
+        q1 -->|a,b| q2
+    end
+
+    subgraph process [Process]
+        %%metro direction: LR
+        %%metro entry: left | a,b
+        %%metro exit: bottom | a,b
+        w1[Compute]
+        w2[Reduce]
+        w1 -->|a,b| w2
+    end
+
+    subgraph archive [Archive]
+        %%metro direction: BT
+        %%metro entry: top | a,b
+        v1[Store]
+    end
+
+    q2 -->|a,b| w1
+    w2 -->|a,b| v1

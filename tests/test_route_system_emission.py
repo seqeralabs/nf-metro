@@ -355,7 +355,7 @@ def test_lightweight_dispositions_match_final_execution_in_canonical_order() -> 
 
 def test_a_planned_system_records_the_child_verdict_its_owner_supersedes() -> None:
     observation = _observe(
-        ROOT / "examples" / "topologies" / "exit_run_three_drop_columns.mmd"
+        ROOT / "examples" / "topologies" / "convergent_offrow_exit_climb.mmd"
     )
     recorded = tuple(
         (system, verdict)

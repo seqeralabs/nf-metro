@@ -1265,13 +1265,11 @@ RECORD_USES = {
     "layout/routing/inter_section_handlers.py": {
         "Approach",
         "approach_source",
-        "gap_counter_runners",
         "port_travel",
         "recorded_lane_plan",
     },
     "layout/routing/normalize.py": {"draw_sign", "run_port"},
     "layout/routing/member_geometry.py": {"recorded_lane_plan"},
-    "layout/routing/exit_turns.py": {"gap_counter_runners"},
     "layout/routing/common.py": {"entry_crossing_lines"},
     "layout/routing/invariants.py": {
         "entry_crossed_pairs",
@@ -1279,7 +1277,7 @@ RECORD_USES = {
         "recorded_crossing_pairs",
     },
     "layout/routing/corridor_cohort_integration.py": {"recorded_crossing_pairs"},
-    "layout/inactive/corridor_order.py": {
+    "layout/corridor_order.py": {
         "LanePlan",
         "lane_plan_of",
         "merge_relations",

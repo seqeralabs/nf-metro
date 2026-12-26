@@ -1,6 +1,6 @@
 """The corridor membership record against the routes the render draws.
 
-The record (:mod:`nf_metro.layout.inactive.corridor_membership`) names, from
+The record (:mod:`nf_metro.layout.corridor_membership`) names, from
 the decided corridor paths and the grid alone, every strip each inter-section
 connection runs through.  The census reads the drawn polylines and boxes
 through :mod:`corridor_membership_oracle` and counts, per curated map:
@@ -34,15 +34,17 @@ import corridor_membership_oracle as oracle
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.layout.inactive import corridor_membership as membership_module
-from nf_metro.layout.inactive.corridor_membership import (
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout import corridor_membership as membership_module
+from nf_metro.layout.constants import CURVE_RADIUS
+from nf_metro.layout.corridor_membership import (
     CorridorKey,
     CorridorMembership,
     Leg,
     corridor_membership,
 )
 from nf_metro.layout.routing.common import Direction
-from nf_metro.render.svg import ObservedRenderPlan
+from nf_metro.render.svg import ObservedRenderPlan, build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -55,19 +57,10 @@ CURATED = tuple(
 )
 RATCHET = ROOT / "tests" / "data" / "corridor_membership_ratchet.txt"
 UNRESOLVED = {
-    "examples/topologies/bypass_left_entry_colspan_intervener.mmd": "the "
-    "channel above the bottom-row target's row is drawn above the "
-    "column-spanning box of the row before it, which the target stands "
-    "level with, a gap no predicate decides: for the row stacking (#2094 "
-    "7rp-8)",
     "examples/topologies/left_exit_sink_below.mmd": "the left-exit drop's "
     "lead passes under a shorter row-mate of its tall source, a level no "
     "predicate decides: for the corridor choice from structure (#2094 "
     "7rp-7)",
-    "examples/topologies/same_line_fan_distinct_descent.mmd": "the route "
-    "pass _bundle_divergent_distinct_traverses moves a fan branch's "
-    "traverse from its decided gap onto a sibling line's, a row gap higher: "
-    "goes with that pass (#2094 A4, mirrored passes)",
 }
 """Maps whose drawn routes the record does not state, by why and by the
 #2094 step that owns the decision."""
@@ -86,6 +79,32 @@ def _key(key: CorridorKey) -> Key:
 
 def _edge(edge: EdgeKey) -> str:
     return "|".join(edge)
+
+
+# ---- the run templates
+
+
+def test_no_run_template_is_the_mirror_image_of_another() -> None:
+    """The lookup mirrors a stated template to the sides it does not name, so
+    an entry equal to another's mirror image is a second owner of one rule."""
+    stated = membership_module._TEMPLATES
+    copies = []
+    for key, pattern in stated.items():
+        if not isinstance(pattern, str):
+            continue
+        for mirror in ("x", "y", "xy"):
+            text: str | None = pattern
+            image: tuple[Any, ...] = key
+            for axis in mirror:
+                text = text and membership_module._mirrored(text, axis)
+                names = {
+                    **membership_module._MIRRORED_NAMES[axis],
+                    **membership_module._MIRRORED_SIDES[axis],
+                }
+                image = tuple(names.get(part, part) for part in image)
+            if text is not None and image != key and stated.get(image) == text:
+                copies.append((key, mirror, image))
+    assert not copies
 
 
 # ---- the census
@@ -417,9 +436,9 @@ WITNESSES = [
         TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
         "__junction_consensus__exit_left|reporting__entry_right|rna",
         [
+            ((_Y, ("variant_calling",), (), -1), (2, 2)),
             ((_X, ("realign",), ("consensus",), 1), (1, 1)),
             ((_X, ("realign",), (), 1), (2, 2)),
-            ((_Y, ("variant_calling",), (), -1), (2, 2)),
             ((_Y, ("realign",), (), -1), (1, 1)),
             ((_X, (), ("realign",), -1), (2, 2)),
             ((_X, ("reporting",), ("realign",), -1), (1, 1)),
@@ -460,6 +479,86 @@ def test_a_witness_records_its_drawn_gaps_and_bands(
 
 def test_the_published_riboseq_map_is_recorded_as_drawn() -> None:
     assert _clean(EXAMPLES / "riboseq_metro.mmd")
+
+
+def test_facing_ports_on_one_x_are_joined_by_a_riser_between_their_columns() -> None:
+    """With no gap between their columns a right exit and the left entry a row
+    below stand on one x.  The record states the riser of any other such pair,
+    so the gap opens to hold it and both its corners draw at full radius."""
+    path = TOPOLOGIES / "corridor_fed_trunk_output_spur.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"section_x_gap": 0.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    edge = ("corr_sec__exit_right", "main_sec__entry_left", "l1")
+    drawn = next(
+        i
+        for i, r in enumerate(plan.routes)
+        if (r.edge.source, r.edge.target, r.line_id) == edge
+    )
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = plan.route_polylines[drawn]
+    assert x0 < x1 == x2 < x3
+    assert y0 == y1 < y2 == y3
+    assert plan.route_curve_radii[drawn] == (CURVE_RADIUS, CURVE_RADIUS)
+
+
+@pytest.mark.parametrize("section_x_gap", [None, 0.0])
+def test_the_hop_out_of_a_merge_travels_into_its_entry(
+    section_x_gap: float | None,
+) -> None:
+    """A merge junction stands before or past the entry port it feeds, as the
+    gap leaves it; the merged line runs into the port from outside the box and
+    its other feeder joins it on the way down."""
+    path = ROOT / "tests" / "data" / "canvas_placement" / "f8500517.mmd"
+    graph = prepare_graph(
+        path.read_text(), layout_options={"section_x_gap": section_x_gap}
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    drawn = {
+        r.edge.source: points
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+        if r.edge.target == "__merge_sec3__entry_left__l1"
+    }
+    trunk = drawn["__junction_sec0__exit_right"]
+    end, before = trunk[-1], trunk[-2]
+    assert end[0] == graph.stations["sec3__entry_left"].x
+    assert before[0] < end[0] and before[1] == end[1]
+    assert drawn["__junction_sec1__exit_right"][-1][0] == before[0]
+
+
+def test_a_jog_between_overlapping_columns_is_named_by_the_boxes_it_passes() -> None:
+    """Two columns whose boxes overlap leave no free gap between them: a jog
+    there is drawn under one column's box and over the other's, and is named
+    by both strips.  The same jog drawn through a box is in no strip."""
+    path = TOPOLOGIES / "stacked_top_entry_flanked_riser.mmd"
+    edge = ("c__exit_right", "d__entry_left", "side")
+    assert _clean(path)
+    observed = corpus_observed_render(path)
+    assert observed is not None
+    dm = oracle.drawn_map(observed.plan.graph, observed.plan)
+    grid = oracle.Grid(dm)
+    poly = next(points for key, points in dm.routes if key == edge)
+    ends = [
+        oracle._port_of(dm, grid, node, at)
+        for node, at in ((edge[0], poly[0]), (edge[1], poly[-1]))
+    ]
+    jog = [run for run in oracle.edge_runs(grid, poly, *ends) if run.axis == _Y][1]
+    assert [(leg.key, leg.span) for leg in jog.legs] == [
+        ((_Y, ("d",), (), -1), (1, 1)),
+        ((_Y, ("b",), ("c",), -1), (0, 0)),
+    ]
+    low, high = grid.box["d"][_Y]
+    assert not low < jog.c < high
+    through = (low + high) / 2
+    planted = [(x, through if y == jog.c else y) for x, y in poly]
+    struck = next(
+        run
+        for run in oracle.edge_runs(grid, planted, *ends)
+        if run.axis == _Y and run.c == through
+    )
+    assert [leg.kind for leg in struck.legs] == ["inside"]
 
 
 # ---- mutants of the record: each makes a clean witness's census fail

@@ -4,7 +4,7 @@ The independent side of the corridor membership census
 (``test_corridor_membership.py``): it places every drawn axis-aligned run of
 an inter-section route on the section grid from the drawn boxes alone, and
 names the strip it lies in by the boxes it sees on each side in that band.
-It imports nothing from :mod:`nf_metro.layout.inactive.corridor_membership`;
+It imports nothing from :mod:`nf_metro.layout.corridor_membership`;
 packed cell-mates are ordered here from the drawn boxes, not from the
 layout's packed visual order.
 
@@ -80,7 +80,9 @@ def drawn_map(graph: Any, plan: Any) -> DrawnMap:
             "cs": s.grid_col_span,
             "rs": s.grid_row_span,
             "box": (s.bbox_x, s.bbox_y, s.bbox_w, s.bbox_h),
-            "drawn": bool(s.bbox_w > 0 and s.bbox_h > 0 and s.draws_box),
+            "drawn": bool(
+                s.bbox_w > 0 and s.bbox_h > 0 and (s.draws_box or s.station_ids)
+            ),
         }
         for s in plan.graph.sections.values()
     }
@@ -159,10 +161,9 @@ class Grid:
         point: bool = False,
     ) -> Position:
         """Grid position of a run of *axis* at lateral coordinate *c* over the
-        along range ``[lo, hi]``; *came_from* is the far end of the lead or
-        approach joining the run to a port, for the run a route's lead out
-        of its source port turns into and the run that turns into its
-        approach to its target port.  *point* places a drawn point, which
+        along range ``[lo, hi]``; *came_from* is the far end of the approach
+        joining the run to its target port, for the run that turns into that
+        approach.  *point* places a drawn point, which
         stands where the boxes of each index put it."""
         left = right = None
         touched = None
@@ -200,10 +201,11 @@ class Grid:
             return self._by_extents(axis, c, g_lo, g_hi, hull)
         # The indices between the flanking boxes hold no box along this run:
         # one free strip, and the record names no position inside a strip.
-        # The run a lead turns into stands at the end of the strip the lead
-        # entered by, the run turning into an approach at the end the
-        # approach leaves by; any other run at the gap beside the flank it
-        # is drawn nearer.
+        # The run turning into an approach stands at the end of the strip
+        # the approach leaves by, unless a lead turns into it too; any other
+        # run at the gap beside the flank it is drawn nearer, so a lead that
+        # runs level through free cells passes them as corridor legs up to
+        # that gap.
         if left is not None and right is not None:
             if came_from is not None and abs(came_from - c) > TOL:
                 return ("gap", g_hi if came_from > c else g_lo)
@@ -286,6 +288,24 @@ class Grid:
         if single_only is False:
             return [self.box[s][axis] for s in on]
         return single or [self.box[s][axis] for s in on]
+
+    def jog_bands(self, axis: str, gap: int, a0: float, a1: float) -> list[int]:
+        """The bands a run of *axis* from *a0* to *a1* passes although both
+        its ends stand in *gap*: each band beside the gap holding a box the
+        run's extent reaches along, in travel order.  Boxes of neighbouring
+        bands that overlap leave no free gap between them, so a run joining
+        two runs of that gap lies beside the boxes of both."""
+        lo, hi = sorted((a0, a1))
+        other = _OTHER[axis]
+        passed = [
+            band
+            for band in (gap - 1, gap)
+            if any(
+                self.box[s][other][0] < hi - TOL and self.box[s][other][1] > lo + TOL
+                for s in self.occupants(axis, band)
+            )
+        ]
+        return passed if a1 > a0 else passed[::-1]
 
     def occupants(self, axis: str, band: int) -> list[str]:
         return [
@@ -573,9 +593,13 @@ def edge_runs(
     poly: Sequence[tuple[float, float]],
     src: tuple[str, str] | None,
     tgt: tuple[str, str] | None,
+    trunks: Sequence[Sequence[tuple[float, float]]] = (),
 ) -> list[DrawnRun]:
     """The drawn runs of one route polyline whose ends are at ports *src* and
-    *tgt* (``None`` for an end standing where it is drawn)."""
+    *tgt* (``None`` for an end standing where it is drawn).  *trunks* are the
+    other routes its line draws to its target: a last run that ends, off its
+    port, on a run of one of them in line with it is one run with that, so
+    it stands where the whole does."""
     rs = _runs_of(poly)
     hull = _hull(grid, (src, tgt))
     lat: list[Position | None] = []
@@ -584,15 +608,22 @@ def edge_runs(
             lat.append(None)
             continue
         axis, c, a0, a1 = r
+        if i == len(rs) - 1 and tgt is None:
+            for on in (run for trunk in trunks for run in _runs_of(trunk)):
+                if (
+                    on[0] == axis
+                    and abs(on[1] - c) <= TOL
+                    and min(on[2:]) - TOL <= a1 <= max(on[2:]) + TOL
+                ):
+                    a0, a1 = min(a0, a1, *on[2:]), max(a0, a1, *on[2:])
+                    break
         port = tgt if i == len(rs) - 1 and tgt is not None else src if i == 0 else None
         pos = _port_lateral(grid, port, axis) if port is not None else None
         if port is not None and _through_box(grid, port[0], axis, c, a0, a1):
             pos = ("inside", port[0])
         h = hull["col"] if axis == "x" else hull["row"]
         came = None
-        if i == 1 and rs[0][0] not in ("d", axis):
-            came = rs[0][2]
-        elif i == len(rs) - 2 and tgt is not None and rs[-1][0] not in ("d", axis):
+        if 1 < i == len(rs) - 2 and tgt is not None and rs[-1][0] not in ("d", axis):
             came = rs[-1][3]
         lat.append(
             pos or grid.lateral_position(axis, c, min(a0, a1), max(a0, a1), h, came)
@@ -642,6 +673,8 @@ def edge_runs(
             )
             continue
         bands = _bands_between(p0, p1)
+        if not bands and p0 == p1 and p0[0] == "gap" and 0 < i < len(rs) - 1:
+            bands = grid.jog_bands(axis, p0[1], a0, a1)
         if not bands:
             out.append(
                 DrawnRun(axis, c, a0, a1, pos, p0, p1, (DrawnLeg("crossing", run=run),))
@@ -678,10 +711,12 @@ def edge_legs(
     poly: Sequence[tuple[float, float]],
     src: tuple[str, str] | None,
     tgt: tuple[str, str] | None,
+    trunks: Sequence[Sequence[tuple[float, float]]] = (),
 ) -> list[DrawnLeg]:
     """The drawn legs of one route polyline whose ends are at ports *src* and
-    *tgt* (``None`` for an end standing where it is drawn)."""
-    return [leg for run in edge_runs(grid, poly, src, tgt) for leg in run.legs]
+    *tgt* (``None`` for an end standing where it is drawn), beside the other
+    routes *trunks* its line draws to its target."""
+    return [leg for run in edge_runs(grid, poly, src, tgt, trunks) for leg in run.legs]
 
 
 def drawn_legs(dm: DrawnMap) -> dict[tuple[str, str, str], list[DrawnLeg]]:
@@ -693,6 +728,7 @@ def drawn_legs(dm: DrawnMap) -> dict[tuple[str, str, str], list[DrawnLeg]]:
             poly,
             _port_of(dm, grid, key[0], poly[0]),
             _port_of(dm, grid, key[1], poly[-1]),
+            [other for mate, other in dm.routes if mate != key and mate[1:] == key[1:]],
         )
         for key, poly in dm.routes
     }

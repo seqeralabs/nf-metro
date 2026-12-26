@@ -30,14 +30,10 @@ SEMANTIC_VALID_LAYOUT_BROKEN = [
 ]
 
 DEFERRED_ROUTE_GUARD_FAILURES = [
-    # seed_15's render aborts on two lines sharing one channel.
+    # The layout passes its guards; the render aborts on a pinched bundle corner.
     (
-        "hash_seed_determinism/seed_15.mmd",
-        "collinear overlay",
-    ),
-    (
-        "hash_seed_determinism/seed_77.mmd",
-        "[peel-off bundle braids into port] peel-off bundle into port",
+        "regressions/cohort_line_split_branches.mmd",
+        "[non-concentric bundle corner]",
     ),
 ]
 

@@ -39,14 +39,15 @@ Each edge is therefore a straight horizontal run at its line's rail Y, and share
 
 `route_edges` first builds a `_RoutingCtx` holding merge classification, fold X, bundle information, station offsets, fork stations and other shared facts.
 
+Every inter-section route's corridor runs are seated before routing starts: the corridor stage that closes the layout records, per corridor, the order of the runs sharing it and the lane block each stands on (see [the corridor record](/nf-metro/dev/inter_section_dispatch/#the-corridor-record)), and each routing pass places those seats against its own boxes.
 Before emission, the exit-turn planner classifies every member in each complete exit group, and every inter-section member is classified once against the stable family table.
-Exit turns that share a row or column gap with other routes enter the member allocator as movable claims.
-The allocator settles all resident channels together, then the exit-turn planner publishes the resulting axis, lane assignment and corner offsets.
+An exit turn that shares a row or column gap with other routes is drawn on its record seat, and the exit-turn planner publishes the axis, lane assignment and corner offsets read from where it is drawn.
 
 The convergence planner then builds complete target-side candidates without routing non-convergence members.
-A preliminary system decision assigns a complete geometry owner, after which preliminary convergence settlement exposes fixed channel claims to the mutable member allocator.
-In canonical order, the member-geometry planner calls each remaining member's family, materializes its gap slots around those claims and its trunk slot, then freezes its production seed and owned gap channels.
-Global convergence settlement allocates the target-side trunk, landings, continuation and endpoint owners against those immutable member channels and prior convergence claims.
+Every member of a planned convergence is drawn on its record, so the plan's trunk, landings and continuation are its members' seats.
+A preliminary system decision assigns a complete geometry owner.
+In canonical order, the member-geometry planner calls each remaining member's family, declares the gap slot of each vertical run its record seats, then freezes its production seed and owned gap channels.
+Global convergence settlement moves no coordinate: it reconciles continuation and endpoint ownership and validates the trunk, landings and joins against those immutable member channels.
 
 The final system decision freezes canonical order, a `PLANNED` disposition, plan and reservation owners, and exactly one geometry owner for every member.
 An unsupported planning result fails closed rather than selecting an alternate emitter.
@@ -82,12 +83,10 @@ Every member leaves the row where that window starts and descends at that member
 When the shared diagonal would put a moved member onto another diagonal of the section stepping the same way, where the two would cross at a shallow angle or run together, the windows slide toward the target past that diagonal.
 A group is declined when any member is drawn by another handler, when a member's lane steps the other way, or when its windows break a member's endpoint straights.
 
-After all edges are routed, `route_edges` runs a series of post-passes that adjust the assembled polylines as a set, covering diagonal spreading, gap and trunk slot materialization, and same-line coincidence.
+After all edges are routed, `route_edges` runs a short series of post-passes over the assembled polylines: diagonal spreading, bypass label clearance, and, on the routes not drawn on their corridor record, coincident corner-radius unification and concentric cohort sizing.
+None of them moves a corridor run: every run a record seats is drawn on its seat.
 Source-turn segments, member-template gap channels, and the convergence trunks and joins the planners own are immutable during these passes.
-Member-template gap slots were already materialized once before final convergence settlement.
-The general gap pass therefore allocates only the channels that remain unowned.
-For a gap-allocated planned turn, that pass validates the planned column or row and recomputes its expected corner radius rather than choosing a new seat.
-A snapshot ratchet checks source turns after every relevant pass.
+A snapshot ratchet checks source turns after every pass.
 
 The final invariants check every source assignment, lane offset, route family, turn direction, turn axis, convergence landing and endpoint owner.
 The ordered [route emission inventory](/nf-metro/dev/route_emission_inventory/) names every production emitter and classifies system execution, settlement, compatibility records, validation and observation.
@@ -124,7 +123,7 @@ Several broad edge scans therefore remain by design:
 - Bypass-gap and fan-corridor passes inspect section positions and obstructions.
 - Merge trunk and branch selection compares final spans and bypass channels.
 - Exit-port alignment follows immediate resolved successors, because a branch feeding a merge can have a different geometric anchor from its authored destination.
-- Normalization groups settled unowned vertical channels, trunks and route endpoints, while plan-owned convergence geometry is validation-only.
+- Corner sizing groups the corners of routes not drawn on their record into concentric cohorts, while plan-owned convergence geometry is validation-only.
 - Runtime invariants inspect the geometry the renderer draws.
 
 Graphs parsed from Mermaid always carry both topology records.
@@ -142,7 +141,7 @@ A pass asking whether it may move a coordinate reads one of two predicates in `c
 
 A pass that moves a whole segment reads both, and the guards that close on the result read them the same way.
 `check_no_fused_cotravelling_lines` attributes a lane to exactly the plan kinds `planner_owns_segment` names.
-A caller that wants the widening on one side only says which side, as `_corridor_run_band` does for the leg whose length a planned turn's runway fixes.
+A caller that wants the widening on one side only says which side.
 
 ## Bundles and offsets
 
@@ -182,24 +181,17 @@ The pass that publishes the ledger is therefore unaffected.
 See the router contract in [route_plan](/nf-metro/dev/route_plan/#the-routers-side-of-the-contract).
 
 A band says how much room a corridor is left, not which lane inside it the corridor takes.
-Every claim crossing one boundary realizes the same band.
-Several independently placed corridors can therefore each be put in it without any of them seeing the others.
-Two can then settle less than one `OFFSET_STEP` apart, close enough that two distinct lines paint a single two-tone stripe and one of them cannot be read at all.
-`_separate_fused_cotravelling_runs` is the closing pass that sees every corridor at once and restores the step.
-The unit it moves is a _track_, meaning every run of one line drawn on one lane through one corridor.
-Re-seating therefore cannot split a fused fan-out into two parallel same-color runs.
-`check_no_fused_cotravelling_lines` is that pass's postcondition on the render chokepoint.
-
-Plans seat distinct co-traveling trunks against frozen member corridors before ownership begins.
-A member track lying exactly on a convergence trunk's horizontal lane steps one pitch past it when that leaves fewer crossings than the trunk being packed past the track, so the trunk keeps its trial lane.
-The final check includes immutable tracks and attributes a violation to its route system and exact owning plans.
+Every claim crossing one boundary realizes the same band, so the band alone does not keep two corridors in it apart.
+The lane inside the band comes from the corridor record, which sees every corridor run of the map at once.
+It orders the runs sharing a corridor, seats runs that share a lane together on one block at lane pitch, and spaces blocks apart, so two distinct lines never settle less than one `OFFSET_STEP` apart and paint a single two-tone stripe.
+`check_no_fused_cotravelling_lines` is the postcondition on the render chokepoint; it includes immutable tracks and attributes a violation to its route system and exact owning plans.
 
 ## Render-time guards
 
 `validate_exit_turn_plans` runs before the generic render guards.
 It checks every planned lane, transition, family, turn axis and exactly-once assignment against the emitted routes, and attributes a failure to the route system and authored connectors.
 
-`validate_route_system_emission` runs after normalization and before the planner-specific validators.
+`validate_route_system_emission` runs after the post-passes and before the planner-specific validators.
 It checks the attribution carried by each final path against the canonical execution record.
 A failure names the route system, authored connectors, emission member, plan IDs and reservation IDs.
 A post-pass therefore cannot silently detach geometry from its owner.
@@ -240,25 +232,25 @@ Accept a small offset between port and station instead, and handle the geometry 
 
 ## Module map
 
-| Module                      | Responsibility                                                                                                                                                                                                                            |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core.py`                   | canonical route-system loop; local-edge handlers; ordered post-pass and validation pipeline; public re-exports of sibling handlers                                                                                                        |
-| `context.py`                | `_RoutingCtx` dataclass and `_build_routing_context`; per-station offset helpers; shared section-geometry helpers (`_resolve_section_col`, `_has_intervening_sections`, `compute_junction_fan_info`, …)                                   |
-| `system_emission.py`        | atomic system disposition, canonical members, frozen planned families, plan/reservation attribution, and the final attribution validator                                                                                                  |
-| `member_geometry.py`        | canonical-order member template construction, one-time gap-slot materialization, immutable gap-channel publication, exact planned production copies, and template/emission validation                                                     |
-| `inter_section_handlers.py` | handler 1 family: bypass, left/right entry wraps, around-section, inter-row corridors, stepped descent, L-shape                                                                                                                           |
-| `tb_handlers.py`            | TB section shapes dispatched by `_route_tb_section` over `_TB_SECTION_SHAPES` (`_route_tb_internal`, `_route_tb_lr_exit`, `_route_tb_lr_entry`, `_route_perp_entry`, `_route_perp_entry_from_corridor`) and `_compute_diagonal_placement` |
-| `intra_handlers.py`         | `_route_entry_runway`, the `_INTRA_SECTION_SHAPES` tuple and `_route_diagonal` (the general intra-section fallback)                                                                                                                       |
-| `co_row.py`                 | shared diagonal windows for co-row feeders of one target (`plan_co_row_diagonal_groups`), read by the diagonal handlers                                                                                                                   |
-| `bundle.py`                 | constructive bundle-curve builders (`build_concentric_bundle`, `build_tapered_bundle`, `build_offset_bundle`); fans a centerline into per-line offset paths with concentric corners                                                       |
-| `centrelines.py`            | centerline templates and bundle-gathering helpers (`gather_member_edges`, `route_along`, `route_tapered`, …) layered over `bundle.py`                                                                                                     |
-| `exit_turns.py`             | complete pre-routing exit-group plans, active-lane compaction, handler consumption, and planner-owned geometry invariants                                                                                                                 |
-| `postprocess.py`            | post-routing passes: diagonal bundle spread and bubble-station centring                                                                                                                                                                   |
-| `normalize.py`              | channel and trunk normalization passes (`_materialize_gap_slots`, htrunk restacking, riser/port-approach alignment, …)                                                                                                                    |
-| `common.py`                 | `RoutedPath`, `Direction`, bundle/channel helpers                                                                                                                                                                                         |
-| `corners.py`                | corner radii and curve smoothing                                                                                                                                                                                                          |
-| `offsets.py`                | per-station Y offsets for parallel lines                                                                                                                                                                                                  |
-| `reversal.py`               | fold/reversal (serpentine row) routing                                                                                                                                                                                                    |
-| `invariants.py`             | runtime routing guards (`check_bundle_order_preserved`)                                                                                                                                                                                   |
-| `rail.py`                   | `route_rail_edges` straight-rail router for rail mode                                                                                                                                                                                     |
-| `reserved_bands.py`         | realized row- and column-gap corridor bands read off a `RouteReservation` ledger (`build_reserved_corridors`, `ReservedCorridors`)                                                                                                        |
+| Module                      | Responsibility                                                                                                                                                                                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core.py`                   | canonical route-system loop; local-edge handlers; ordered post-pass and validation pipeline; public re-exports of sibling handlers                                                                                                                                         |
+| `context.py`                | `_RoutingCtx` dataclass and `_build_routing_context`; per-station offset helpers; shared section-geometry helpers (`_resolve_section_col`, `_has_intervening_sections`, `compute_junction_fan_info`, …)                                                                    |
+| `system_emission.py`        | atomic system disposition, canonical members, frozen planned families, plan/reservation attribution, and the final attribution validator                                                                                                                                   |
+| `member_geometry.py`        | canonical-order member template construction, gap-slot declaration for record-seated runs, immutable gap-channel publication, exact planned production copies, and template/emission validation                                                                            |
+| `inter_section_handlers.py` | the inter-section dispatch table, the corridor stage (`decide_corridor_paths`) and its choosers, the corridor-record draw `_route_on_record`, and the five single-run builders                                                                                             |
+| `tb_handlers.py`            | TB section shapes dispatched by `_route_tb_section` over `_TB_SECTION_SHAPES` (`_route_tb_internal`, `_route_tb_lr_exit`, `_route_tb_lr_entry`, `_route_perp_entry`, `_route_perp_entry_from_corridor`) and `_compute_diagonal_placement`                                  |
+| `intra_handlers.py`         | `_route_entry_runway`, the `_INTRA_SECTION_SHAPES` tuple and `_route_diagonal` (the general intra-section fallback)                                                                                                                                                        |
+| `co_row.py`                 | shared diagonal windows for co-row feeders of one target (`plan_co_row_diagonal_groups`), read by the diagonal handlers                                                                                                                                                    |
+| `bundle.py`                 | constructive bundle-curve builders (`build_concentric_bundle`, `build_tapered_bundle`, `build_offset_bundle`); fans a centerline into per-line offset paths with concentric corners                                                                                        |
+| `centrelines.py`            | centerline templates and bundle-gathering helpers (`gather_member_edges`, `route_along`, `route_tapered`, …) layered over `bundle.py`; the record readers (`record_runs`, `run_seats`, `drawn_on_record`) and `route_seated`, which draws a connection on its record seats |
+| `exit_turns.py`             | complete pre-routing exit-group plans, active-lane compaction, handler consumption, and planner-owned geometry invariants                                                                                                                                                  |
+| `postprocess.py`            | post-routing passes: diagonal bundle spread and bubble-station centring                                                                                                                                                                                                    |
+| `normalize.py`              | corner passes over routes not drawn on their corridor record (`_unify_coincident_corner_radii`, `_size_concentric_cohorts`) and the record turn-radius checks                                                                                                              |
+| `common.py`                 | `RoutedPath`, `Direction`, bundle/channel helpers                                                                                                                                                                                                                          |
+| `corners.py`                | corner radii and curve smoothing                                                                                                                                                                                                                                           |
+| `offsets.py`                | per-station Y offsets for parallel lines                                                                                                                                                                                                                                   |
+| `reversal.py`               | fold/reversal (serpentine row) routing                                                                                                                                                                                                                                     |
+| `invariants.py`             | runtime routing guards (`check_bundle_order_preserved`)                                                                                                                                                                                                                    |
+| `rail.py`                   | `route_rail_edges` straight-rail router for rail mode                                                                                                                                                                                                                      |
+| `reserved_bands.py`         | realized row- and column-gap corridor bands read off a `RouteReservation` ledger (`build_reserved_corridors`, `ReservedCorridors`)                                                                                                                                         |

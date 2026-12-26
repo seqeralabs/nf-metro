@@ -25,6 +25,7 @@ from nf_metro.layout.route_plan import (
 from nf_metro.layout.routing.families import RouteFamilyId
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_membership import RunLegs
     from nf_metro.layout.route_plan import RoutePlanObserver
 
 from nf_metro.layout.constants import (
@@ -41,16 +42,12 @@ from nf_metro.layout.corridor_plan import (
     CorridorShape,
     corridor_path,
     decided_level,
-    decided_rise_direction,
     decided_shape,
-    require_decided,
     turns_at_fan_corner,
 )
 from nf_metro.layout.geometry import (
     AxisFrame,
-    cotravelling_lane_clearance,
     grid_spans_overlap,
-    lane_delta,
     lanes_run_along_x,
     lanes_run_along_y,
     measured_distance,
@@ -58,34 +55,35 @@ from nf_metro.layout.geometry import (
     section_column_span,
     section_row_span,
 )
-from nf_metro.layout.lane_plan import (
-    approach_source,
-    gap_counter_runners,
-    recorded_lane_plan,
-)
+from nf_metro.layout.lane_plan import approach_source, recorded_lane_plan
 from nf_metro.layout.pass_metrics import (
     bypass_clearance,
     graph_radius_context,
     inter_row_edge_clearance,
     inter_row_header_clearance,
-    merge_route_margin,
 )
 from nf_metro.layout.phases._common import _content_station_ys
 from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
-    _Member,
+    SeamError,
+    SeatedRoute,
     _TaperedMember,
+    drawn_on_record,
     fan_offsets,
-    gather_bundle,
+    fork_departure,
     gather_member_edges,
     gather_tapered_bundle,
+    loops_round_box,
+    record_corner_base,
+    record_runs,
     route_along,
     route_hvh_tapered,
-    route_offset,
+    route_seated,
     route_straight,
     route_tapered,
     route_tapered_anchored,
-    route_vhvh_offset,
+    run_seats,
+    seated_route,
 )
 from nf_metro.layout.routing.common import (
     Direction,
@@ -106,7 +104,6 @@ from nf_metro.layout.routing.common import (
     gap_above_row,
     gap_lo_for_x,
     header_corridor_y,
-    held_in_reserved_gap_band,
     horizontal_direction,
     inter_column_channel_x,
     inter_row_channel_y,
@@ -115,7 +112,6 @@ from nf_metro.layout.routing.common import (
     iter_horizontal_trunks,
     iter_vertical_segments,
     junction_source_ports,
-    lowest_section_bottom_crossing_span,
     max_grid_row_with_content,
     merge_trunk_force_cross_row,
     needs_perp_approach_fan,
@@ -123,9 +119,7 @@ from nf_metro.layout.routing.common import (
     reserved_row_band_between,
     resolve_section,
     right_normal_axis_sign,
-    row_bottom_edge,
     row_top_edge,
-    section_header_safe_cap,
     section_header_top,
     section_ids_of_stations,
     section_lies_before,
@@ -142,7 +136,6 @@ from nf_metro.layout.routing.context import (
     _resolve_section_col,
     _resolve_section_colrow,
     _RoutingCtx,
-    _section_lane_frame,
     _tb_x_offset,
     boxed_fanout_junction,
     build_active_routing_context,
@@ -152,7 +145,6 @@ from nf_metro.layout.routing.context import (
 )
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
-    concentric_corner_radius_at,
     l_shape_stagger,
     outer_lane_radius,
 )
@@ -162,19 +154,17 @@ from nf_metro.layout.routing.normalize import (
     _h_segment_crosses_other_section,
     _restack_channel,
     _VChannel,
-    restacked_corner_offset,
-    restacked_lead_start,
 )
 from nf_metro.layout.routing.offsets import _recorded_approach as _recorded_side
 from nf_metro.layout.routing.perp import (
     _perp_entry_crossing_x,
     _perp_riser_lateral,
     _planned_entry_crossing,
+    node_lane,
 )
 from nf_metro.layout.routing.reserved_bands import (
     EdgeKey,
     ReservedBand,
-    ReservedBands,
     corridor_clearance_band,
     held_in_reserved_band,
     seat_bundle_in_claimed_bands,
@@ -206,28 +196,6 @@ def _leaves_on_far_side(graph: MetroGraph, edge: Edge) -> bool:
     return (edge.target, source, edge.line_id) in plan.far_sides
 
 
-def _drawn_lane(
-    ctx: _RoutingCtx, node_id: str, line_id: str, axis: str
-) -> float | None:
-    """Where *line_id* crosses *node_id* on screen *axis* through the node's
-    lane accessor, or ``None`` where the node states no lane on that axis:
-    y at any node but a TOP/BOTTOM port, x at a TOP/BOTTOM port only."""
-    graph = ctx.graph
-    station = graph.stations[node_id]
-    offset = _get_offset(ctx, node_id, line_id)
-    port = graph.ports.get(node_id)
-    perpendicular = port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
-    if axis == "y":
-        return None if perpendicular else station.y + offset
-    if port is None or not perpendicular:
-        return None
-    section = graph.section_for_port(port)
-    if lanes_run_along_x(section.direction):
-        frame = _section_lane_frame(graph, section, ctx.positive_fan)
-        return station.x + lane_delta(frame, offset)
-    return station.x + _perp_riser_lateral(ctx, node_id, line_id, port.side)
-
-
 def _bundle_runs_straight(f: _InterFacts, axis: str) -> bool:
     """Whether every line *f*'s edge carries crosses its two ends on one
     *axis* coordinate: the bundle's drawn lanes do not step, so a member
@@ -238,8 +206,8 @@ def _bundle_runs_straight(f: _InterFacts, axis: str) -> bool:
         if e.target == f.edge.target
     }
     for line_id in lines:
-        a = _drawn_lane(f.ctx, f.edge.source, line_id, axis)
-        b = _drawn_lane(f.ctx, f.edge.target, line_id, axis)
+        a = node_lane(f.ctx, f.edge.source, line_id, axis)
+        b = node_lane(f.ctx, f.edge.target, line_id, axis)
         if a is None or b is None or abs(a - b) >= COORD_TOLERANCE_FINE:
             return False
     return bool(lines)
@@ -334,6 +302,21 @@ class _InterFacts:
             and self.tgt_col is not None
             and self.src_col == self.tgt_col
         )
+
+    @property
+    def stacked(self) -> int:
+        """The screen sign from the source's section to the target's where the
+        two share a column on separate rows, else 0.  The grid states it: a
+        placement the corridor stage reads may hold the two boxes overlapping
+        until that stage has widened the gap between their rows."""
+        src = resolve_section(self.graph, self.src)
+        tgt = resolve_section(self.graph, self.tgt)
+        if src is None or tgt is None:
+            return 0
+        if not grid_spans_overlap(section_column_span(src), section_column_span(tgt)):
+            return 0
+        leaves, enters = section_row_span(src), section_row_span(tgt)
+        return (enters[0] > leaves[1]) - (enters[1] < leaves[0])
 
     def section_colrow(self, station: Station) -> tuple[int | None, int | None]:
         cached = {
@@ -458,7 +441,7 @@ class _InterFacts:
         row between the source and the target -- a convergence sink folded
         below its branches, fed through a TOP entry -- the drop crosses their
         boxes away from any port.  Such a feeder diverts through a clear
-        inter-column gap instead (:func:`_route_around_stack`): the U-bypass a
+        inter-column gap instead (the around-stack route): the U-bypass a
         multi-column row hop takes round an intervening section, read down the
         exit's own column, the one the drop descends, into a facing entry
         (:func:`stack_diverted_run`).
@@ -498,7 +481,10 @@ class _InterFacts:
         if self.entry_side is None or not is_trailing_exit(self.graph, self.src_port):
             return False
         assert self.src_port is not None
-        if self.src_port.side == PortSide.BOTTOM:
+        flow = 1 if self.src_port.side == PortSide.BOTTOM else -1
+        if self.stacked:
+            return self.stacked != flow
+        if flow > 0:
             return self.ty <= self.sy + COORD_TOLERANCE
         return self.ty >= self.sy - COORD_TOLERANCE
 
@@ -523,6 +509,40 @@ class _InterFacts:
         outward side.
         """
         return self.entry_side is PortSide.LEFT and self.sx > self.tx + COORD_TOLERANCE
+
+    @cached_property
+    def left_entry_lacks_descent(self) -> bool:
+        """Target is a LEFT entry port that one descent between the source and
+        the port cannot reach: the port stands behind the source or, for a
+        source leaving rightward on another row of the same column, nearer
+        ahead of it than the turn into the descent and the turn out of it
+        take.  Between two columns the corridor stage widens the gap for the
+        descent; within one there is no gap to widen.
+
+        The two turns are opposite-handed, so each lane that descends beside
+        this one adds its pitch to one turn or the other
+        (:func:`outer_lane_radius`).
+        """
+        if self.left_entry_from_right:
+            return True
+        if (
+            self.entry_side is not PortSide.LEFT
+            or self.is_left_fed
+            or not self.cross_row
+            or not self.same_col
+        ):
+            return False
+        fan = self.ctx.junction_fan_info.get(
+            (self.edge.source, self.edge.target, self.edge.line_id)
+        )
+        lanes = (
+            self.n
+            if fan is None
+            else len(fan_turning_slots(self.ctx, self.edge.source) | {fan[0]})
+        )
+        radius = self.ctx.curve_radius
+        room = radius + outer_lane_radius(lanes, radius, self.ctx.offset_step)
+        return not self.same_x and self.dx < room - COORD_TOLERANCE
 
     @property
     def is_perp_exit_farside_entry_wrap(self) -> bool:
@@ -589,10 +609,13 @@ class _InterFacts:
         entry must be reached from ITS outward side, so a multi-line bundle would
         hook back through opposite-handed corners it cannot nest.  Such a target
         cedes to the cross-row wrap rule, which drops down the port's outward side
-        and turns in once; everything else drops straight.
+        and turns in once.  A LEFT entry the drop has no room to turn into cedes
+        to the LEFT-entry wrap; everything else drops straight.
         """
-        return self.is_near_vertical_same_col_junction and not (
-            self.entry_side is PortSide.RIGHT and self.n >= 2
+        return (
+            self.is_near_vertical_same_col_junction
+            and not (self.entry_side is PortSide.RIGHT and self.n >= 2)
+            and not self.is_left_entry_family_feed
         )
 
     @property
@@ -629,11 +652,11 @@ class _InterFacts:
 
     @property
     def is_left_entry_family_feed(self) -> bool:
-        """A cross-row feed into a LEFT entry to its west that the LEFT-entry
-        family can draw."""
+        """A cross-row feed into a LEFT entry no single descent reaches
+        (:attr:`left_entry_lacks_descent`) that the LEFT-entry family can
+        draw."""
         return (
-            self.entry_side is PortSide.LEFT
-            and self.dx < 0
+            self.left_entry_lacks_descent
             and self.cross_row
             and not self.is_left_fed_junction
         )
@@ -726,7 +749,9 @@ def _route_planned_lane_transition(
 
 
 def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
-    """Straight horizontal (same Y) or vertical (same X) connector."""
+    """Straight horizontal (same Y) or vertical (same X) connector, drawn
+    between the points its line departs from its two nodes at
+    (:func:`fork_departure`)."""
     planned_transition = _route_planned_lane_transition(
         f.edge,
         f.ctx,
@@ -735,42 +760,19 @@ def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
     if planned_transition is not None:
         return planned_transition
     return route_straight(
-        f.edge, f.ctx, (f.sx, f.sy), (f.tx, f.ty), base_radius=f.ctx.curve_radius
+        f.edge,
+        f.ctx,
+        fork_departure(f.ctx, f.edge.line_id, f.src),
+        fork_departure(f.ctx, f.edge.line_id, f.tgt),
+        base_radius=f.ctx.curve_radius,
     )
 
 
-def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
-    """Drop a same-column junction into its entry via the inter-column gap.
-
-    A standard L-shape would place the vertical channel toward the target (back
-    inside the shared column); push it the other way so the line keeps the
-    junction's natural direction before dropping.  The column is a starting
-    guess: it is declared as a gap slot, and :func:`_materialize_gap_slots`
-    re-ranks it against every other leg descending the same gap.
-    """
-    ctx = f.ctx
-    if f.horizontal is Direction.L:
-        channel_x = f.sx + ctx.curve_radius + ctx.offset_step
-    else:
-        channel_x = f.sx - ctx.curve_radius - ctx.offset_step
-    route = route_hvh_tapered(
-        ctx, f.edge, f.src, f.tgt, channel_x, base_radius=ctx.curve_radius
-    )
-    _declare_channel(route, ctx, channel_x, vertical_direction(f.ty - f.sy))
-    return route
-
-
-def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
-    """Dispatch wrapper: the trunk feeder's full bypass to the entry port."""
-    if f.merge_trunk_shape.around_below:
-        return _route_merge_trunk_around_below(f)
-    return _route_merge_trunk(f, f.merge_trunk_shape)
-
-
-def _route_merge_branch_feeder(f: _InterFacts) -> RoutedPath | None:
-    """Dispatch wrapper: a non-trunk feeder's descent onto the trunk channel."""
-    assert f.src_col is not None
-    return _route_merge_branch(f.edge, f.src, f.ctx, f.src_col)
+def _route_merge_feeder(f: _InterFacts) -> RoutedPath | None:
+    """A merge feeder, drawn on its corridor record."""
+    if drawn_on_record(f.ctx, (f.edge.source, f.edge.target, f.edge.line_id)):
+        return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
+    return _drawn_on_record_only(f)
 
 
 class _BypassRoute(Enum):
@@ -819,7 +821,7 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
         and f.tgt_row == f.src_row + 1
     ):
         exclude = f.endpoint_section_ids
-        if f.cellmate_blocks_source_row and not f.left_entry_from_right:
+        if f.cellmate_blocks_source_row and not f.left_entry_lacks_descent:
             # The gap-centred L-shape channel lands past the blocking cell-mate,
             # so test the plain L-shape against its actual vertical channel (both
             # legs) rather than the raw endpoint-to-endpoint span -- a same-column
@@ -831,11 +833,11 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
             ) and not f.h_segment_crosses_other_section(mid_x, f.tx, f.ty, exclude):
                 return _BypassRoute.L_SHAPE
             return _BypassRoute.CELLMATE_GAP_DROP
-        if not f.left_entry_from_right and not f.h_segment_crosses_other_section(
+        if not f.left_entry_lacks_descent and not f.h_segment_crosses_other_section(
             f.sx, f.tx, f.ty, exclude
         ):
             return _BypassRoute.L_SHAPE
-        if f.left_entry_from_right and not f.is_left_fed_junction:
+        if f.left_entry_lacks_descent and not f.is_left_fed_junction:
             # Entry-Y blocked: return through the clear inter-row gap as a
             # concentric serpentine wrap.  The below-row U dive cannot fan a
             # bundle leaving a shared exit port (collinear lead-out) and
@@ -859,14 +861,6 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
     return _BypassRoute.U_BYPASS
 
 
-def _route_bypass_cellmate_gap_drop(f: _InterFacts) -> RoutedPath | None:
-    """Use the cell-mate channel or the U-bypass, as the path decides."""
-    return _route_cellmate_gap_drop(f) or _route_bypass(f, _bypass_geometry(f))
-
-
-_CELLMATE_SHAPES = frozenset({CorridorShape.CELLMATE_GAP, CorridorShape.U_BYPASS})
-
-
 def _cellmate_gap_shape(f: _InterFacts) -> CorridorShape:
     """Whether a hop boxed in by a cell-mate descends the cell-mate gap: it
     does when that gap exists and none of the drop's three legs is
@@ -880,16 +874,6 @@ def _cellmate_gap_shape(f: _InterFacts) -> CorridorShape:
     ):
         return CorridorShape.U_BYPASS
     return CorridorShape.CELLMATE_GAP
-
-
-def _route_bypass_packed_cell_same_row(f: _InterFacts) -> RoutedPath | None:
-    """Reach a packed same-row LEFT entry through the corridor its path holds."""
-    shape = decided_shape(f.graph, f.edge, PACKED_CELL_SAME_ROW_SHAPES)
-    if shape is CorridorShape.HANDOFF:
-        return _route_packed_cell_same_line_handoff(f)
-    if shape is CorridorShape.OVER_TOP:
-        return _route_left_entry_over_top(f, _left_entry_over_top_geometry(f))
-    return _route_left_entry_family(f)
 
 
 def _packed_cell_same_row_shape(f: _InterFacts) -> CorridorShape:
@@ -909,28 +893,6 @@ def _packed_cell_same_row_shape(f: _InterFacts) -> CorridorShape:
     return _left_entry_shape(f)
 
 
-def _route_u_bypass_family(f: _InterFacts) -> RoutedPath:
-    """Build the U-shaped remainder of the bypass family."""
-    return _route_bypass(f, _bypass_geometry(f))
-
-
-def cellmate_gap_drop_column(f: _InterFacts) -> float | None:
-    """The cell-mate gap channel a blocked source row descends in.
-
-    When a packed cell-mate blocks the source row, the gap-centred L-shape
-    channel lands past the cell-mate and its source-row leg plows through it,
-    so the U-bypass would otherwise take over and split the descent into two
-    channels joined by a jog.  A cleaner drop exists when the gap between the
-    source section and that cell-mate has room for the whole descent: run the
-    vertical channel there and turn once along the target row.  Returns
-    ``None`` (deferring to the U-bypass) where the path takes the U-bypass
-    (:func:`_cellmate_gap_shape`).
-    """
-    if decided_shape(f.graph, f.edge, _CELLMATE_SHAPES) is CorridorShape.U_BYPASS:
-        return None
-    return _cellmate_gap_column(f)
-
-
 def _cellmate_gap_column(f: _InterFacts) -> float | None:
     """The middle of the gap between the source section and the cell-mate
     packed on its travel side, ``None`` where it has none."""
@@ -942,14 +904,6 @@ def _cellmate_gap_column(f: _InterFacts) -> float | None:
     if edges is None:
         return None
     return (edges[0] + edges[1]) / 2
-
-
-def _route_cellmate_gap_drop(f: _InterFacts) -> RoutedPath | None:
-    """Single-channel L-shape descending the gap before the blocking cell-mate."""
-    mid_x = cellmate_gap_drop_column(f)
-    if mid_x is None:
-        return None
-    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.n, f.ctx, mid_x=mid_x)
 
 
 def _section_right_edge(graph: MetroGraph, station: Station) -> float:
@@ -1015,54 +969,6 @@ def _right_entry_corridor_drop_in_is_clear(
     ) and not _h_segment_crosses_other_section(graph, src.x, descent_x, src.y, exclude)
 
 
-def _route_right_entry_drop_in(
-    edge: Edge,
-    src: Station,
-    entry_port: Station,
-    ctx: _RoutingCtx,
-    *,
-    pos_n: int,
-    delta: float,
-    corner_x: float,
-) -> RoutedPath:
-    """Route a RIGHT entry by dropping straight down the source's outward side.
-
-    Used when the source sits above and past the target's right edge with no
-    section in the way (:func:`_right_entry_drop_in_is_clear`).  The R-D-L path
-    leads right out of the source, drops down the lead-out channel directly to
-    the entry Y, then turns left into the RIGHT port from ``x >= port.x``::
-
-        (sx, sy)        -> H lead-in right of the source
-        (corner_x, sy)  ; turn down
-        (corner_x, ey)  -> V straight to the entry Y
-        (ex, ey)        -> H into the port from its own outward side
-
-    The bundle stagger (*pos_n*, *delta*) and lead-out *corner_x* come from the
-    caller's single :func:`_wrap_fan_geometry` resolution, shared with the
-    viability check.
-    """
-    sx, sy = src.x, src.y
-    ex, ey = entry_port.x, entry_port.y
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    tgt_off = _get_offset(ctx, edge.target, edge.line_id)
-    centerline = [
-        (sx, sy + src_off + delta),
-        (corner_x, sy + src_off + delta),
-        (corner_x, ey + tgt_off - delta),
-        (ex, ey + tgt_off - delta),
-    ]
-    route = route_along(
-        edge,
-        [(edge, edge.line_id, -delta)],
-        centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(ctx, edge, pos_n, centerline[1:3]),
-    )
-    assert route is not None  # the lone member is always in its own bundle
-    _declare_channel(route, ctx, corner_x, vertical_direction(ey - sy))
-    return route
-
-
 def _left_exit_step_offsets(
     graph: MetroGraph, edge: Edge, src: Station, ctx: _RoutingCtx
 ) -> tuple[list[str], dict[str, float], dict[str, float], float]:
@@ -1120,45 +1026,6 @@ def _left_exit_right_entry_step_is_clear(
     )
 
 
-def _route_left_exit_right_entry_step(
-    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Staircase from a LEFT exit port into a lower RIGHT entry (H-V-H).
-
-    The lines arrive at the left-edge exit port in their feed order and must
-    keep it into the target's RIGHT port below.  Each line fans by its own
-    offset on every leg -- its source offset on the exit run and the descent,
-    its target offset on the entry run -- so the bundle steps west, down, then
-    west into the port without inverting (the descent fans on the same scalar
-    that orders the ports, so no line crosses a bundle-mate)::
-
-        (sx, sy + so)  -> H out of the exit port
-        (cx + so, sy + so)  ; turn down
-        (cx + so, ey + to)  -> V down the fanned channel
-        (ex, ey + to)  -> H into the RIGHT port from its outward side
-    """
-    sx, sy = src.x, src.y
-    ex, ey = tgt.x, tgt.y
-    line_ids, exit_offs, entry_offs, cx = _left_exit_step_offsets(
-        ctx.graph, edge, src, ctx
-    )
-
-    def leg_offsets(line_id: str) -> list[float]:
-        return [-exit_offs[line_id], -exit_offs[line_id], -entry_offs[line_id]]
-
-    centerline = [(sx, sy), (cx, sy), (cx, ey), (ex, ey)]
-    route = route_offset(
-        edge,
-        [(edge, edge.line_id, leg_offsets(edge.line_id))],
-        centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=[leg_offsets(lid) for lid in line_ids],
-    )
-    if route is not None:
-        _declare_channel(route, ctx, cx, vertical_direction(ey - sy))
-    return route
-
-
 @dataclass(frozen=True, slots=True)
 class _SourceSeam:
     """Where a resolved centreline opens: its first run, and the turn off it.
@@ -1183,265 +1050,6 @@ class _SourceSeam:
         return abs(self.axis_coordinate - self.launch_coordinate)
 
 
-@dataclass(frozen=True)
-class _LeftExitUnderTargetLoop:
-    """The loop a LEFT exit draws to a far-side LEFT entry, plus its source seam.
-
-    ``members`` carries each line's source and target offset against
-    ``centreline``; a leg places its member at that offset along the leg's own
-    right-hand normal, which is what the seam's ``axis_coordinate`` reads for
-    the descent.  ``lane_columns`` is that reading for the whole bundle.
-    """
-
-    centreline: tuple[tuple[float, float], ...]
-    members: tuple[tuple[Edge, str, float, float], ...]
-    lane_columns: tuple[tuple[tuple[str, str, str], float], ...]
-    over_top: bool
-    corner_x: float
-    channel_y: float
-    descent_x: float
-    seam: _SourceSeam
-
-
-def left_exit_around_below_geometry(f: _InterFacts) -> _LeftExitUnderTargetLoop:
-    """Resolve the loop shared by far-side LEFT-entry planning and emission.
-
-    A reverse-flow bypass (source to the RIGHT of the target, past one or more
-    intervening sections) whose target entry sits on the FAR (left) edge: the
-    lines leave the source's left-edge exit travelling away from it, drop below
-    every intervening section, run left under the target, and rise on the
-    target's far side to enter the LEFT port from its own outward side.  A
-    U-shaped bypass would instead rise in the gap to the target's right and rake
-    its delivery leftward through the box interior.
-
-    Like :func:`_route_left_exit_right_entry_step`, each line fans by its own
-    offset per leg -- its source offset out of the exit, down, and along the
-    under-run, its target offset up into the port -- so the loop's
-    opposite-handed corners cannot invert the bundle::
-
-        (sx, sy)  -> H out of the LEFT exit port (leftward)
-        (cx, sy)  ; turn down
-        (cx, by)  -> V down past the target row's bottom
-        (vx, by)  -> H left under the target
-        (vx, ey)  -> V up to the entry Y
-        (ex, ey)  -> H right into the LEFT port from its outward side
-    """
-    edge, src, tgt, ctx, graph = f.edge, f.src, f.tgt, f.ctx, f.graph
-    sx, sy = src.x, src.y
-    ex, ey = tgt.x, tgt.y
-    _members, line_ids, edge_by_line = gather_member_edges(graph, edge)
-    exit_offs = {lid: _get_offset(ctx, edge.source, lid) for lid in line_ids}
-    entry_offs = {lid: _get_offset(ctx, edge.target, lid) for lid in line_ids}
-    n = len(line_ids)
-
-    src_col, src_row = f.src_col, f.src_row
-    tgt_col, tgt_row = f.tgt_col, f.tgt_row
-    bw = bundle_width(n, ctx.offset_step)
-
-    # Descent channel in the inter-column gap just LEFT of the source.  The exit
-    # taper fans the drop rightward by the exit offset, so the channel's left
-    # member is at ``cx`` and the box-near member at ``cx + max(exit_offs)``;
-    # shift the gap midline left by half that spread to centre the fan in the
-    # gap and keep both flanks clear.
-    max_exit = max(exit_offs.values(), default=0.0)
-    # No column to the left is the same story as a row that column does not
-    # occupy: no gap to centre the descent in.  Both arrive as the degenerate
-    # pair :func:`column_gap_edges` returns for an unbounded gap.
-    gap_left, gap_right = (
-        column_gap_edges(graph, src_col - 1, src_col, row=src_row)
-        if src_col is not None and src_col > 0
-        else (0.0, 0.0)
-    )
-    if gap_right > gap_left:
-        cx = symmetric_bundle_midpoint(gap_left, gap_right, [bw], 0) - max_exit / 2
-        # A wide gap's midpoint can sit far left of the source; keep the descent
-        # hugging the source's own left edge so the drop stays beside the box it
-        # leaves rather than out in the open span.
-        hug = gap_right - ctx.curve_radius - ctx.offset_step - max_exit
-        cx = max(cx, hug)
-    else:
-        cx = _left_entry_descent_x(ctx, _section_left_edge(graph, src) - max_exit, n)
-
-    # Under-run Y below the sections the loop passes.  A cross-row wrap clears
-    # every box in the column range; a same-row wrap only needs to dip below the
-    # target box it loops around, so diving below the whole row (and any trunk
-    # running along the canvas bottom) is a gratuitous, colliding detour.  The
-    # descent hugs the source's own left edge, so the under-run spans the target
-    # out to just left of the source -- never the source's column, which sits to
-    # the descent's right and so is not passed under.
-    cross_row = src_row is not None and tgt_row is not None and src_row != tgt_row
-    tgt_c = tgt_col if tgt_col is not None else (src_col if src_col is not None else 0)
-    src_c = src_col if src_col is not None else 0
-    under_hi_col = src_c if cross_row else max(src_c - 1, tgt_c)
-    by = bypass_bottom_y(
-        graph,
-        under_hi_col,
-        tgt_c,
-        bypass_clearance(),
-        src_row=src_row,
-        cross_row=cross_row,
-        tgt_row=tgt_row,
-        reserved=ctx.reserved_bands.rows,
-    )
-
-    # Ascent channel left of the target box.  The entry taper fans the lines on
-    # the ascent by their entry offset, so the line nearest the box sits
-    # ``max(entry_offs)`` to the channel's right; anchor on the box edge less
-    # that spread so even that line keeps a full curve radius of run into the
-    # port.
-    max_entry = max(entry_offs.values(), default=0.0)
-    vx = _left_entry_descent_x(ctx, _section_left_edge(graph, tgt) - max_entry, n)
-
-    # West out of the exit, around below, then east into the LEFT port is a net
-    # half-turn that transposes the bundle end-to-end.  The destination section
-    # takes the transposed order from the lane plan (``build_lane_plan``), so the
-    # entry offsets here are already the transposed order; the bundle tapers from
-    # its exit offset out of the source to that entry offset into the port, the
-    # taper following the loop's natural transpose so no line crosses a mate.
-    members = [
-        (edge_by_line[lid], lid, -exit_offs[lid], entry_offs[lid]) for lid in line_ids
-    ]
-    # Run the horizontal over the target's top where the approach record sends
-    # the connector round above, else dip below it.
-    over_gy = _left_exit_wrap_over_top_y(f)
-    over_top = over_gy is not None
-    channel_y = over_gy if over_gy is not None else by
-    vx -= ctx.offset_step * _outward_loop_inner_lanes(
-        ctx, edge.target, set(line_ids), channel_y < ey
-    )
-    lead_out = -exit_offs[edge.line_id]
-    run_direction = _leg_direction((sx, sy), (cx, sy))
-    lead_out_y = sy + lead_out * right_normal_axis_sign(run_direction)
-    turn_direction = _leg_direction((cx, lead_out_y), (cx, channel_y))
-    return _LeftExitUnderTargetLoop(
-        (
-            (sx, sy),
-            (cx, sy),
-            (cx, channel_y),
-            (vx, channel_y),
-            (vx, ey),
-            (ex, ey),
-        ),
-        tuple(members),
-        tuple(
-            _wrap_lane_coordinates(
-                [(edge_by_line[lid], lid, -exit_offs[lid]) for lid in line_ids],
-                cx,
-                turn_direction,
-            )
-        ),
-        over_top,
-        cx,
-        channel_y,
-        vx,
-        _SourceSeam(
-            run_direction,
-            turn_direction,
-            sx,
-            cx + lead_out * right_normal_axis_sign(turn_direction),
-        ),
-    )
-
-
-def _route_left_exit_around_below_left_entry(f: _InterFacts) -> RoutedPath | None:
-    """Build the loop :func:`left_exit_around_below_geometry` describes."""
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    geometry = left_exit_around_below_geometry(f)
-    # The over-top loop's outward-side port approach reads as a backtrack to the
-    # normalize pass, so it opts out; the dip stays normalize-able, letting a
-    # multi-feeder port's dips bundle apart into separate descents.
-    route = route_tapered(
-        edge,
-        list(geometry.members),
-        list(geometry.centreline),
-        transition_leg=3,
-        base_radius=ctx.curve_radius,
-        normalize_exempt=geometry.over_top,
-    )
-    if route is not None:
-        _declare_channel(
-            route,
-            ctx,
-            geometry.corner_x,
-            vertical_direction(geometry.channel_y - src.y),
-        )
-        _seat_left_exit_under_target_descent(route, edge, geometry, ctx)
-        _declare_channel(
-            route,
-            ctx,
-            geometry.descent_x,
-            vertical_direction(tgt.y - geometry.channel_y),
-        )
-    return route
-
-
-def _left_exit_wrap_over_top_y(f: _InterFacts) -> float | None:
-    """Over-the-top channel Y for a same-row LEFT-exit far-LEFT-entry wrap loop.
-
-    Where the lane plan's approach record sends the connector round above its
-    entry's band, the loop traverses the band above the target row
-    (:func:`_gap_above_channel_y`); otherwise it dips below the target
-    (``None``).
-    """
-    if _recorded_side(f.graph, f.edge) != "above":
-        return None
-    assert f.tgt_row is not None
-    return _gap_above_channel_y(f.ctx, f.tgt_row)
-
-
-def _route_right_entry_cross_row(f: _InterFacts) -> RoutedPath | None:
-    """Cross-row feed into a RIGHT entry, reached from the port's outward side.
-
-    A standard L-shape drops its vertical channel across the source or target
-    box to reach the far-edge RIGHT port.  When the source already sits past
-    the target's right edge with a clear descent column, drop straight down its
-    outward side to the entry Y and turn in.  Otherwise run the long horizontal
-    in the clear inter-row band just above the target row (then drop down the
-    target's right side into the port) when that band is clear, else loop
-    around below the whole target row.  Every approach enters the RIGHT port
-    from ``x >= port.x`` and never crosses a section interior.
-
-    The dispatch rule guarantees ``src_row < tgt_row`` and, by ceding obstacle
-    cases to the earlier bypass / plough rules, that no section sits between the
-    source and the port; the outward-side drop-in is therefore the usual path,
-    and the gap-above / around-below fallbacks cover only an exotic descent
-    blocked by a wide same-column sibling.
-
-    A LEFT-side exit port is the exception: its lines reach the port travelling
-    away from the box (the stations sit to the port's right) and leave it
-    travelling the same way into the target's RIGHT port below, so the route
-    steps west -> down -> west -- two opposite-handed corners.  A concentric
-    bundle inverts its nesting through opposite turns, crossing the lines at the
-    port; the staircase builder fans each leg by its own offset so every line
-    keeps the feed order on both ports and stays parallel through the descent.
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    shape = decided_shape(f.graph, edge, _RIGHT_ENTRY_CROSS_ROW_SHAPES)
-    if shape is CorridorShape.LEFT_EXIT_STEP:
-        return _route_left_exit_right_entry_step(edge, src, tgt, ctx)
-    if shape is CorridorShape.DROP_IN:
-        _fan, pos_n, delta, corner_x = _right_entry_cross_row_fan(f)
-        return _route_right_entry_drop_in(
-            edge, src, tgt, ctx, pos_n=pos_n, delta=delta, corner_x=corner_x
-        )
-    if shape is CorridorShape.GAP_ABOVE:
-        return _route_right_entry_via_gap_above(f)
-    return _route_right_entry_around_below(f)
-
-
-_RIGHT_ENTRY_CROSS_ROW_SHAPES = frozenset(
-    {
-        CorridorShape.LEFT_EXIT_STEP,
-        CorridorShape.DROP_IN,
-        CorridorShape.GAP_ABOVE,
-        CorridorShape.AROUND_BELOW,
-    }
-)
-_RIGHT_ENTRY_CROSS_ROW_LEAD_OUT_SHAPES = _RIGHT_ENTRY_CROSS_ROW_SHAPES - {
-    CorridorShape.LEFT_EXIT_STEP
-}
-
-
 def _right_entry_cross_row_fan(
     f: _InterFacts,
 ) -> tuple[tuple[int, int] | None, int, float, float]:
@@ -1452,8 +1060,7 @@ def _right_entry_cross_row_fan(
 
 
 def _right_entry_cross_row_shape(f: _InterFacts) -> CorridorShape:
-    """The corridor a RIGHT entry fed from a row above takes (see
-    :func:`_route_right_entry_cross_row`)."""
+    """The corridor a RIGHT entry fed from a row above takes."""
     edge, src, tgt, ctx, graph = f.edge, f.src, f.tgt, f.ctx, f.graph
     if f.is_left_fed and _left_exit_right_entry_step_is_clear(
         graph, edge, src, tgt, ctx
@@ -1465,19 +1072,6 @@ def _right_entry_cross_row_shape(f: _InterFacts) -> CorridorShape:
     if f.tgt_row is not None and _right_entry_gap_above_is_clear(f):
         return CorridorShape.GAP_ABOVE
     return CorridorShape.AROUND_BELOW
-
-
-def _right_entry_cross_row_channel_y(f: _InterFacts) -> float | None:
-    """The first horizontal channel a cross-row RIGHT-entry wrap that leads
-    out of its source runs in: ``None`` for the drop-in (it turns toward the
-    entry), else the band above the target row or the around-below channel."""
-    shape = decided_shape(f.graph, f.edge, _RIGHT_ENTRY_CROSS_ROW_LEAD_OUT_SHAPES)
-    if shape is CorridorShape.DROP_IN:
-        return None
-    if shape is CorridorShape.GAP_ABOVE:
-        assert f.tgt_row is not None
-        return _gap_above_channel_y(f.ctx, f.tgt_row)
-    return _right_entry_below_channel_y(f)
 
 
 def _right_entry_wrap_shape(f: _InterFacts) -> CorridorShape | None:
@@ -1496,80 +1090,6 @@ def _right_entry_wrap_shape(f: _InterFacts) -> CorridorShape | None:
     ):
         return CorridorShape.DROP_IN
     return CorridorShape.STAGED_WRAP
-
-
-def _row_under_run_y(
-    graph: MetroGraph,
-    row: int,
-    src_col: int,
-    tgt_col: int,
-    reserved: ReservedBands | None,
-) -> float:
-    """The channel of a run under grid row *row* from *src_col* to *tgt_col*:
-    ``bypass_clearance()`` below the row's sections in those columns, clear of the
-    highest header badge among lower-row sections past *src_col* (halfway to
-    it where the gap cannot hold both), then held in the reserved gap band."""
-    placed = [s for s in graph.sections.values() if s.bbox_w > 0]
-    row_bottom = max(
-        s.bbox_y + s.bbox_h
-        for s in placed
-        if s.grid_row <= row < s.grid_row + s.grid_row_span
-        and grid_spans_overlap(section_column_span(s), (src_col, tgt_col))
-    )
-    y = row_bottom + bypass_clearance()
-    lowest = min(
-        (
-            s
-            for s in placed
-            if s.grid_row > row
-            and grid_spans_overlap(section_column_span(s), (src_col + 1, tgt_col))
-        ),
-        key=section_header_top,
-        default=None,
-    )
-    if lowest is not None and y > (cap := section_header_safe_cap(lowest)):
-        y = cap if cap >= row_bottom else (row_bottom + section_header_top(lowest)) / 2
-    return held_in_reserved_gap_band(graph, y, reserved)
-
-
-def _right_entry_below_channel_y(f: _InterFacts) -> float:
-    """The around-below channel of a RIGHT-entry wrap.  A same-row wrap from the
-    left runs under its own row (:func:`_row_under_run_y`): its lead turns down
-    within the source's column, so it clears the source box but passes over only
-    the columns after it.  Any other wrap runs below every section in the range."""
-    src_col = f.src_col if f.src_col is not None else 0
-    tgt_col = f.tgt_col if f.tgt_col is not None else src_col
-    if f.src_row is not None and f.src_row == f.tgt_row and src_col < tgt_col:
-        return _row_under_run_y(
-            f.graph, f.src_row, src_col, tgt_col, f.ctx.reserved_bands.rows
-        )
-    return bypass_bottom_y(
-        f.graph,
-        src_col,
-        tgt_col,
-        bypass_clearance(),
-        src_row=f.src_row,
-        cross_row=True,
-    )
-
-
-BELOW_SHAPES = frozenset({CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK})
-"""The corridors a loop below the target row takes."""
-
-LEFT_ENTRY_SHAPES = BELOW_SHAPES | {
-    CorridorShape.LEFT_EXIT_DROP,
-    CorridorShape.CORRIDOR,
-    CorridorShape.GAP_ABOVE,
-    CorridorShape.BAND_HOP,
-    CorridorShape.WRAP,
-}
-"""The corridors :func:`_route_left_entry_family` reaches a LEFT entry by."""
-
-PACKED_CELL_SAME_ROW_SHAPES = LEFT_ENTRY_SHAPES | {
-    CorridorShape.HANDOFF,
-    CorridorShape.OVER_TOP,
-}
-"""The corridors a packed same-row bypass reaches its LEFT entry by."""
 
 
 def _left_entry_shape(f: _InterFacts) -> CorridorShape:
@@ -1591,14 +1111,18 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
     rightward-lead-out ``WRAP`` would claw its leftward channel run back across
     a tall source box (a folded TB bridge feeding a sink below and to the left).
 
-    Everything else wraps leftward through the inter-row gap.  When that gap
-    horizontal lands inside an intervening section, the feed descends the clear
-    ``CORRIDOR`` if one exists.  Failing that, a source a row (or more) ABOVE
-    the target reaches its port through the clear band abutting the target row
-    (``GAP_ABOVE``), or, where the source-adjacent band is blocked by a packed
-    cell-mate boxing in a fan junction, peels off through a clear descent column
-    between the two bands (``BAND_HOP``).  The remaining feeds dive below the
-    whole target row and run the full width back.
+    Everything else wraps leftward through a row gap (``WRAP``).  A feed that
+    passes a whole row on its way down traverses the gap under its own
+    source's row wherever that wrap crosses no other section
+    (:func:`_left_entry_source_gap_fits`): the one gap every such branch of
+    its source passes, so the branches of one line, and the lines of one
+    bundle, share one path down to the row each peels off at.  A feed into
+    the next row has the one gap between the two.  When the wrap is blocked,
+    the feed descends the clear ``CORRIDOR`` if one exists.  Failing that, a
+    source a row (or more) ABOVE the target reaches its port through the clear
+    band abutting the target row (``GAP_ABOVE``), or peels off through a clear
+    descent column between the two bands (``BAND_HOP``).  The remaining feeds
+    dive below the whole target row and run the full width back.
     """
     src, tgt, ctx, graph = f.src, f.tgt, f.ctx, f.graph
     if f.is_left_exit:
@@ -1614,7 +1138,11 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
         reserved=ctx.reserved_bands.rows,
     )
     exclude = {src.section_id} if src.section_id else set[str]()
-    if not f.h_segment_crosses_other_section(f.sx, f.tx, wrap_hy, exclude):
+    source_gap_row = _left_entry_source_gap_row(f)
+    if source_gap_row is not None:
+        if _left_entry_source_gap_fits(f, source_gap_row):
+            return CorridorShape.WRAP
+    elif not f.h_segment_crosses_other_section(f.sx, f.tx, wrap_hy, exclude):
         return CorridorShape.WRAP
     if _corridor_is_viable(ctx, src, tgt):
         return CorridorShape.CORRIDOR
@@ -1626,32 +1154,46 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
     return None
 
 
-def _route_left_entry_family(f: _InterFacts) -> RoutedPath | None:
-    """Cross-row feed into a LEFT entry from a source on its right.
+def _left_entry_source_gap_row(f: _InterFacts) -> int | None:
+    """The row under the row gap a LEFT-entry feed from above meets first on
+    leaving its source's row, where that is not its target's own row: the
+    feed then passes a whole row of sections on its way down, and more than
+    one row gap could hold its traverse.  ``None`` otherwise."""
+    if f.src_row is None or f.tgt_row is None:
+        return None
+    between = [
+        section_row_span(section)[0]
+        for section in f.graph.sections.values()
+        if section.bbox_h > 0 and f.src_row < section_row_span(section)[0] < f.tgt_row
+    ]
+    return min(between, default=None)
 
-    A standard L-shape would cut through the target interior to reach the
-    left-side port.  The corridor it takes is the one its path holds
-    (:func:`_left_entry_shape`).
+
+def _left_entry_source_gap_fits(f: _InterFacts, gap_row: int) -> bool:
+    """Whether a LEFT-entry feed from above fits the wrap whose traverse runs
+    in the row gap under its own source's row, the band above *gap_row*.
+
+    Every branch leaving the source's row for an entry to its west and below
+    passes that gap, so a feed that traverses it stays with the bundle it
+    leaves in, and with its own line's other branches, down to the row each
+    one peels off at.  The gap must hold the run, and none of the three
+    moving legs may cross another section: the turn beside the source, the
+    traverse, and the descent down the target column's outward side past
+    every row between.
     """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    shape = decided_shape(f.graph, edge, LEFT_ENTRY_SHAPES)
-    if shape is CorridorShape.LEFT_EXIT_DROP:
-        return _route_left_exit_left_entry_drop(edge, src, tgt, ctx)
-    if shape is CorridorShape.CORRIDOR:
-        return _route_inter_row_gap_corridor(edge, src, tgt, f.i, f.n, ctx)
-    if shape is CorridorShape.GAP_ABOVE:
-        assert f.tgt_row is not None
-        return _route_left_entry_via_gap_above(edge, src, tgt, f.i, f.n, ctx, f.tgt_row)
-    if shape is CorridorShape.BAND_HOP:
-        return _route_left_entry_via_band_hop(f)
-    if shape in BELOW_SHAPES:
-        return _route_around_section_below(edge, src, tgt, tgt, f.i, f.n, ctx)
-    return _route_left_entry_wrap(f)
-
-
-def _route_left_entry_corridor(f: _InterFacts) -> RoutedPath | None:
-    """Build the corridor leaf selected for a cross-row LEFT entry."""
-    return _route_inter_row_gap_corridor(f.edge, f.src, f.tgt, f.i, f.n, f.ctx)
+    graph, src, tgt, ctx = f.graph, f.src, f.tgt, f.ctx
+    if not _gap_above_holds_run(graph, gap_row):
+        return False
+    gy = _gap_above_channel_y(ctx, gap_row)
+    _fan, pos_n, _delta, corner_x = _wrap_fan_geometry(
+        ctx, f.edge, src, f.i, f.n, Direction.D
+    )
+    vx = _left_entry_descent_x(ctx, tgt.x, pos_n)
+    if f.v_segment_crosses_other_section(corner_x, src.y, gy):
+        return False
+    if f.v_segment_crosses_other_section(vx, gy, tgt.y):
+        return False
+    return not f.h_segment_crosses_other_section(vx, src.x, gy)
 
 
 def _takes_left_entry_corridor(f: _InterFacts) -> bool:
@@ -1716,20 +1258,6 @@ class _PackedCellHandoff:
     centreline: list[tuple[float, float]]
 
 
-def packed_cell_handoff_carrier(f: _InterFacts) -> tuple[Edge, _BypassGeometry] | None:
-    """The packed sibling whose descent this hop leaves the source on.
-
-    ``None`` where the hop's path takes a corridor of its own.
-    """
-    if (
-        decided_shape(f.graph, f.edge, PACKED_CELL_SAME_ROW_SHAPES)
-        is not CorridorShape.HANDOFF
-    ):
-        return None
-    plan = _decided_packed_cell_handoff(f)
-    return plan.carrier, plan.descent
-
-
 def _packed_cell_handoff_carrier(f: _InterFacts) -> tuple[_InterFacts, Section] | None:
     """The packed sibling whose plain multi-column U a hand-over shares: its
     facts and its section.  ``None`` where no sibling carries one."""
@@ -1746,13 +1274,6 @@ def _packed_cell_handoff_carrier(f: _InterFacts) -> tuple[_InterFacts, Section] 
     ):
         return None
     return sibling_facts, sibling_section
-
-
-def _decided_packed_cell_handoff(f: _InterFacts) -> _PackedCellHandoff:
-    """The hand-over *f*'s path decided, on its carrier's decided level."""
-    carrier = require_decided(_packed_cell_handoff_carrier(f), f.edge)
-    level = decided_level(f.graph, carrier[0].edge)
-    return require_decided(_packed_cell_handoff_plan(f, carrier, level), f.edge)
 
 
 def _packed_cell_handoff_plan(
@@ -1803,28 +1324,6 @@ def _packed_cell_handoff_is_clear(f: _InterFacts, plan: _PackedCellHandoff) -> b
     )
 
 
-def _route_packed_cell_same_line_handoff(f: _InterFacts) -> RoutedPath | None:
-    """Share the nearer packed sibling's corridor, then pass below its box."""
-    plan = _decided_packed_cell_handoff(f)
-    centerline = plan.centreline
-    ctx = f.ctx
-    route = route_along(
-        f.edge,
-        [(f.edge, f.edge.line_id, 0.0)],
-        centerline,
-        base_radius=ctx.curve_radius,
-        normalize_exempt=False,
-    )
-    assert route is not None
-    _declare_channel(route, ctx, centerline[1][0], Direction.D)
-    _declare_channel(route, ctx, centerline[3][0], Direction.D)
-    _declare_channel(route, ctx, centerline[5][0], Direction.U)
-    # Two of the corridor's columns can fall in one gap, which leaves the third
-    # leg holding a gap no targeted declaration named.
-    _declare_placed_channels(route, ctx)
-    return route
-
-
 def _left_entry_over_top_legs(
     f: _InterFacts,
 ) -> tuple[int, float, float, float, float]:
@@ -1858,65 +1357,6 @@ def _left_entry_over_top_is_clear(f: _InterFacts) -> bool:
         or f.h_segment_crosses_other_section(corner_x, descent_x, channel_y)
         or f.v_segment_crosses_other_section(descent_x, channel_y, f.tgt.y)
     )
-
-
-def _left_entry_over_top_geometry(f: _InterFacts) -> _EntryWrapGeometry:
-    """Resolve the row-top corridor of a same-row packed-cell bypass."""
-    graph, src, ctx = f.graph, f.src, f.ctx
-    pos_n, delta, corner_x, descent_x, channel_y = _left_entry_over_top_legs(f)
-    span_lo, span_hi = sorted((corner_x, descent_x))
-    crossed_header_caps = [
-        section_header_top(section) - NEXT_ROW_HEADER_BADGE_CLEARANCE
-        for section in graph.sections.values()
-        if section.bbox_w > 0
-        and section.bbox_h > 0
-        and section.bbox_x < span_hi
-        and section.bbox_x + section.bbox_w > span_lo
-    ]
-    channel_y = min([channel_y, *crossed_header_caps])
-    return _entry_wrap_record(
-        ctx,
-        f.edge,
-        src,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=channel_y,
-        descent_x=descent_x,
-    )
-
-
-def _route_left_entry_over_top(
-    f: _InterFacts, geometry: _EntryWrapGeometry
-) -> RoutedPath:
-    """Route a same-row packed-cell bypass through the row-top corridor."""
-    src, tgt, ctx = f.src, f.tgt, f.ctx
-    route = _route_entry_wrap(
-        f.edge,
-        src,
-        tgt,
-        ctx,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=geometry.corner_x,
-        channel_y=geometry.channel_y,
-        descent_x=geometry.descent_x,
-        entry_side=PortSide.LEFT,
-        normalize_exempt=False,
-    )
-    _declare_channel(
-        route,
-        ctx,
-        geometry.corner_x,
-        vertical_direction(geometry.channel_y - src.y),
-    )
-    _declare_channel(
-        route,
-        ctx,
-        geometry.descent_x,
-        vertical_direction(tgt.y - geometry.channel_y),
-    )
-    return route
 
 
 class _MergeEntryRoute(Enum):
@@ -1972,7 +1412,21 @@ def _merge_entry_route_kind(f: _InterFacts) -> _MergeEntryRoute:
 
 
 def _merge_landing_room(f: _InterFacts) -> tuple[BoundaryClearanceRequirement, ...]:
-    """Room a merge feeder's landing run is owed beneath the boxes over it.
+    """Room the L-shape's landing run, from the feeder's own X, is owed."""
+    assert f.merge_ep is not None
+    lo_x, hi_x = sorted((f.sx, f.merge_ep.x))
+    return merge_landing_room(f.graph, f.merge_ep, lo_x, hi_x, f.endpoint_section_ids)
+
+
+def merge_landing_room(
+    graph: MetroGraph,
+    ep: Station,
+    lo_x: float,
+    hi_x: float,
+    endpoint_section_ids: frozenset[str],
+) -> tuple[BoundaryClearanceRequirement, ...]:
+    """Room a merge feeder's landing run over ``lo_x``-``hi_x`` is owed
+    beneath the boxes over it.
 
     The run lands along a side entry port's Y.  A box from an earlier grid row
     than the entry's section, over the run's span, with every marker and side
@@ -1982,18 +1436,15 @@ def _merge_landing_room(f: _InterFacts) -> tuple[BoundaryClearanceRequirement, .
     clearance below the box's bottom edge, padding included.  One requirement
     per box short of it, measured from the entry port.
     """
-    graph, ep = f.graph, f.merge_ep
-    assert ep is not None
     port = graph.ports.get(ep.id)
     if port is None or port.side not in (PortSide.LEFT, PortSide.RIGHT):
         return ()
     target = graph.section_for_port(port)
     required = inter_row_edge_clearance()
-    lo_x, hi_x = sorted((f.sx, ep.x))
     room: list[BoundaryClearanceRequirement] = []
     for box in graph.sections.values():
         if (
-            box.id in f.endpoint_section_ids
+            box.id in endpoint_section_ids
             or box.grid_row >= target.grid_row
             or box.bbox_h <= 0
             or box.bbox_x >= hi_x
@@ -2023,33 +1474,11 @@ def _merge_landing_room(f: _InterFacts) -> tuple[BoundaryClearanceRequirement, .
     return tuple(room)
 
 
-def _route_perpendicular_entry_stair(
-    edge: Edge, src: Station, entry_port: Station, n: int, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Feed a merge whose entry port sits on a TOP or BOTTOM section edge.
-
-    The same staircase the direct feeders of that port take, so a merged feeder
-    and an unmerged one reach the port down one column through one inter-row
-    channel rather than along two different shapes.
-
-    The channel is pinned to the gap touching the port's own edge.  A merge
-    feeder starts at a junction, which stands off the section grid and so names
-    no row of its own; left to derive the channel from its source the staircase
-    would traverse the gap under the feeder's origin and then run the shared
-    column the whole way down, through every box between.
-    """
-    channel = _perpendicular_entry_stair_channel(ctx, entry_port)
-    if channel is None:
-        return None
-    side, channel_y = channel
-    return _route_entry_l_shape(edge, src, entry_port, n, ctx, side, channel_y)
-
-
 def _perpendicular_entry_stair_channel(
     ctx: _RoutingCtx, entry_port: Station
 ) -> tuple[PortSide, float] | None:
     """The side of a merge's TOP or BOTTOM entry port and the channel its
-    staircase is pinned to (:func:`_route_perpendicular_entry_stair`)."""
+    staircase is pinned to: the gap touching the port's own edge."""
     port = ctx.graph.ports.get(entry_port.id)
     assert port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
     tgt_sec = resolve_section(ctx.graph, entry_port)
@@ -2075,60 +1504,6 @@ def _perpendicular_entry_stair_level(
         return None
     side, channel_y = channel
     return _perp_entry_level(f, entry_port, side, path, channel_y)
-
-
-def _route_merge_entry_kind(
-    f: _InterFacts, kind: _MergeEntryRoute
-) -> RoutedPath | None:
-    """Build one already-classified merge-entry leaf."""
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    ep = f.merge_ep
-    assert ep is not None
-    builders = {
-        _MergeEntryRoute.STRAIGHT: lambda: RoutedPath(
-            edge=edge,
-            line_id=edge.line_id,
-            points=[(f.sx, f.sy), (ep.x, ep.y)],
-            is_inter_section=True,
-        ),
-        _MergeEntryRoute.CORRIDOR: lambda: _route_inter_row_gap_corridor(
-            edge, src, ep, f.i, f.n, ctx
-        ),
-        _MergeEntryRoute.AROUND_BELOW: lambda: _route_around_section_below(
-            edge, src, tgt, ep, f.i, f.n, ctx
-        ),
-        _MergeEntryRoute.PERPENDICULAR_ENTRY: lambda: _route_perpendicular_entry_stair(
-            edge, src, ep, f.n, ctx
-        ),
-        _MergeEntryRoute.L_SHAPE: lambda: _route_l_shape(edge, src, ep, f.i, f.n, ctx),
-    }
-    route = builders[kind]()
-    if route is not None and kind is _MergeEntryRoute.L_SHAPE:
-        for requirement in f.merge_landing_room:
-            if requirement not in ctx.boundary_clearance_requirements:
-                ctx.boundary_clearance_requirements.append(requirement)
-    return route
-
-
-def _route_merge_entry_family(f: _InterFacts) -> RoutedPath | None:
-    """Build the ordinary L-shape merge-entry remainder."""
-    return _route_merge_entry_kind(f, _MergeEntryRoute.L_SHAPE)
-
-
-def _route_merge_entry_straight(f: _InterFacts) -> RoutedPath | None:
-    return _route_merge_entry_kind(f, _MergeEntryRoute.STRAIGHT)
-
-
-def _route_merge_entry_corridor(f: _InterFacts) -> RoutedPath | None:
-    return _route_merge_entry_kind(f, _MergeEntryRoute.CORRIDOR)
-
-
-def _route_merge_entry_around_below(f: _InterFacts) -> RoutedPath | None:
-    return _route_merge_entry_kind(f, _MergeEntryRoute.AROUND_BELOW)
-
-
-def _route_merge_entry_perpendicular(f: _InterFacts) -> RoutedPath | None:
-    return _route_merge_entry_kind(f, _MergeEntryRoute.PERPENDICULAR_ENTRY)
 
 
 def _takes_merge_entry_kind(f: _InterFacts, kind: _MergeEntryRoute) -> bool:
@@ -2161,12 +1536,6 @@ def _takes_right_entry_cross_row_wrap(f: _InterFacts) -> bool:
     )
 
 
-def _route_right_entry_plough_bypass(f: _InterFacts) -> RoutedPath | None:
-    # Columns are guaranteed non-None by _right_entry_plough_needs_bypass.
-    assert f.src_col is not None and f.tgt_col is not None
-    return _route_bypass(f, _bypass_geometry(f))
-
-
 @dataclass(frozen=True)
 class _Rule:
     """One row of the dispatch table: a named predicate and its route builder."""
@@ -2175,6 +1544,15 @@ class _Rule:
     name: str
     when: Callable[[_InterFacts], bool]
     route: Callable[[_InterFacts], RoutedPath | None]
+
+
+def _drawn_on_record_only(f: _InterFacts) -> RoutedPath | None:
+    """A family that turns is drawn on its corridor record; reaching here
+    means the record states one run for a connection whose family turns."""
+    raise SeamError(
+        f"{(f.edge.source, f.edge.target, f.edge.line_id)}: its family turns "
+        "but its record states one run"
+    )
 
 
 def _make_disjoint_rules(claims: Sequence[_Rule]) -> list[_Rule]:
@@ -2188,7 +1566,17 @@ def _make_disjoint_rules(claims: Sequence[_Rule]) -> list[_Rule]:
         ) -> bool:
             return facts.canonical_family_id is family_id
 
-        return _Rule(claim.family_id, claim.name, owns_residual, claim.route)
+        def route(
+            facts: _InterFacts,
+            *,
+            build: Callable[[_InterFacts], RoutedPath | None] = claim.route,
+        ) -> RoutedPath | None:
+            edge = facts.edge
+            if drawn_on_record(facts.ctx, (edge.source, edge.target, edge.line_id)):
+                return _route_on_record(facts.edge, facts.src, facts.tgt, facts.ctx)
+            return build(facts)
+
+        return _Rule(claim.family_id, claim.name, owns_residual, route)
 
     return [make_rule(claim) for claim in claims]
 
@@ -2201,7 +1589,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.PERP_EXIT_FAR_SIDE_WRAP,
         "perp-exit -> far-side entry wrap",
         lambda f: f.is_perp_exit_farside_entry_wrap,
-        lambda f: _route_perp_exit_farside_entry_wrap(f),
+        _drawn_on_record_only,
     ),
     # A perpendicular (TOP/BOTTOM) exit leaves vertically: route it before the
     # same-Y shortcut, which would graze both boxes when exit and entry share an
@@ -2222,9 +1610,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.TB_PERP_EXIT_OVER,
         "TB perp-exit over",
         lambda f: f.is_tb_perp_exit_against_flow,
-        lambda f: _route_perp_exit_over(
-            f.edge, _perp_exit_over_geometry(f.edge, f.src, f.tgt, f.ctx), f.ctx
-        ),
+        _drawn_on_record_only,
     ),
     # Same Y, no obstacle, neither a right- nor a left-entry far-side plough: a
     # straight horizontal run.  A far-side entry (source past the port's outward
@@ -2249,7 +1635,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.TB_BOTTOM_EXIT_AROUND_STACK,
         "TB bottom exit around stack",
         lambda f: f.tb_bottom_exit_drops_through_stack,
-        lambda f: _route_around_stack(f),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.TB_BOTTOM_EXIT,
@@ -2288,7 +1674,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             and not f.is_serpentine_left_exit_left_entry
             and not f.is_stacked_right_exit_right_entry
         ),
-        _route_straight_connector,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS,
@@ -2298,7 +1684,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             and not f.is_merge_trunk
             and f.bottom_exit_junction_route is _BottomExitJunctionRoute.FAN_LANDINGS
         ),
-        lambda f: _route_bottom_exit_junction_right_landings(f),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BOTTOM_EXIT_JUNCTION_VIA_GAP,
@@ -2308,7 +1694,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             and not f.is_merge_trunk
             and f.bottom_exit_junction_route is _BottomExitJunctionRoute.VIA_GAP
         ),
-        lambda f: _route_bottom_exit_junction_via_gap_leaf(f),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BOTTOM_EXIT_JUNCTION,
@@ -2318,7 +1704,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             and not f.is_merge_trunk
             and f.bottom_exit_junction_route is _BottomExitJunctionRoute.PLAIN
         ),
-        lambda f: _route_bottom_exit_junction(f),
+        _drawn_on_record_only,
     ),
     # Every feeder of a merge that has a trunk routes through the merge
     # handlers so the converging line is a single stroke: the trunk carries the
@@ -2330,37 +1716,37 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.MERGE_TRUNK_AROUND_BELOW,
         "merge trunk around below",
         lambda f: f.is_merge_trunk and _merge_trunk_lacks_left_channel(f),
-        lambda f: _route_merge_trunk_around_below(f),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_TRUNK,
         "merge trunk",
         lambda f: f.is_merge_trunk and not _merge_trunk_lacks_left_channel(f),
-        lambda f: _route_merge_trunk(f, f.merge_trunk_shape),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_BRANCH,
         "merge branch",
         lambda f: f.is_merge_branch,
-        _route_merge_branch_feeder,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.LEFT_ENTRY_CORRIDOR,
         "LEFT entry corridor",
         _takes_left_entry_corridor,
-        _route_left_entry_corridor,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_L_SHAPE,
         "bypass L-shape",
         lambda f: f.needs_bypass and f.bypass_route is _BypassRoute.L_SHAPE,
-        lambda f: _route_l_shape(f.edge, f.src, f.tgt, f.i, f.n, f.ctx),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_CELLMATE_GAP_DROP,
         "bypass cell-mate gap drop",
         lambda f: f.needs_bypass and f.bypass_route is _BypassRoute.CELLMATE_GAP_DROP,
-        _route_bypass_cellmate_gap_drop,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW,
@@ -2368,7 +1754,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         lambda f: (
             f.needs_bypass and f.bypass_route is _BypassRoute.PACKED_CELL_SAME_ROW
         ),
-        _route_bypass_packed_cell_same_row,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW,
@@ -2376,13 +1762,13 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         lambda f: (
             f.needs_bypass and f.bypass_route is _BypassRoute.RIGHT_ENTRY_CROSS_ROW
         ),
-        _route_right_entry_cross_row,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_LEFT_ENTRY,
         "bypass LEFT entry",
         lambda f: f.needs_bypass and f.bypass_route is _BypassRoute.LEFT_ENTRY_FAMILY,
-        _route_left_entry_family,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_LEFT_EXIT_AROUND_BELOW,
@@ -2390,19 +1776,19 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         lambda f: (
             f.needs_bypass and f.bypass_route is _BypassRoute.LEFT_EXIT_AROUND_BELOW
         ),
-        _route_left_exit_around_below_left_entry,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.BYPASS_FAMILY,
         "bypass family",
         lambda f: f.needs_bypass and f.bypass_route is _BypassRoute.U_BYPASS,
-        _route_u_bypass_family,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.NEAR_VERTICAL_JUNCTION,
         "near-vertical same-col junction",
         lambda f: f.takes_near_vertical_junction_drop,
-        _route_near_vertical_junction,
+        _drawn_on_record_only,
     ),
     # RIGHT entry fed from the left: wrap around the right side (over the top for
     # a same-row source, below the source row for a cross-row one) rather than
@@ -2414,7 +1800,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             (f.entry_side is PortSide.RIGHT and f.horizontal is Direction.R)
             or f.is_stacked_right_exit_right_entry
         ),
-        lambda f: _route_right_entry_wrap(f),
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.LEFT_ENTRY_WRAP,
@@ -2422,13 +1808,13 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         lambda f: (
             f.is_left_entry_family_feed and not f.is_serpentine_left_exit_left_entry
         ),
-        _route_left_entry_family,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.SERPENTINE_LEFT,
         "serpentine LEFT exit -> LEFT entry",
         lambda f: f.is_serpentine_left_exit_left_entry,
-        lambda f: _route_left_exit_left_entry_drop(f.edge, f.src, f.tgt, f.ctx),
+        _drawn_on_record_only,
     ),
     # A LEFT exit (or a junction one feeds) reaching a far-side LEFT entry to
     # its left with no intervening section to hop (adjacent or same-row
@@ -2440,37 +1826,37 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.LEFT_EXIT_FAR_SIDE_WRAP,
         "LEFT exit -> far-side LEFT entry wrap",
         lambda f: f.left_entry_from_right and f.is_left_fed,
-        _route_left_exit_around_below_left_entry,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_ENTRY_STRAIGHT,
         "merge entry straight",
         lambda f: _takes_merge_entry_kind(f, _MergeEntryRoute.STRAIGHT),
-        _route_merge_entry_straight,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_ENTRY_CORRIDOR,
         "merge entry corridor",
         lambda f: _takes_merge_entry_kind(f, _MergeEntryRoute.CORRIDOR),
-        _route_merge_entry_corridor,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_ENTRY_AROUND_BELOW,
         "merge entry around below",
         lambda f: _takes_merge_entry_kind(f, _MergeEntryRoute.AROUND_BELOW),
-        _route_merge_entry_around_below,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_ENTRY_PERPENDICULAR,
         "merge entry perpendicular",
         lambda f: _takes_merge_entry_kind(f, _MergeEntryRoute.PERPENDICULAR_ENTRY),
-        _route_merge_entry_perpendicular,
+        _drawn_on_record_only,
     ),
     _Rule(
         RouteFamilyId.MERGE_ENTRY,
         "merge entry family",
         lambda f: _takes_merge_entry_kind(f, _MergeEntryRoute.L_SHAPE),
-        _route_merge_entry_family,
+        _drawn_on_record_only,
     ),
     # A higher-row L-shape to a RIGHT entry that would plough an intervening
     # same-row section deflects through the bypass instead.
@@ -2478,7 +1864,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS,
         "RIGHT entry plough -> bypass",
         _right_entry_plough_needs_bypass,
-        _route_right_entry_plough_bypass,
+        _drawn_on_record_only,
     ),
     # A feed from a row ABOVE into a RIGHT entry one or more rows down, from a
     # source on the port's RIGHT (travelling left) with no intervening section to
@@ -2491,7 +1877,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.RIGHT_ENTRY_CROSS_ROW_WRAP,
         "RIGHT entry cross-row wrap",
         _takes_right_entry_cross_row_wrap,
-        lambda f: _route_right_entry_cross_row(f.entry_facts),
+        _drawn_on_record_only,
     ),
 )
 
@@ -2612,16 +1998,24 @@ def decide_corridor_paths(graph: MetroGraph) -> None:
     """Decide every inter-section connection's corridor path, once per pass.
 
     Runs at the corridor stage that closes the positioning pass, from its
-    placement, its lane plan and its fan plans, which it reads and never
-    writes.  The routing context is the one routing builds with no
+    placement, its lane plan and its fan plans, which the decisions read and
+    never write.  The routing context is the one routing builds with no
     reservations and before any exit-turn or convergence planning, so a
-    reserved band feeds seats only, never a choice.
+    reserved band feeds seats only, never a choice.  The stage then widens
+    each gap by what the record's seat groups are short of in it
+    (:func:`~nf_metro.layout.envelope_settlement.widen_gaps_for_seats`),
+    its one write to the placement, so every later reader places the record
+    in gaps that hold it.
     """
+    from nf_metro.layout.corridor_order import corridor_record
+    from nf_metro.layout.envelope_settlement import widen_gaps_for_seats
     from nf_metro.layout.routing.offsets import compute_station_offsets
 
     with graph_radius_context(graph):
         ctx = build_active_routing_context(graph, compute_station_offsets(graph))
-        graph._corridor_plan = CorridorPlan(corridor_paths(ctx))
+        paths = corridor_paths(ctx)
+        graph._corridor_plan = CorridorPlan(paths, corridor_record(ctx, paths))
+    widen_gaps_for_seats(graph)
 
 
 def corridor_paths(ctx: _RoutingCtx) -> dict[EdgeKey, CorridorPath]:
@@ -2664,6 +2058,10 @@ def corridor_paths(ctx: _RoutingCtx) -> dict[EdgeKey, CorridorPath]:
         )
         if level_chooser is not None:
             path = replace(path, level=level_chooser(facts, path))
+        if shape is CorridorShape.HANDOFF:
+            carrier = _packed_cell_handoff_carrier(facts)
+            assert carrier is not None
+            path = replace(path, carrier=carrier[1].id)
         paths[key] = path
     return paths
 
@@ -2945,7 +2343,6 @@ class _AroundStackGeometry:
     seam: _SourceSeam
     cross_lo: float
     cross_hi: float
-    channel_direction: Direction
 
 
 def _around_stack_geometry(
@@ -3081,31 +2478,14 @@ def _around_stack_geometry(
         _SourceSeam(run_direction, turn_direction, sy, channel_y_start),
         min(source_x, channel_x),
         max(source_x, channel_x),
-        channel_direction,
     )
-
-
-def _route_around_stack(f: _InterFacts) -> RoutedPath | None:
-    """Route a TB/BT trailing-exit feeder around sections stacked beyond it."""
-    geometry = _around_stack_geometry(f)
-    edge, ctx = f.edge, f.ctx
-
-    route = route_along(
-        edge,
-        [(edge, edge.line_id, geometry.lane_offset)],
-        list(geometry.points),
-        base_radius=ctx.curve_radius,
-        bundle_offsets=list(geometry.bundle_offsets),
-    )
-    _declare_channel(route, ctx, geometry.points[2][0], geometry.channel_direction)
-    return route
 
 
 @dataclass(frozen=True, slots=True)
 class _BottomExitJunctionGeometry:
     """The plain vertical-drop-then-turn seam shared by planning and emission.
 
-    Only describes the shape ``_route_bottom_exit_junction`` draws when
+    Only describes the shape the bottom-exit junction route draws when
     neither the right-landings fan plan nor the inter-section-crossing detour
     claims the edge -- both draw a different shape this record does not
     state.
@@ -3224,161 +2604,6 @@ def _bottom_exit_junction_route_kind(f: _InterFacts) -> _BottomExitJunctionRoute
     return _BottomExitJunctionRoute.PLAIN
 
 
-def _route_bottom_exit_junction_leaf(
-    f: _InterFacts, kind: _BottomExitJunctionRoute
-) -> RoutedPath | None:
-    """Build one already-classified bottom-exit-junction leaf.
-
-    The descent channel sits at the bundle's mean exit X (the fan above the
-    junction), turns the corner, and runs to the entry at the mean entry Y.
-    Because the channel is anchored on the exit fan rather than the per-line
-    endpoint offsets, this corner is fanned rigidly -- one offset on every leg
-    -- so the bundle is built with each line's source offset on both ends and
-    ``route_tapered`` sends it down its rigid (``route_along``) path.
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    geometry, members, rigid, exit_x_offset = _bottom_exit_junction_parts(f)
-    vx, hy = geometry.vx, geometry.hy
-    if kind is _BottomExitJunctionRoute.FAN_LANDINGS:
-        return _route_planned_bottom_exit_right_landings(
-            edge, src, tgt, ctx, members, exit_x_offset, hy
-        )
-    if kind is _BottomExitJunctionRoute.VIA_GAP:
-        return _route_bottom_exit_junction_via_gap(f, geometry)
-    return route_tapered(
-        edge,
-        rigid,
-        [(vx, src.y), (vx, hy), (tgt.x, hy)],
-        transition_leg=1,
-        base_radius=ctx.curve_radius,
-    )
-
-
-def _route_bottom_exit_junction(f: _InterFacts) -> RoutedPath | None:
-    return _route_bottom_exit_junction_leaf(f, _BottomExitJunctionRoute.PLAIN)
-
-
-def _route_bottom_exit_junction_right_landings(f: _InterFacts) -> RoutedPath | None:
-    return _route_bottom_exit_junction_leaf(f, _BottomExitJunctionRoute.FAN_LANDINGS)
-
-
-def _route_bottom_exit_junction_via_gap_leaf(f: _InterFacts) -> RoutedPath | None:
-    return _route_bottom_exit_junction_leaf(f, _BottomExitJunctionRoute.VIA_GAP)
-
-
-def _planned_fan_launch_y(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    fork_y: float,
-    runway: float,
-    source_offsets: Mapping[str, float],
-    source_lines: Sequence[str],
-) -> float:
-    """The traverse height the fan's own row-gap reservation allocates it.
-
-    The traverse's lanes are drawn at this height plus their own source offsets,
-    so the band has to hold the whole spread: the leading lane seats it and the
-    trailing one holds it.  The runway floors the result, and the reservation
-    states that floor as its own negative-side edge, so the two agree wherever
-    the boundary is settled and the runway wins wherever it is not.  The first
-    routing pass publishes the ledger and so reads no band, which leaves the
-    floor alone to place the traverse.
-    """
-    floor = fork_y + runway
-    band = ctx.reserved_bands.claimed_row_band(edge.source, edge.target, edge.line_id)
-    if band is None:
-        return floor
-    lanes = [source_offsets[line_id] for line_id in source_lines]
-    return max(floor, min(band.lo - min(lanes), band.hi - max(lanes)))
-
-
-def _route_planned_bottom_exit_right_landings(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    ctx: _RoutingCtx,
-    members: list[_TaperedMember],
-    exit_x_offset: Callable[[str], float],
-    target_y: float,
-) -> RoutedPath | None:
-    query = ctx.graph.fan_plan_query
-    if query is None:
-        return None
-    resolved = resolved_edge_of(edge)
-    binding = query.route_emission_for_resolved_edge(resolved)
-    if binding is None:
-        return None
-    plan, _branch, emission = binding
-    target_port = ctx.graph.ports.get(edge.target)
-    if (
-        plan.disposition is not FanPlanDisposition.PLANNED
-        or emission.emitter is not FanRouteEmitter.BOTTOM_EXIT_RIGHT_LANDINGS
-        or plan.fork_station_id != edge.source
-        or target_port is None
-        or target_port.side is not PortSide.RIGHT
-    ):
-        raise RuntimeError(f"planned fan {plan.id!s} route-emission contract drifted")
-
-    landing_sections = []
-    for planned_branch in plan.branches:
-        for port_id in planned_branch.landing_port_ids:
-            port = ctx.graph.ports.get(port_id)
-            section = (
-                ctx.graph.sections.get(port.section_id) if port is not None else None
-            )
-            if port is None or port.side is not PortSide.RIGHT or section is None:
-                raise RuntimeError(
-                    f"planned fan {plan.id!s} lost a RIGHT landing section"
-                )
-            if section not in landing_sections:
-                landing_sections.append(section)
-    if len(landing_sections) != len(plan.branches):
-        raise RuntimeError(f"planned fan {plan.id!s} landing ownership drifted")
-
-    if plan.entry_runway is None:
-        raise RuntimeError(f"planned fan {plan.id!s} lost its routing runway")
-    right_edge = max(section.bbox_x + section.bbox_w for section in landing_sections)
-    source_lines = plan.offset_line_order
-    if not source_lines or edge.line_id not in source_lines:
-        raise RuntimeError(f"planned fan {plan.id!s} lost its source lane order")
-    source_offsets = {line_id: -exit_x_offset(line_id) for line_id in source_lines}
-    corridor_x = max(
-        _right_entry_descent_x(ctx, right_edge, len(source_lines)),
-        right_edge + SECTION_ROUTE_CLEARANCE + max(source_offsets.values()),
-    )
-    launch_y = _planned_fan_launch_y(
-        ctx, edge, src.y, plan.entry_runway, source_offsets, source_lines
-    )
-    target_offsets = {
-        line_id: target_offset
-        for _member_edge, line_id, _source_offset, target_offset in members
-    }
-
-    route = route_vhvh_offset(
-        edge,
-        members,
-        source=(src.x, src.y),
-        launch_y=launch_y,
-        corridor_x=corridor_x,
-        target=(tgt.x, target_y),
-        source_offsets=source_offsets,
-        target_offsets=target_offsets,
-        line_order=source_lines,
-        base_radius=ctx.curve_radius,
-    )
-    if route is None:
-        raise RuntimeError(f"planned fan {plan.id!s} emitter omitted {resolved!r}")
-    route.fan_plan_id = plan.id
-    route.fan_route_emitter = emission.emitter.value
-    _declare_placed_channels(
-        route,
-        ctx,
-        source_lines.index(edge.line_id),
-        len(source_lines),
-    )
-    return route
-
-
 def _route_bottom_exit_junction_via_gap(
     f: _InterFacts,
     geometry: _BottomExitJunctionGeometry,
@@ -3408,7 +2633,7 @@ def _route_bottom_exit_junction_via_gap(
     ep_col, ep_row = f.section_colrow(entry)
     if ep_col is None or ep_row is None:
         return None
-    corner_x = _corridor_descent_x(ctx, ep_col, ep_row, 0.0)
+    corner_x = _corridor_descent_x(ctx, ep_col, ep_row)
     if corner_x is None:
         return None
     vx, hy = geometry.vx, geometry.hy
@@ -3433,7 +2658,7 @@ def _route_bottom_exit_junction_via_gap(
         # and hugs the far edges of the sections between it and the target.
         if _recorded_side(ctx.graph, edge) == ("above" if bottom else "below"):
             assert exit_col is not None
-            drop_x = _corridor_descent_x(ctx, exit_col + 1, ep_row, 0.0)
+            drop_x = _corridor_descent_x(ctx, exit_col + 1, ep_row)
             assert drop_x is not None
             far_y = (min if bottom else max)(
                 header_corridor_y(
@@ -3473,128 +2698,8 @@ def _route_bottom_exit_junction_via_gap(
     return route
 
 
-def _route_merge_branch(
-    edge: Edge,
-    src: Station,
-    ctx: _RoutingCtx,
-    src_col: int,
-) -> RoutedPath | None:
-    """Truncated descent from a feeder junction onto the trunk's channel.
-
-    Every non-trunk feeder of a merge drops to the trunk's bypass channel
-    (``trunk_by``) and turns along it toward the entry port, so the converging
-    line overlays the trunk as a single stroke.  The lead-in leaves on the gap
-    side the feeder junction already sits on (junctions are placed in the
-    inter-column gap downstream of their fork); leading toward the entry
-    instead would re-enter the source section.  The tail turns toward the entry
-    port so it overlaps the trunk's horizontal run; same-column feeders are
-    then snapped onto the trunk's exact descent channel by
-    :func:`_coincide_same_line_tracks`.
-    """
-    graph = ctx.graph
-    sx, sy = src.x, src.y
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    by = ctx.merge.trunk_by.get(edge.target, sy)
-
-    lead_x = _merge_branch_lead_x(src, ctx, src_col, edge)
-
-    # Turn along the channel toward the entry port (the way the trunk runs).
-    ep_id = ctx.merge.entry_port_for.get(edge.target)
-    ep = graph.stations.get(ep_id) if ep_id else None
-    entry_x = ep.x if ep else graph.stations[edge.target].x
-    tail_sign = 1.0 if entry_x >= lead_x else -1.0
-    tail_x = lead_x + tail_sign * ctx.curve_radius * 2
-
-    # One branch line per call: a single descent with no bundle to fan, so the
-    # centreline carries this line's own offset and both corners take the base
-    # radius (the concentric radius at zero displacement).
-    route = route_along(
-        edge,
-        [(edge, edge.line_id, 0.0)],
-        [
-            (sx, sy + src_off),
-            (lead_x, sy + src_off),
-            (lead_x, by),
-            (tail_x, by),
-        ],
-        base_radius=ctx.curve_radius,
-        normalize_exempt=False,
-    )
-    _declare_channel(route, ctx, lead_x, decided_rise_direction(graph, edge))
-    return route
-
-
-def _merge_branch_lead_x(
-    src: Station, ctx: _RoutingCtx, src_col: int, edge: Edge
-) -> float:
-    """Return the riser column a merge feeder *edge* leaving *src* descends in.
-
-    A feeder sharing its source column and line with the merge trunk descends in
-    the trunk's own gap channel, so the two same-line descents are one run rather
-    than two a few pixels apart.  Otherwise the column sits past the feeder's
-    section edge, one offset step further out for every other line at *src*
-    that turns the same way and lies inside *edge*'s line by the planned
-    offsets, so the branch's corner nests outside theirs at full radius.
-    """
-    trunk_x = _merge_trunk_descent_x(ctx, edge, src_col)
-    if trunk_x is not None:
-        return trunk_x
-    graph = ctx.graph
-    left_edge = col_left_edge(graph, src_col)
-    right_edge = col_right_edge(graph, src_col)
-    if src.x >= (left_edge + right_edge) / 2:
-        sign, x = 1.0, max(right_edge + merge_route_margin(), src.x + ctx.curve_radius)
-    else:
-        sign, x = -1.0, min(left_edge - merge_route_margin(), src.x - ctx.curve_radius)
-    offsets = ctx.station_offsets or {}
-    mine = offsets.get((src.id, edge.line_id))
-    if mine is None:
-        return x
-    turn = -1.0 if decided_rise_direction(graph, edge) is Direction.U else 1.0
-    inner = {
-        other.line_id
-        for other in graph.edges_from(src.id)
-        if other.line_id != edge.line_id
-        and (graph.stations[other.target].y - src.y) * turn > 0
-        and (offsets.get((src.id, other.line_id), mine) - mine) * turn > 0
-    }
-    return x + sign * len(inner) * ctx.offset_step
-
-
-def _merge_trunk_descent_x(ctx: _RoutingCtx, edge: Edge, src_col: int) -> float | None:
-    """The gap channel the merge trunk into *edge*'s target descends in, when
-    the trunk leaves the same source column: the channel its bypass drops
-    through, or the descent of the loop it wraps under the target with.
-
-    The trunk is read on *edge*'s own line when it carries it, else on the
-    first line it does carry: every line of the trunk descends in one channel.
-    """
-    trunk_source = ctx.merge.trunk_source.get(edge.target)
-    if trunk_source is None:
-        return None
-    trunk_edge = next(
-        (
-            found
-            for line_id in (edge.line_id, *ctx.graph.lines)
-            if (found := ctx.edge_by_key.get((trunk_source, edge.target, line_id)))
-            is not None
-        ),
-        None,
-    )
-    if trunk_edge is None:
-        return None
-    trunk_src, trunk_tgt = ctx.graph.edge_endpoints(trunk_edge)
-    facts = _build_inter_facts(trunk_edge, trunk_src, trunk_tgt, ctx)
-    if facts.src_col != src_col or not facts.is_merge_trunk:
-        return None
-    shape = facts.merge_trunk_shape
-    if shape.around_below:
-        return _merge_trunk_around_below_geometry(facts, shape).descent_x
-    return _bypass_geometry(facts, shape).gap1_x
-
-
 def _would_route_around_section_below(edge: Edge, ctx: _RoutingCtx) -> bool:
-    """Whether *edge* dispatches to :func:`_route_around_section_below`.
+    """Whether *edge* dispatches to the around-section-below route.
 
     A merge-junction feeder reaches the around-below loop only through the
     merge-entry family, so this reads the family its corridor path holds.
@@ -3610,7 +2715,7 @@ def _has_around_section_sibling(
     edge: Edge, ep_port: Port | None, ctx: _RoutingCtx
 ) -> bool:
     """Detect whether another edge to the same entry port will route via
-    :func:`_route_around_section_below`.
+    the around-section-below route.
 
     The around-section route hugs the target section's left edge with its
     V_up channel at ``section_left - base_gap - extra_clearance - delta``.
@@ -3665,7 +2770,7 @@ def _merge_trunk_lacks_left_channel(f: _InterFacts) -> bool:
     return (
         ep_col is None
         or ep_row is None
-        or _corridor_descent_x(f.ctx, ep_col, ep_row, 0.0) is None
+        or _corridor_descent_x(f.ctx, ep_col, ep_row) is None
     )
 
 
@@ -3692,11 +2797,11 @@ def _merge_trunk_shape(f: _InterFacts) -> _MergeTrunkShape:
     intervening row-mates, the standard above-row bypass channel sits in the
     inter-row gap that also holds the target row's section titles.
     ``force_cross_row`` runs the channel BELOW all sections in the column
-    range instead, mirroring :func:`_route_around_section_below` and avoiding
+    range instead, mirroring the around-section-below route and avoiding
     overlap with the title text.
 
     When a sibling edge to the same merge junction routes via
-    :func:`_route_around_section_below`, both routes would place their V_up
+    the around-section-below route, both routes would place their V_up
     channels in the inter-column gap just left of the target section,
     producing overlapping bundles in the same x range: :func:`_bypass_geometry`
     pulls the trunk's V_up channel further from the target edge (towards the
@@ -3743,133 +2848,12 @@ def _merge_trunk_u_shape(f: _InterFacts) -> _MergeTrunkShape:
     )
 
 
-def _route_merge_trunk(
-    f: _InterFacts, shape: _MergeTrunkShape | None = None
-) -> RoutedPath:
-    """Full U-shape bypass for the trunk carrier, ending at the entry port."""
-    shape = shape or f.merge_trunk_shape
-    assert not shape.around_below
-    if _merge_trunk_enters_perpendicular(f.ctx, f.edge):
-        assert shape.entry_port is not None
-        stair = _route_perpendicular_entry_stair(
-            f.edge, f.src, shape.entry_port, f.n, f.ctx
-        )
-        assert stair is not None
-        return stair
-    return _route_bypass(f, _bypass_geometry(f, shape))
-
-
 def _merge_trunk_enters_perpendicular(ctx: _RoutingCtx, edge: Edge) -> bool:
     """Whether merge trunk *edge* lands on a TOP/BOTTOM entry port, so takes
     the port's feeders' staircase along the gap on the port's side (a U-shaped
     bypass would reach the port from beyond the section and run back)."""
     port = ctx.graph.ports.get(ctx.merge.entry_port_for.get(edge.target, ""))
     return port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
-
-
-def _merge_trunk_around_below_geometry(
-    f: _InterFacts, shape: _MergeTrunkShape
-) -> _EntryWrapGeometry:
-    """Resolve the around-below seam shared by trunk planning and emission."""
-    assert shape.around_below and shape.entry_port is not None
-    geometry = _around_section_below_geometry(
-        f.ctx,
-        f.edge,
-        f.src,
-        shape.entry_port,
-        f.i,
-        f.n,
-        shape.around_below_channel_y,
-    )
-    sibling_flanks: list[float] = []
-    for sibling in f.ctx.graph.edges_from(f.edge.source):
-        if sibling.target == f.edge.target or sibling.line_id != f.edge.line_id:
-            continue
-        trunk_source = f.ctx.merge.trunk_source.get(sibling.target)
-        trunk_edge = f.ctx.edge_by_key.get(
-            (trunk_source or "", sibling.target, sibling.line_id)
-        )
-        if trunk_edge is None:
-            continue
-        trunk_src, trunk_tgt = f.ctx.graph.edge_endpoints(trunk_edge)
-        trunk_facts = _build_inter_facts(trunk_edge, trunk_src, trunk_tgt, f.ctx)
-        trunk_shape = trunk_facts.merge_trunk_shape
-        if trunk_shape.around_below:
-            continue
-        trunk_route = _route_merge_trunk(trunk_facts, trunk_shape)
-        flank_xs = tuple(
-            start[0]
-            for start, end in zip(trunk_route.points, trunk_route.points[1:])
-            if abs(start[0] - end[0]) <= COORD_TOLERANCE
-            and abs(start[1] - end[1]) > COORD_TOLERANCE
-        )
-        if flank_xs:
-            target_x = f.ctx.graph.stations[sibling.target].x
-            sibling_flanks.append(min(flank_xs, key=lambda x: abs(x - target_x)))
-    descent_x = _merge_trunk_rise_on_feeder(f, geometry, shape.entry_port)
-    if not sibling_flanks and descent_x == geometry.descent_x:
-        return geometry
-    corner_x = max(
-        geometry.corner_x,
-        max(sibling_flanks, default=-inf)
-        + cotravelling_lane_clearance(
-            same_line=True,
-            counter_running=True,
-            curve_radius=f.ctx.curve_radius,
-        ),
-    )
-    return _entry_wrap_record(
-        f.ctx,
-        f.edge,
-        f.src,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=corner_x,
-        channel_y=geometry.channel_y,
-        descent_x=descent_x,
-    )
-
-
-def _merge_trunk_rise_on_feeder(
-    f: _InterFacts, geometry: _EntryWrapGeometry, entry: Station
-) -> float:
-    """Centreline column of the trunk's rise into *entry*.
-
-    A branch feeder of the same merge whose descent stands within a radius of
-    the trunk's rise converges on the trunk's corner.  The feeder's column is
-    fixed by its own exit turn, so the trunk rises on it and the two lines read
-    as one stroke.
-    """
-    ctx = f.ctx
-    shift = geometry.delta * right_normal_axis_sign(
-        vertical_direction(entry.y - geometry.channel_y)
-    )
-    drawn = geometry.descent_x - shift
-    for feeder in ctx.graph.edges_to(f.edge.target):
-        source = ctx.graph.stations[feeder.source]
-        column = f.section_colrow(source)[0]
-        key = (feeder.source, feeder.target, feeder.line_id)
-        if feeder.line_id != f.edge.line_id or key not in ctx.merge.branch_edges:
-            continue
-        assert column is not None
-        lead_x = _merge_branch_lead_x(source, ctx, column, feeder)
-        lead_x += _get_offset(ctx, feeder.target, feeder.line_id)
-        if abs(drawn - lead_x) < ctx.curve_radius:
-            return lead_x + shift
-    return geometry.descent_x
-
-
-def _route_merge_trunk_around_below(f: _InterFacts) -> RoutedPath:
-    """Loop a merge trunk under a target with no port-side channel."""
-    shape = f.merge_trunk_shape
-    assert shape.entry_port is not None
-    return _emit_left_entry_wrap(
-        f.edge,
-        f.src,
-        shape.entry_port,
-        f.ctx,
-        _merge_trunk_around_below_geometry(f, shape),
-    )
 
 
 def _bottom_row_climb_corridor_clear(
@@ -3942,7 +2926,9 @@ def _is_row_level_bottom_row_climb(
         and tgt_col != src_col
         and (src_port.side is PortSide.LEFT) == (tgt_col > src_col)
     )
-    if exit_faces_away:
+    exit_port = _source_exit_port(graph, graph.stations[edge.source])
+    exit_drops_out = exit_port is not None and exit_port.side is PortSide.BOTTOM
+    if exit_faces_away or exit_drops_out:
         # A run at the source's own Y would lead back across the source box.
         return False
     return _bottom_row_climb_corridor_clear(
@@ -4123,9 +3109,22 @@ def _bypass_level(
 ) -> CorridorLevel | None:
     """The level a U-shaped hop leaves its source on against its trunk: its
     own track, a rise to a trunk above it (a tall source beside a taller
-    channel floor), else the descent."""
+    channel floor), else the descent.
+
+    A hop from a section ending above its target's row runs its trunk below
+    that section, so it descends, wherever a junction hanging off the
+    section's bottom exit stands in the gap the trunk runs in."""
     if _bypass_runs_on_own_track(f, shape):
         return CorridorLevel.OWN_TRACK
+    source = resolve_section(f.graph, f.src)
+    if (
+        source is not None
+        and f.src_row is not None
+        and f.tgt_row is not None
+        and f.src_row < f.tgt_row
+        and source.bbox_y + source.bbox_h <= row_top_edge(f.graph, f.tgt_row)
+    ):
+        return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
     if vertical_direction(trunk.base_y - f.src.y) is Direction.U:
         return CorridorLevel.RISE
@@ -4214,10 +3213,8 @@ def _bypass_geometry_at(
     )
     by = base_y + nest_offset
 
-    # Initial gap-channel centres and per-line positions.  These centre each
-    # leg in its (row-aware) gap via _gap_channel_base; the post-routing
-    # _materialize_gap_slots pass then re-stacks all inter-section channels
-    # into their final centred / B-separated bundle positions.
+    # Gap-channel centres and per-line positions: each leg centred in its
+    # (row-aware) gap via _gap_channel_base.
     half_g1 = (g1_n - 1) * ctx.offset_step / 2
     half_g2 = (g2_n - 1) * ctx.offset_step / 2
 
@@ -4306,7 +3303,7 @@ def _bypass_geometry_at(
             # Two bundles share the gap between (tgt_col - 1) and tgt_col:
             # this bypass (gap2) bundle on the LEFT, paired with an
             # around-section bundle on the RIGHT (placed by
-            # _route_around_section_below), positioned symmetrically via
+            # the around-section-below route), positioned symmetrically via
             # symmetric_bundle_midpoint.  When the gap is too narrow to
             # fit both bundles with clearance, fall back to the standard
             # (single-bundle) placement; overlap is the lesser evil
@@ -4642,133 +3639,6 @@ def seated_bypass_descent(
     )
 
 
-def seated_left_exit_under_target_descent(
-    geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
-) -> float:
-    """This loop's descent column once the reservation seats its bundle.
-
-    The loop places the descent from the grid edges it has to hand, and the
-    member-geometry freeze then translates the whole claimed bundle into its
-    reserved band.  Reading the same arithmetic here is what lets the emitted
-    turn and the plan that names it stand on one column.
-    """
-    assert geometry.seam.axis_coordinate is not None
-    return geometry.seam.axis_coordinate + seat_bundle_in_claimed_bands(
-        ctx.reserved_bands, list(geometry.lane_columns), rank=BYPASS_DESCENT_RANK
-    )
-
-
-def restacked_seam(
-    seam: _SourceSeam, column: float, rank: int, width: int, ctx: _RoutingCtx
-) -> _SourceSeam:
-    """Seam with its descent re-stacked onto *column* at *rank* of *width*: the
-    first corner takes its concentric radius and the lead-in starts far enough
-    back to fit it."""
-    turn = seam.turn_direction
-    if seam.launch_coordinate is None or turn not in (Direction.U, Direction.D):
-        # Only a vertical descent is re-stacked.
-        return replace(seam, axis_coordinate=column)
-    assert turn is not None
-    lead = (seam.launch_coordinate, 0.0)
-    corner = (column, 0.0)
-    after = (column, turn.sign)
-    radius = concentric_corner_radius_at(
-        lead,
-        corner,
-        after,
-        restacked_corner_offset(lead, corner, after, rank, width, ctx.offset_step),
-        ctx.curve_radius,
-    )
-    return replace(
-        seam,
-        axis_coordinate=column,
-        launch_coordinate=restacked_lead_start(seam.launch_coordinate, column, radius),
-    )
-
-
-def seated_left_exit_under_target_seam(
-    geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
-) -> _SourceSeam:
-    """The seam this loop opens on once the reservation seats its descent."""
-    return restacked_seam(
-        geometry.seam,
-        seated_left_exit_under_target_descent(geometry, ctx),
-        *_descent_rank(geometry),
-        ctx,
-    )
-
-
-def _descent_rank(geometry: _LeftExitUnderTargetLoop) -> tuple[int, int]:
-    """This member's rank among the loop's descent columns, and their count."""
-    assert geometry.seam.axis_coordinate is not None
-    columns = sorted({column for _key, column in geometry.lane_columns})
-    return columns.index(geometry.seam.axis_coordinate), len(columns)
-
-
-def _seat_left_exit_under_target_descent(
-    route: RoutedPath,
-    edge: Edge,
-    geometry: _LeftExitUnderTargetLoop,
-    ctx: _RoutingCtx,
-) -> None:
-    """Stack the built descent at its rank in the seated bundle.
-
-    A planned member has no later pass to discover where the reservation seats
-    its bundle, since the plan owns the segment from the moment it is bound.  A
-    member with no plan keeps the drawn column, which the freeze then translates
-    over the whole claimed bundle at once.
-    """
-    if ctx.exit_turns is None:
-        return
-    membership = ctx.exit_turns.membership_for_edge(edge)
-    if (
-        membership is None
-        or membership.plan.disposition is not ExitTurnDisposition.PLANNED
-    ):
-        return
-    start, end = route.points[BYPASS_DESCENT_RANK : BYPASS_DESCENT_RANK + 2]
-    if abs(start[0] - end[0]) > COORD_TOLERANCE:
-        return
-    _restack_channel(
-        _VChannel(
-            route,
-            BYPASS_DESCENT_RANK,
-            start[0],
-            min(start[1], end[1]),
-            max(start[1], end[1]),
-            end[1] > start[1],
-        ),
-        seated_left_exit_under_target_descent(geometry, ctx),
-        *_descent_rank(geometry),
-        ctx.offset_step,
-        ctx.curve_radius,
-    )
-
-
-def bypass_line_draws_a_chained_trunk(edge: Edge, ctx: _RoutingCtx) -> bool:
-    """Whether this line reaches its own source section on a second U-bypass.
-
-    Two U-bypasses chained through one section leave that line with two trunks
-    that share a below-row channel.  Freezing either descent hands its column to
-    the plan and takes it out of the movable population
-    :func:`~nf_metro.layout.routing.normalize._materialize_gap_slots` centres,
-    which seats the rest of the gap one step over; the descent columns that move
-    are the X extents :func:`_group_channel_trunks` gathers a channel by, so the
-    two chained trunks fall into separate groups and
-    :func:`_pack_band_tracks` offers the track one holds to a sibling of the
-    other.  Read from the graph rather than from trunk Ys so both routing passes
-    answer alike.
-    """
-    section = ctx.graph.stations[edge.source].section_id
-    return any(
-        member.line_id == edge.line_id
-        and (member.source, member.target) != (edge.source, edge.target)
-        and ctx.graph.stations[member.target].section_id == section
-        and u_bypass_descent_geometry(member, ctx) is not None
-        for member in ctx.graph.edges
-    )
-
-
 def _seat_bypass_descent(
     route: RoutedPath, edge: Edge, geometry: _BypassGeometry, ctx: _RoutingCtx
 ) -> None:
@@ -4778,10 +3648,7 @@ def _seat_bypass_descent(
     concentric with their siblings', and the reserved band is where the freeze
     will seat it: a planned member has no later pass to discover either, since
     the plan owns the segment from the moment it is bound.  A member with no
-    plan keeps the gap-edge derivation, which
-    :func:`~nf_metro.layout.routing.normalize._materialize_gap_slots` then
-    settles over the gap's whole population -- a wider view than one bundle's
-    claims, so it is the better answer wherever it is still available.
+    plan keeps the gap-edge derivation.
     """
     if ctx.exit_turns is None:
         return
@@ -4858,9 +3725,7 @@ def _declare_trunk(route: RoutedPath | None, ctx: _RoutingCtx) -> None:
     no-op for routes with no interior horizontal trunk.  Read from the built
     geometry like :func:`_declare_channel`: the trunk leg's actual Y names its
     gap via :func:`inter_row_gap_upper_row`.  A deep dive that clears every row
-    falls in no gap and declares ``gap_upper_row=None``;
-    :func:`_materialize_trunk_slots` then groups those by proximity rather than
-    a shared gap.
+    falls in no gap and declares ``gap_upper_row=None``.
     """
     if route is None:
         return
@@ -4885,10 +3750,8 @@ def _declare_channel(
     :func:`gap_lo_for_x` from the leg's ACTUAL geometry on the built route (the
     segment travelling *direction* nearest *x* -- a per-line offset or clearance
     nudge can carry it into the adjacent gap).  ``slot_index`` / ``n_slots`` are
-    provisional -- :func:`_materialize_gap_slots` re-ranks each gap bundle from
-    geometry.  A channel that lands outside every inter-column gap (hugging a
-    section edge) declares nothing, matching the post-pass which would not have
-    bundled it either.
+    the line's rank among the siblings the handler sees.  A channel that lands
+    outside every inter-column gap (hugging a section edge) declares nothing.
     """
     if route is None:
         return
@@ -4930,8 +3793,7 @@ def _declare_placed_channels(
     no such single leg: which of its legs land in a gap, and which way each
     runs, are properties of the geometry it just built.  Reading them back leg
     by leg is what lets that frame state its occupancy the way every other
-    handler does, so :func:`_materialize_gap_slots` can seat the gap's movable
-    bundles clear of it.  A leg outside every gap declares nothing, and a gap
+    handler does.  A leg outside every gap declares nothing, and a gap
     already declared for this direction is not declared twice, since one slot
     stands for the whole column -- including a slot a targeted
     :func:`_declare_channel` already put there, so the two can be combined to
@@ -4964,14 +3826,28 @@ def _declare_placed_channels(
         )
 
 
+def _route_tapered_l_shape_or_fan(
+    edge: Edge, src: Station, ep: Station, n: int, ctx: _RoutingCtx
+) -> RoutedPath | None:
+    """An L-shape onto *ep* whose channel its merge or convergence plan
+    places rather than the record: a merge entry's onto its entry port, a
+    convergence member's onto its target."""
+    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
+    if fan is None:
+        return _route_tapered_l_shape(edge, src, ep, n, ctx)
+    return _route_l_shape_fan(edge, src, ep, fan, ctx)
+
+
 def _route_l_shape(
     edge: Edge, src: Station, tgt: Station, i: int, n: int, ctx: _RoutingCtx
 ) -> RoutedPath | None:
     """Standard L-shape inter-section route with concentric arcs."""
-    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if fan is None:
-        return _route_l_shape_plain(edge, src, tgt, n, ctx)
-    return _route_l_shape_fan(edge, src, tgt, fan, ctx)
+    if not drawn_on_record(ctx, (edge.source, edge.target, edge.line_id)):
+        raise SeamError(
+            f"{(edge.source, edge.target, edge.line_id)}: an L-shape turns but "
+            "its record states one run"
+        )
+    return _route_on_record(edge, src, tgt, ctx)
 
 
 def _l_shape_mid_x(
@@ -4979,8 +3855,7 @@ def _l_shape_mid_x(
 ) -> float:
     """The vertical channel X the plain L-shape would use for this edge.
 
-    Shared between :func:`_route_l_shape_plain` (which builds the route on
-    it) and callers that need to know where that channel lands before
+    Read by callers that need to know where that channel lands before
     committing to the L-shape at all.
     """
     sx, sy = src.x, src.y
@@ -5010,38 +3885,120 @@ def _l_shape_mid_x(
     )
 
 
-def _route_l_shape_plain(
+def _route_on_record(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> RoutedPath | None:
+    """*edge*'s route on its record's runs (:func:`seated_route`).  A run
+    shorter than its two corners between pinned laterals is an offset the
+    record states, drawn as the tapered builders draw a short channel leg:
+    the base radius fits it.  A short run with a free neighbour keeps the
+    full radius; the draw-time seat check rejects it."""
+    mine = seated_route(ctx, edge, src, tgt)
+    key = (edge.source, edge.target, edge.line_id)
+    runs = record_runs(ctx, key)
+    route = route_seated(
+        ctx,
+        edge,
+        src,
+        tgt,
+        base_radius=record_corner_base(ctx, edge, src, tgt),
+        normalize_exempt=loops_round_box(runs),
+    )
+    if route is None:
+        return None
+    query = ctx.graph.fan_plan_query
+    binding = (
+        query.route_emission_for_resolved_edge(resolved_edge_of(edge))
+        if query is not None
+        else None
+    )
+    if binding is not None:
+        route.fan_plan_id = binding[0].id
+        route.fan_route_emitter = binding[2].emitter.value
+    _file_record_landing_room(ctx, edge, src, tgt, runs, mine)
+    for i, (run, seat) in enumerate(zip(runs, run_seats(ctx, key), strict=True)):
+        if run.axis != "x" or seat is None:
+            continue
+        gap = _record_gap(ctx, run)
+        if gap is not None:
+            route.declare_gap_slot(
+                lo_col=gap[0],
+                hi_col=gap[0] + 1,
+                row=gap[1],
+                direction=vertical_direction(run.sign),
+                slot_index=0,
+                n_slots=1,
+                segment=i,
+            )
+    return route
+
+
+def _file_record_landing_room(
+    ctx: _RoutingCtx,
+    edge: Edge,
+    src: Station,
+    tgt: Station,
+    runs: Sequence[RunLegs],
+    mine: SeatedRoute,
+) -> None:
+    """File the room a merge feeder's record owes its landing run: the last
+    run, level on the merge's side entry port, from the riser before it to
+    the port (:func:`merge_landing_room`)."""
+    port_id = ctx.merge.entry_port_for.get(edge.target)
+    if port_id is None or runs[-1].stop or len(runs) < 2 or mine.axes[-1] != "y":
+        return
+    ep = ctx.graph.stations[port_id]
+    lo_x, hi_x = sorted((mine.laterals[-2], ep.x))
+    endpoints = frozenset(section_ids_of_stations(ctx.graph, src, tgt))
+    for requirement in merge_landing_room(ctx.graph, ep, lo_x, hi_x, endpoints):
+        if requirement not in ctx.boundary_clearance_requirements:
+            ctx.boundary_clearance_requirements.append(requirement)
+
+
+def _record_gap(ctx: _RoutingCtx, run: RunLegs) -> tuple[int, int] | None:
+    """The ``(lower index, band)`` of the gap between adjacent grid columns
+    (rows) *run* holds, from its record: the gap its lateral position names,
+    in the topmost (leftmost) band where a section bounds its strip.  A run
+    level with a column (row), between packed mates, or outside the outermost
+    ones holds none."""
+    from nf_metro.layout.corridor_membership import grid_of
+
+    across, along = ("col", "row") if run.axis == "x" else ("row", "col")
+    indices = grid_of(ctx.graph).indices
+    for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
+        if leg.key is None or not (leg.key.low or leg.key.high):
+            continue
+        band = min(leg.span)
+        position = run.lateral
+        if position[0] == "split":
+            _, first, rest, lo, hi = position
+            position = first if lo <= band <= hi else rest
+        if position[0] != "gap" or not 0 < position[1] < len(indices[across]):
+            continue
+        low, high = indices[across][position[1] - 1 : position[1] + 1]
+        if high == low + 1:
+            return low, indices[along][band]
+    return None
+
+
+def _route_tapered_l_shape(
     edge: Edge,
     src: Station,
     tgt: Station,
     n: int,
     ctx: _RoutingCtx,
-    mid_x: float | None = None,
 ) -> RoutedPath | None:
-    """L-shape for a self-contained bundle: centreline + tapering fan.
+    """L-shape on a planner-placed channel: centreline + tapering fan.
 
     One H -> V -> H centreline.  The source fan (an exit port / merge junction)
     and the target entry trunk can have different spreads, so the bundle tapers
     (each line lands on its own offset at both ends).  A vertical leg shorter
-    than its two corners shrinks the base radius to fit.
-
-    *mid_x* pins the vertical channel; when omitted it falls to the
-    gap-centred default (:func:`_l_shape_mid_x`).
+    than its two corners shrinks the base radius to fit.  The vertical channel
+    is the gap-centred default (:func:`_l_shape_mid_x`).
     """
     sy, ty = src.y, tgt.y
-    if mid_x is None:
-        mid_x = _l_shape_mid_x(edge, src, tgt, n, ctx)
-
-    route = route_hvh_tapered(
-        ctx,
-        edge,
-        src,
-        tgt,
-        mid_x,
-        base_radius=ctx.curve_radius,
-        min_radius=COORD_TOLERANCE,
-        fit_segment=True,
-    )
+    mid_x = _l_shape_mid_x(edge, src, tgt, n, ctx)
+    route = route_hvh_tapered(ctx, edge, src, tgt, mid_x, base_radius=ctx.curve_radius)
     _declare_channel(route, ctx, mid_x, vertical_direction(ty - sy))
     return route
 
@@ -5082,9 +4039,6 @@ def _route_l_shape_fan(
         (geometry.axis_x, ty + tgt_off + lift),
         (tx, ty + tgt_off + lift),
     ]
-    # Not normalize-exempt: L-shape fans from one junction to different targets
-    # share the inter-column gap, and _materialize_gap_slots restacks them into
-    # distinct channels so two lines never overlay the same descent.
     route = route_along(
         edge,
         [(edge, edge.line_id, -delta)],
@@ -5352,11 +4306,11 @@ def _perp_exit_over_corridor(
         """The centreline's source-side perpendicular offset for *line_id*.
 
         The line leaves where the exit's own lane accessor seats it
-        (:func:`_drawn_lane`); the right-hand normal on the centreline's
-        vertical legs points the other way on a BOTTOM leave, so it is negated
-        there.
+        (:func:`~nf_metro.layout.routing.perp.node_lane`); the right-hand
+        normal on the centreline's vertical legs points the other way on a
+        BOTTOM leave, so it is negated there.
         """
-        lane = _drawn_lane(ctx, edge.source, line_id, "x")
+        lane = node_lane(ctx, edge.source, line_id, "x")
         assert lane is not None
         return lane - sx if is_top else sx - lane
 
@@ -5559,13 +4513,7 @@ def _perp_exit_outward_loop(
         )
     )
     inner = _outward_loop_inner_lanes(ctx, port_id, {edge.line_id}, is_top)
-    outer = (
-        len(_looping_lanes(ctx, port_id))
-        - 1
-        - _outward_loop_inner_lanes(
-            ctx, port_id, {edge.line_id}, is_top, lanes_only=True
-        )
-    )
+    outer = len(_looping_lanes(ctx, port_id)) - 1 - inner
     edge_x = tgt_sec.bbox_x + (tgt_sec.bbox_w if outward > 0 else 0.0)
     descent_x = edge_x + outward * (
         max(ctx.curve_radius + ctx.offset_step, SECTION_ROUTE_CLEARANCE)
@@ -5598,31 +4546,15 @@ def _looping_lanes(ctx: _RoutingCtx, port_id: str) -> dict[str, float]:
 
 
 def _outward_loop_inner_lanes(
-    ctx: _RoutingCtx,
-    port_id: str,
-    lines: AbstractSet[str],
-    from_above: bool,
-    lanes_only: bool = False,
-) -> float:
-    """Looping lanes of other lines at *port_id* nested inside the loop that
-    lands *lines* there from above (or below): the loop descends one lane
-    outside each of them, every loop into the port sharing one base.  A line
-    holds one lane in a gap, so its leg leaving through the gap the other way
-    rides its loop's lane, and the loop steps a counter-running clearance past
-    that lane (counted in lanes unless *lanes_only*)."""
+    ctx: _RoutingCtx, port_id: str, lines: AbstractSet[str], from_above: bool
+) -> int:
+    """How many looping lanes of other lines at *port_id* nest inside the loop
+    that lands *lines* there from above (or below): the loop descends one lane
+    outside each of them, every loop into the port sharing one base."""
     sign = 1.0 if from_above else -1.0
     edge = min(_get_offset(ctx, port_id, lid) * sign for lid in lines)
-    past = cotravelling_lane_clearance(
-        same_line=False, counter_running=True, curve_radius=ctx.curve_radius
-    )
     return sum(
-        past / ctx.offset_step
-        if not lanes_only
-        and any(
-            lid in g.lines
-            for g in (gap_counter_runners(ctx.graph, port_id, lid) or (0, []))[1]
-        )
-        else 1.0
+        1
         for lid, off in _looping_lanes(ctx, port_id).items()
         if lid not in lines and edge - off * sign > COORD_TOLERANCE_FINE
     )
@@ -5945,7 +4877,9 @@ def _top_entry_above_channel_y(ctx: _RoutingCtx, tgt_sec: Section) -> float:
         default=tgt_sec.bbox_y,
     )
     badge_clear_y = (
-        section_header_top(tgt_sec) - NEXT_ROW_HEADER_BADGE_CLEARANCE - ctx.curve_radius
+        section_header_top(ctx.graph, tgt_sec)
+        - NEXT_ROW_HEADER_BADGE_CLEARANCE
+        - ctx.curve_radius
     )
     return max(corridor_y, badge_clear_y)
 
@@ -7041,12 +5975,11 @@ def _left_exit_left_entry_drop_column(
     the lane each of its lines takes down it.
 
     The column is derived from the leftmost of the two boxes' left edges, which
-    over-states what the corridor crossing that margin actually charges, and
-    :func:`~nf_metro.layout.routing.normalize._hold_runs_in_corridor_clearance`
-    then travels the drop onto the band its own reservation realises.  Reading
-    that travel here is what lets a plan naming this axis and the drawn descent
-    stand on one column, the way
-    :func:`seated_left_exit_under_target_descent` does for the far-side loop.
+    over-states what the corridor crossing that margin actually charges, so the
+    bundle is seated in its corridor clearance
+    (:func:`seat_bundle_in_corridor_clearance`).  Seating it here lets a plan
+    naming this axis and the drawn descent stand on one column, the way the
+    far-side wrap's seated descent does for the far-side loop.
     """
     src_col = _resolve_section_col(ctx.graph, src)
     tgt_col = _resolve_section_col(ctx.graph, tgt)
@@ -7069,67 +6002,20 @@ def _left_exit_left_entry_drop_column(
     return channel_x + seat, [lane + seat for lane in lanes]
 
 
-def _route_left_exit_left_entry_drop(
-    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Drop a LEFT exit into a LEFT entry below it (same column or to the left).
-
-    Both ports sit on a left edge and both face outward to the left, so the
-    line leads out leftward, drops vertically in a channel clear of every box,
-    then comes back in to the target's left entry port::
-
-        (sx,sy) -> (vx,sy) -> (vx,ty) -> (tx,ty)
-
-    The channel ``vx`` is placed just left of the leftmost of the two columns'
-    left edges, so the connector never re-enters either section's bbox -- in
-    particular it never claws back across the source box to reach a target that
-    sits below and to the left (a folded TB bridge feeding a convergence sink).
-    """
-    channel_x, _lanes = _left_exit_left_entry_drop_column(edge, src, tgt, ctx)
-
-    route = route_hvh_tapered(
-        ctx, edge, src, tgt, channel_x, base_radius=ctx.curve_radius
-    )
-    # When the target sits one or more columns to the left, the descent runs in
-    # an inter-column gap and must declare its slot; a same-column drop hugs the
-    # column's left edge (in no gap), where this declares nothing.
-    _declare_channel(route, ctx, channel_x, vertical_direction(tgt.y - src.y))
-    return route
-
-
-def _left_entry_descent_x(
-    ctx: _RoutingCtx, anchor_x: float, n_outer: int, signed_delta: float = 0.0
-) -> float:
+def _left_entry_descent_x(ctx: _RoutingCtx, anchor_x: float, n_outer: int) -> float:
     """Descent-channel X for a LEFT-entry bundle, left of *anchor_x*.
 
     Places the bundle ``base_gap`` (curve radius + one offset step) left of
     *anchor_x*, bumping further when that gap would bring the bundle's
-    innermost line within ``SECTION_ROUTE_CLEARANCE`` of the edge.  Callers
-    pass the per-line stagger as *signed_delta* (``+delta`` when the channel
-    sits on the bundle's right, ``-delta`` when on its left) to keep the
-    concentric-corner handedness local to each handler.
+    innermost line within ``SECTION_ROUTE_CLEARANCE`` of the edge.
     """
-    return _left_descent_x(
-        ctx.curve_radius, ctx.offset_step, anchor_x, n_outer, signed_delta
-    )
-
-
-def _left_descent_x(
-    curve_radius: float,
-    offset_step: float,
-    anchor_x: float,
-    n_outer: int,
-    signed_delta: float = 0.0,
-) -> float:
-    base_gap = curve_radius + offset_step
-    max_delta = (n_outer - 1) * offset_step / 2
+    base_gap = ctx.curve_radius + ctx.offset_step
+    max_delta = (n_outer - 1) * ctx.offset_step / 2
     extra_clearance = max(0.0, SECTION_ROUTE_CLEARANCE - (base_gap - max_delta))
-    return anchor_x - base_gap - extra_clearance + signed_delta
+    return anchor_x - base_gap - extra_clearance
 
 
-def _right_entry_descent_x(
-    ctx: _RoutingCtx, anchor_x: float, n_outer: int, signed_delta: float = 0.0
-) -> float:
+def _right_entry_descent_x(ctx: _RoutingCtx, anchor_x: float, n_outer: int) -> float:
     """Descent-channel X for a RIGHT-entry bundle, right of *anchor_x*.
 
     The mirror of :func:`_left_entry_descent_x`: places the bundle ``base_gap``
@@ -7139,7 +6025,7 @@ def _right_entry_descent_x(
     base_gap = ctx.curve_radius + ctx.offset_step
     max_delta = (n_outer - 1) * ctx.offset_step / 2
     extra_clearance = max(0.0, SECTION_ROUTE_CLEARANCE - (base_gap - max_delta))
-    return anchor_x + base_gap + extra_clearance + signed_delta
+    return anchor_x + base_gap + extra_clearance
 
 
 def _v1_corner_x(ctx: _RoutingCtx, src: Station, sx: float, corner_x: float) -> float:
@@ -7158,52 +6044,6 @@ def _v1_corner_x(ctx: _RoutingCtx, src: Station, sx: float, corner_x: float) -> 
         section_right = sx
     current_gap = sx + ctx.curve_radius - section_right
     return corner_x + max(0.0, SECTION_ROUTE_CLEARANCE - current_gap)
-
-
-def _fan_shares_inter_row_channel(ctx: _RoutingCtx, edge: Edge) -> bool:
-    """True when *edge*'s fan-out junction sends two or more distinct lines into
-    *edge*'s target row.
-
-    Those branches drop into the same inter-row gap and co-travel it before
-    peeling into their own targets, so they form one bundle that must keep an
-    ``OFFSET_STEP`` between its lines.  A junction whose only branch into this
-    row is *edge*'s own line runs a solo channel with nothing to separate from,
-    so it keeps the plain band-centred run rather than a fan stagger.
-    """
-    graph = ctx.graph
-    port = graph.ports.get(edge.target)
-    tgt_sec = graph.sections.get(port.section_id) if port is not None else None
-    if tgt_sec is None:
-        return False
-    lines: set[str] = set()
-    for sibling in graph.edges_from(edge.source):
-        sib_port = graph.ports.get(sibling.target)
-        sib_sec = graph.sections.get(sib_port.section_id) if sib_port else None
-        if sib_sec is not None and sib_sec.grid_row == tgt_sec.grid_row:
-            lines.add(sibling.line_id)
-    return len(lines) >= 2
-
-
-def _fan_lane_in_shared_channel(facts: _InterFacts) -> float:
-    """The lane a junction fan sharing *edge*'s inter-row channel gives its line.
-
-    A line holds one lane in a channel, in the record's lane order, so a wrap of
-    a fan line from another source packs beside the fan's turning lines instead
-    of centring onto a lane one of them holds.
-    """
-    ctx, edge, graph = facts.ctx, facts.edge, facts.ctx.graph
-    rows = (facts.src_row, facts.tgt_row)
-    for (jid, _target, line_id), (pos, n) in ctx.junction_fan_info.items():
-        if line_id != edge.line_id or jid == edge.source:
-            continue
-        for branch in graph.edges_from(jid):
-            target = graph.station_for_edge_target(branch)
-            if (
-                facts.section_colrow(graph.stations[jid])[1],
-                facts.section_colrow(target)[1],
-            ) == rows and _fan_shares_inter_row_channel(ctx, branch):
-                return l_shape_stagger(pos, n, Direction.D, ctx.offset_step)
-    return 0.0
 
 
 def _fan_corner_run(ctx: _RoutingCtx, pos_n: int) -> float:
@@ -7484,8 +6324,6 @@ def _wrap_fan_geometry(
     i: int,
     n: int,
     vertical: Direction,
-    *,
-    include_fan: bool = True,
 ) -> tuple[tuple[int, int] | None, int, float, float]:
     """Resolve an entry-wrap's bundle stagger and source-side first corner.
 
@@ -7497,11 +6335,7 @@ def _wrap_fan_geometry(
     lateral offset, and the first-corner X (lead-in right of the source, clear
     of its edge).
     """
-    fan = (
-        ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-        if include_fan
-        else None
-    )
+    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
     pos_i, pos_n = fan if fan is not None else (i, n)
     delta = l_shape_stagger(pos_i, pos_n, vertical, ctx.offset_step)
     resolve = _fan_corner_x if fan is not None else _fan_stand_off_x
@@ -7509,494 +6343,7 @@ def _wrap_fan_geometry(
     return fan, pos_n, delta, corner_x
 
 
-def _entry_wrap_run_displacement(
-    delta: float, corner_x: float, descent_x: float
-) -> float:
-    """Signed Y a member of :func:`_route_entry_wrap` sits off its centreline
-    along the horizontal channel run.
-
-    The loop's member carries ``-delta`` on the bundle's right-hand normal, so
-    which side of the centreline it draws on depends on which way the traverse
-    travels.
-    """
-    run = Direction.R if descent_x >= corner_x else Direction.L
-    return -delta * right_normal_axis_sign(run)
-
-
-def _route_entry_wrap(
-    edge: Edge,
-    src: Station,
-    entry_port: Station,
-    ctx: _RoutingCtx,
-    *,
-    pos_n: int,
-    delta: float,
-    corner_x: float,
-    channel_y: float,
-    descent_x: float,
-    entry_side: PortSide,
-    normalize_exempt: bool = True,
-    source_leads_down: bool = False,
-    lead_under: tuple[float, float] | None = None,
-) -> RoutedPath:
-    """Fan a single-member entry-wrap loop along its centreline.
-
-    Every entry-wrap shape -- LEFT or RIGHT entry, reached through the inter-row
-    gap, the bypass band below the source row, or the around-below loop -- is the
-    same 6-point R-D-?-D-? loop and differs only in three inputs the caller
-    resolves from its own geometry: the horizontal channel Y (*channel_y*), the
-    descent channel X (*descent_x*), and which edge the port sits on
-    (*entry_side*)::
-
-        (sx, sy)        -> H lead-in right of the source
-        (corner_x, sy)  ; turn down
-        (corner_x, cy)  -> V into the channel
-        (vx, cy)        -> H along the channel to the descent X
-        (vx, ey)        -> V to the entry Y
-        (ex, ey)        -> H into the port from its own outward side
-
-    This is the bundle's centreline; the lone member sits ``delta`` off it and
-    its fan-mates sit at their own ranks against the same centreline, so
-    :func:`build_concentric_bundle` derives every corner radius from the turn
-    geometry and the loop can neither flip nor pinch.  Each port endpoint bakes
-    the member's normal-projected stagger so the line lands on its station
-    offset there: ``+delta`` at the source lead-in (runs rightward) and at a LEFT
-    entry (runs rightward in), ``-delta`` at a RIGHT entry (runs leftward in).
-
-    A trailing perp (TOP/BOTTOM) exit leaves along the flow, not sideways, so
-    *source_leads_down* drops the horizontal lead-in: the loop starts with the
-    vertical run down the exit column (*corner_x*), collapsing the 6-point loop
-    to a 5-point D-H-?-H shape.  The source stagger then rides the drop's normal
-    (X) rather than the lead-in's (Y).
-
-    A LEFT exit on its section's left edge would lead in rightward back along
-    its own trunk, so *lead_under* ``(lx, uy)`` leads it out leftward to
-    column ``lx`` instead, down to ``uy`` below the source box and right under
-    it to *corner_x*.  Leading out leftward flips the lead-in's normal, so its
-    baked stagger flips with it.
-    """
-    sx, sy = src.x, src.y
-    ex, ey = entry_port.x, entry_port.y
-    entry_delta = delta if entry_side is PortSide.LEFT else -delta
-    descent_x += (
-        (1.0 if entry_side is PortSide.RIGHT else -1.0)
-        * ctx.offset_step
-        * _outward_loop_inner_lanes(
-            ctx,
-            edge.target,
-            set(gather_member_edges(ctx.graph, edge)[1]),
-            channel_y < ey,
-        )
-    )
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    tgt_off = _get_offset(ctx, edge.target, edge.line_id)
-    if source_leads_down:
-        centerline = [
-            (corner_x + src_off + delta, sy),
-            (corner_x + src_off + delta, channel_y),
-            (descent_x, channel_y),
-            (descent_x, ey + tgt_off + entry_delta),
-            (ex, ey + tgt_off + entry_delta),
-        ]
-    elif lead_under is not None:
-        lx, uy = lead_under
-        centerline = [
-            (sx, sy + src_off - delta),
-            (lx, sy + src_off - delta),
-            (lx, uy),
-            (corner_x, uy),
-            (corner_x, channel_y),
-            (descent_x, channel_y),
-            (descent_x, ey + tgt_off + entry_delta),
-            (ex, ey + tgt_off + entry_delta),
-        ]
-    else:
-        centerline = [
-            (sx, sy + src_off + delta),
-            (corner_x, sy + src_off + delta),
-            (corner_x, channel_y),
-            (descent_x, channel_y),
-            (descent_x, ey + tgt_off + entry_delta),
-            (ex, ey + tgt_off + entry_delta),
-        ]
-    route = route_along(
-        edge,
-        [(edge, edge.line_id, -delta)],
-        centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(
-            ctx, edge, pos_n, ((corner_x, sy), (corner_x, channel_y))
-        ),
-        normalize_exempt=normalize_exempt,
-    )
-    assert route is not None  # the lone member is always in its own bundle
-    return route
-
-
-@dataclass(frozen=True, slots=True)
-class _EntryWrapGeometry:
-    pos_n: int
-    delta: float
-    corner_x: float
-    channel_y: float
-    descent_x: float
-    seam: _SourceSeam
-
-
-def _entry_wrap_record(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    src: Station,
-    *,
-    pos_n: int,
-    delta: float,
-    corner_x: float,
-    channel_y: float,
-    descent_x: float,
-) -> _EntryWrapGeometry:
-    """Complete an entry-wrap record from the channels its leaf resolved.
-
-    The loop leaves the source horizontally at the line's own station lateral
-    and turns into the corner column, so ``launch_coordinate`` is the source X.
-    ``corner_x`` places the bundle's centreline; the member draws its turn one
-    stagger off that on the turn leg's normal, which is the column
-    ``axis_coordinate`` names.
-    """
-    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    try:
-        turn_direction = _leg_direction(
-            (src.x, src.y + src_off + delta), (src.x, channel_y)
-        )
-    except ExitTurnInvariantError as e:
-        raise ExitTurnInvariantError(
-            f"{e} [entry-wrap drop for source {edge.source!r} line {edge.line_id!r}]"
-        ) from e
-    run_direction = segment_direction((src.x, src.y), (corner_x, src.y))
-    if run_direction is None:
-        # The corner sits on the source's own column, so there is no lead-out
-        # run before the turn: the branch drops straight down the junction
-        # column.  A centreline that never turns states only the drop it opens
-        # on (the coincident-column bottom-exit seam does the same).
-        seam = _SourceSeam(turn_direction, None, None, None)
-    else:
-        seam = _SourceSeam(
-            run_direction,
-            turn_direction,
-            src.x,
-            corner_x - delta * right_normal_axis_sign(turn_direction),
-        )
-    return _EntryWrapGeometry(pos_n, delta, corner_x, channel_y, descent_x, seam)
-
-
-def _left_entry_wrap_geometry(facts: _InterFacts) -> _EntryWrapGeometry:
-    """Resolve the seam shared by left-entry-wrap planning and emission.
-
-    See :func:`_route_left_entry_wrap` for the shape this describes.
-    """
-    ctx, edge, src, tgt = facts.ctx, facts.edge, facts.src, facts.tgt
-    i, n = facts.i, facts.n
-    sy, ty = src.y, tgt.y
-    dy = ty - sy
-    # Lead-out and LEFT-entry lead-in both run rightward, so port-offset stacking
-    # fixes the concentric order regardless of riser direction; force the DOWN
-    # (rightward-run) stagger so the body nests into both baked endpoints. ``dy``
-    # only picks the channel Y below.
-    fan, pos_n, delta, corner_x = _wrap_fan_geometry(ctx, edge, src, i, n, Direction.D)
-
-    # Horizontal channel Y in the inter-row gap.  A fanned wrap traverses the
-    # junction's shared corridor band so it coincides with the fan's other
-    # inter-row-gap branches; an un-fanned wrap centres its own run via
-    # ``inter_row_channel_y``, which clamps the per-line stagger inside the
-    # clearance band (a narrow gap must not let the run graze the source box) --
-    # the builder re-adds ``delta`` on the leftward traverse, so pre-subtract it
-    # here to land on the clamped Y.
-    corridor = ctx.fan_corridors.get(edge.source)
-    solo_band = False
-    if fan is not None and corridor is not None and corridor.band_y is not None:
-        hy = corridor.band_y
-        solo_band = not _fan_shares_inter_row_channel(ctx, edge)
-    elif fan is not None and _fan_shares_inter_row_channel(ctx, edge):
-        # A fanned wrap with no shared corridor band but sibling branches
-        # co-travelling this inter-row gap shares the channel with them.  Seat it
-        # on the same band centre the top-entry siblings use -- the unclamped gap
-        # centre, lifted so the fan bundle clears the source section's bottom
-        # edge (mirroring the top-entry's n>1 lift).  The builder re-adds
-        # ``delta`` on the traverse, giving the concentric ``band + delta``
-        # stagger the top-entry taper produces, so the two run one OFFSET_STEP
-        # apart rather than a frame offset apart.  Clamping into the (often
-        # degenerate) band would instead collapse the shared channel.
-        hy = inter_row_channel_y(
-            ctx.graph,
-            src,
-            tgt,
-            sy,
-            ty,
-            dy,
-            ctx.curve_radius,
-            reserved=ctx.reserved_bands.rows,
-        )
-        src_sec = resolve_section(ctx.graph, src)
-        if src_sec is not None:
-            src_bottom = src_sec.bbox_y + src_sec.bbox_h
-            hy = held_in_reserved_band(
-                max(
-                    hy,
-                    src_bottom
-                    + inter_row_edge_clearance()
-                    + (pos_n - 1) * ctx.offset_step,
-                ),
-                ctx.reserved_bands.rows.at(src_sec.grid_row + 1),
-            )
-    else:
-        channel_y = inter_row_channel_y(
-            ctx.graph,
-            src,
-            tgt,
-            sy,
-            ty,
-            dy,
-            ctx.curve_radius,
-            delta,
-            reserved=ctx.reserved_bands.rows,
-        )
-        claimed_band = ctx.reserved_bands.claimed_row_band(
-            edge.source, edge.target, edge.line_id
-        )
-        if claimed_band is not None:
-            channel_y = claimed_band.hold(channel_y)
-        hy = channel_y - delta + _fan_lane_in_shared_channel(facts)
-
-    # V2 descent channel centre, left of the target section.
-    vx = _left_entry_descent_x(ctx, tgt.x, pos_n)
-    # When this wrap shares a junction fan with a corridor feeder descending
-    # the same target column, anchor the descent channel to the column's LEFT
-    # edge so the spine and the corridor overlay as one bundle instead of smearing.
-    if fan is not None and _fan_has_corridor_sibling(edge.source, ctx):
-        tgt_col = facts.tgt_col
-        if tgt_col is not None:
-            shared_vx = _fan_left_entry_descent_x(ctx, tgt_col, pos_n, 0.0)
-            if shared_vx is not None:
-                vx = shared_vx
-    # The band holds a lane for every fan slot.  A branch alone in it has no
-    # fan-mate to nest beside, so its run takes the lane farthest from the
-    # source row: the lines crossing its descent higher in the gap then cross
-    # its straight leg, clear of its corner.
-    if solo_band:
-        hy += (pos_n - 1) * ctx.offset_step / 2
-        hy -= _entry_wrap_run_displacement(delta, corner_x, vx)
-
-    return _entry_wrap_record(
-        ctx,
-        edge,
-        src,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=hy,
-        descent_x=vx,
-    )
-
-
-def _emit_left_entry_wrap(
-    edge: Edge,
-    src: Station,
-    entry: Station,
-    ctx: _RoutingCtx,
-    geometry: _EntryWrapGeometry,
-) -> RoutedPath:
-    """Draw one resolved LEFT-entry wrap loop and declare its two channels."""
-    route = _route_entry_wrap(
-        edge,
-        src,
-        entry,
-        ctx,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=geometry.corner_x,
-        channel_y=geometry.channel_y,
-        descent_x=geometry.descent_x,
-        entry_side=PortSide.LEFT,
-    )
-    _declare_channel(
-        route,
-        ctx,
-        geometry.descent_x,
-        vertical_direction(entry.y - geometry.channel_y),
-    )
-    _declare_channel(
-        route,
-        ctx,
-        geometry.corner_x,
-        vertical_direction(geometry.channel_y - src.y),
-    )
-    return route
-
-
-def _route_left_entry_wrap(f: _InterFacts) -> RoutedPath:
-    """Route to a LEFT entry port by wrapping around the left side.
-
-    When the source is to the RIGHT of a LEFT entry port AND the sections
-    are stacked vertically (so the standard L-shape would cut horizontally
-    through the target section's interior to reach the left-side entry),
-    drop straight down from the source, run leftward in the inter-row gap
-    past the target section's left edge, then drop down and into the LEFT
-    entry port::
-
-        (sx,sy) -> (sx, hy) -> (vx, hy) -> (vx, ty) -> (tx, ty)
-
-    This mirrors :func:`_route_right_entry_wrap` and avoids the
-    "cut through intervening section" anti-pattern.
-
-    Built via :func:`route_along` from the bundle's centreline: the loop is
-    described once at the bundle centre, this line sits ``delta`` off it, and
-    its siblings sit at their own ranks against the same centreline, so
-    :func:`build_concentric_bundle` nests every corner concentrically and the
-    R-D-L-D-R loop cannot flip.
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    geometry = _left_entry_wrap_geometry(f)
-    return _emit_left_entry_wrap(edge, src, tgt, ctx, geometry)
-
-
-@dataclass(frozen=True, slots=True)
-class _PerpExitFarSideWrapLoop:
-    """The loop a trailing perp exit draws to a far-side side entry.
-
-    ``seam`` is the drop down the exit column and the inter-row channel it
-    turns onto.
-    """
-
-    entry_side: PortSide
-    pos_n: int
-    delta: float
-    corner_x: float
-    channel_y: float
-    descent_x: float
-    seam: _SourceSeam
-
-
-def perp_exit_farside_entry_wrap_geometry(f: _InterFacts) -> _PerpExitFarSideWrapLoop:
-    """Resolve the loop shared by far-side perp-exit planning and emission."""
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    entry_side = f.entry_side
-    assert entry_side in (PortSide.LEFT, PortSide.RIGHT)
-    sy, ty = src.y, tgt.y
-    dy = ty - sy
-    _fan, pos_n, delta, _corner_x = _wrap_fan_geometry(
-        ctx, edge, src, f.i, f.n, vertical_direction(dy)
-    )
-    # The perp exit leaves along the flow, so the source-side corner sits on the
-    # exit column rather than a lead-out right of the source box.
-    corner_x = src.x
-    hy = inter_row_channel_y(
-        ctx.graph,
-        src,
-        tgt,
-        sy,
-        ty,
-        dy,
-        ctx.curve_radius,
-        delta,
-        reserved=ctx.reserved_bands.rows,
-    )
-    hy -= delta
-    # The channel leaves the source's trailing edge, so hold it a clear band off
-    # that edge (a multi-row midpoint can land closer than the inter-row edge
-    # clearance), then keep both vertical legs long enough for the corner curves.
-    drop_sign = 1.0 if dy >= 0 else -1.0
-    hy = sy + drop_sign * max((hy - sy) * drop_sign, inter_row_edge_clearance())
-    lo, hi = (sy, ty) if dy >= 0 else (ty, sy)
-    hy = min(max(hy, lo + ctx.curve_radius), hi - ctx.curve_radius)
-    if entry_side is PortSide.LEFT:
-        vx = _left_entry_descent_x(ctx, tgt.x, pos_n)
-    else:
-        vx = _right_entry_descent_x(ctx, tgt.x, pos_n)
-    return _PerpExitFarSideWrapLoop(
-        entry_side,
-        pos_n,
-        delta,
-        corner_x,
-        hy,
-        vx,
-        _SourceSeam(
-            Direction.D if dy > 0 else Direction.U,
-            Direction.R if vx > corner_x else Direction.L,
-            sy,
-            hy,
-        ),
-    )
-
-
-def _route_perp_exit_farside_entry_wrap(f: _InterFacts) -> RoutedPath | None:
-    """Wrap a trailing perp (BOTTOM/TOP) exit into a far-side LEFT/RIGHT entry.
-
-    Mirrors :func:`_route_left_entry_wrap` / :func:`_route_right_entry_wrap` but
-    leaves the source straight along the flow (``source_leads_down``): the perp
-    exit sits on the section's trailing edge, so the loop opens with the vertical
-    drop down the exit column into the inter-row gap, then wraps across to a
-    channel clear of the target box and approaches the port horizontally from its
-    own outward side.
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    geometry = perp_exit_farside_entry_wrap_geometry(f)
-    route = _route_entry_wrap(
-        edge,
-        src,
-        tgt,
-        ctx,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=geometry.corner_x,
-        channel_y=geometry.channel_y,
-        descent_x=geometry.descent_x,
-        entry_side=geometry.entry_side,
-        source_leads_down=True,
-    )
-    _declare_channel(
-        route,
-        ctx,
-        geometry.descent_x,
-        Direction.D if tgt.y > geometry.channel_y else Direction.U,
-    )
-    return route
-
-
-def _has_bypass_sibling_to_same_entry(
-    edge: Edge,
-    entry_port: Station,
-    ctx: _RoutingCtx,
-) -> bool:
-    """Detect whether a sibling merge trunk's bypass shares the V_up gap.
-
-    Mirrors :func:`_has_around_section_sibling` (which lives on the
-    trunk side and answers "is there an around-route sharing my gap?").
-    Used by :func:`_route_around_section_below` to decide whether the
-    V_up channel shares its gap with a bypass bundle (in which case
-    the around-route is bundle index 1 in the symmetric layout) or
-    has the gap to itself (bundle index 0 of 1).
-    """
-    if entry_port is None:
-        return False
-    ep_id = entry_port.id
-    # Walk back from the entry port through the merge-junction graph
-    # to find the merge junction this entry_port serves.
-    for mj_id, mapped_ep in ctx.merge.entry_port_for.items():
-        if mapped_ep != ep_id:
-            continue
-        # mj_id is a merge junction whose entry_port is ours.  Check
-        # whether the trunk source feeding it routes via bypass.
-        trunk_src = ctx.merge.trunk_source.get(mj_id)
-        if trunk_src is None or trunk_src == edge.source:
-            continue
-        return True
-    return False
-
-
-def _corridor_descent_x(
-    ctx: _RoutingCtx, ep_col: int, ep_row: int, delta: float
-) -> float | None:
+def _corridor_descent_x(ctx: _RoutingCtx, ep_col: int, ep_row: int) -> float | None:
     """X of the inter-column channel just LEFT of the target column.
 
     The corridor descends the clear gap between ``ep_col - 1`` and
@@ -8009,58 +6356,13 @@ def _corridor_descent_x(
     gap_left, gap_right = column_gap_edges(ctx.graph, ep_col - 1, ep_col, row=ep_row)
     if gap_right <= gap_left:
         return None
-    # +delta (not -delta): the L->D corner into this channel is concentric
-    # only when vx + r is constant across the bundle.  r_inner shrinks for
-    # the +delta (rightmost) line, so that line must sit at the LARGER vx;
-    # the opposite sign delaminates the descent corner.
     return centre_inter_column_channel(
         ctx.graph,
         ep_col - 1,
         ep_col,
         row=ep_row,
-        offset=delta,
         reserved=ctx.reserved_bands.columns,
     )
-
-
-def _fan_left_entry_descent_x(
-    ctx: _RoutingCtx, tgt_col: int, n_outer: int, delta: float
-) -> float | None:
-    """Shared descent-channel X for a junction fan's LEFT-entry targets.
-
-    When one junction fans the same lines to two LEFT-entry sections
-    stacked in the same column - one reached by :func:`_route_left_entry_wrap`
-    (the spine), the other by :func:`_route_inter_row_gap_corridor` (the QC
-    feed) - both bundles must descend the SAME vertical channel so they
-    overlay as one clean bundle rather than smearing a few px apart.
-
-    Anchor the channel to the column's LEFT edge (the leftmost section left
-    edge across all rows of *tgt_col*) so both handlers, whose individual
-    targets sit at slightly different x, agree on one channel.  The
-    per-line ``delta`` stagger is preserved.  Returns ``None`` when the
-    column has no measurable left edge.
-    """
-    if not _sections_in_col(ctx.graph, tgt_col):
-        return None
-    return _left_entry_descent_x(ctx, col_left_edge(ctx.graph, tgt_col), n_outer, delta)
-
-
-def _fan_has_corridor_sibling(junction_id: str, ctx: _RoutingCtx) -> bool:
-    """True if *junction_id* fans an edge routed via the inter-row-gap corridor.
-
-    Used so a sibling :func:`_route_left_entry_wrap` spine aligns its descent
-    channel with the corridor feeder's.  A corridor feeder is a
-    downward cross-row edge into a LEFT-entry section (merge junction or
-    direct port) for which :func:`_corridor_is_viable` holds.
-    """
-    graph = ctx.graph
-    for edge in graph.edges_from(junction_id):
-        tgt = graph.station_for_edge_target(edge)
-        ep_id = ctx.merge.entry_port_for.get(edge.target)
-        ep = graph.stations.get(ep_id) if ep_id else tgt
-        if ep is not None and _corridor_is_viable(ctx, graph.stations[junction_id], ep):
-            return True
-    return False
 
 
 def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> bool:
@@ -8068,7 +6370,7 @@ def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> 
 
     Used to route a downward cross-row merge feeder through the clear
     corridor instead of the canvas-bottom loop
-    (:func:`_route_around_section_below`).  Requires:
+    (the around-section-below route).  Requires:
 
     * a LEFT entry port (the corridor descends just left of the target);
     * the target section sits in a row strictly *below* the source's row
@@ -8087,123 +6389,7 @@ def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> 
         return False
     if ep_row <= src_row:
         return False
-    return _corridor_descent_x(ctx, ep_col, ep_row, 0.0) is not None
-
-
-def _route_inter_row_gap_corridor(
-    edge: Edge,
-    src: Station,
-    entry_port: Station,
-    i: int,
-    n: int,
-    ctx: _RoutingCtx,
-) -> RoutedPath | None:
-    """Route a downward cross-row LEFT-entry merge feeder via the clear
-    inter-row / inter-column corridor instead of the canvas-bottom loop.
-
-    A multi-row collector fan-in feeds the left-entry ``reporting`` section
-    (row 3) from QC sources exiting on the right in rows 0 and 1.  Rather
-    than dropping to the canvas bottom (below the tall ``variant_calling``
-    row-span) and climbing back up (:func:`_route_around_section_below`),
-    descend through the corridor that genuinely exists::
-
-        (lx, sy)        -> H lead-in right of source
-        (corner_x, sy)  ; turn down
-        (corner_x, gy)  -> V down to the inter-row gap below the source row
-        (vx, gy)        -> H left in that gap to the inter-column channel
-        (vx, ey)        -> V down the channel to the entry Y
-        (ex, ey)        -> H right into the LEFT entry port
-
-    All feeders converge in the same inter-column channel (``vx``) just
-    left of the target column, so they travel down together as one bundle
-    meeting the carriage-return spine, rather than two separate loops.
-
-    The feeder is described as its centreline through the corridor with the
-    line offset by its bundle position ``delta``; build_concentric_bundle then
-    derives the concentric R->D->L->D->R corner radii, so each feeder nests
-    against its siblings in the shared channel without a hand-picked radius.
-    """
-    # The source-side first corner and the per-line stagger come from the same
-    # fan geometry as the sibling wrap (_route_left_entry_wrap), so a corridor
-    # feeder and a wrap sharing a junction fan overlay rather than smear apart.
-    fan, pos_n, delta, corner_x = _wrap_fan_geometry(
-        ctx, edge, src, i, n, vertical_direction(entry_port.y - src.y)
-    )
-
-    src_col, src_row = _resolve_section_colrow(ctx.graph, src)
-    ep_col, ep_row = _resolve_section_colrow(ctx.graph, entry_port)
-    # Guaranteed by the _corridor_is_viable check at every call site.
-    assert (
-        src_col is not None
-        and src_row is not None
-        and ep_col is not None
-        and ep_row is not None
-    )
-
-    # Inter-row gap Y just below the source row (column-restricted so a
-    # tall row-span in another column doesn't push the channel down).  Use
-    # the header-aware band so the leftward traverse clears the next row's
-    # section-header badge, not just the bbox edge.
-    gap_top = row_bottom_edge(ctx.graph, src_row, col=src_col)
-    gap_bottom = row_top_edge(ctx.graph, src_row + 1, col=src_col, default=gap_top)
-    corridor = ctx.fan_corridors.get(edge.source)
-    if fan is not None and corridor is not None and corridor.band_y is not None:
-        # Traverse the fan's one shared band so this feeder's H leg coincides
-        # with the sibling wrap's rather than smearing a few px apart.
-        gy_base = corridor.band_y
-    elif fan is not None:
-        # Fan whose junction earned no corridor (its in-column gap below does not
-        # fit the bundle): centre on the global row edges to coincide with the
-        # sibling wrap, which centres the same way.
-        wrap_top = row_bottom_edge(ctx.graph, src_row, default=gap_top)
-        wrap_bottom = row_top_edge(ctx.graph, src_row + 1, default=wrap_top)
-        gy_base = _center_inter_row_channel(
-            wrap_top, wrap_bottom, reserved=ctx.reserved_bands.rows.at(src_row + 1)
-        )
-    elif gap_bottom > gap_top:
-        gy_base = _center_inter_row_channel(
-            gap_top, gap_bottom, reserved=ctx.reserved_bands.rows.at(src_row + 1)
-        )
-    else:
-        gy_base = gap_top + inter_row_edge_clearance()
-    # Keep the channel inside the clearance band: at least
-    # inter_row_edge_clearance() below the source-row bottom and clear of the
-    # next row's header badge.  Skipped for fan feeders, which share the wrap
-    # sibling's (unclamped) band so the two bundles' H legs coincide.
-    if fan is None and gap_bottom > gap_top:
-        gy_base = held_in_reserved_band(
-            min(
-                max(gy_base, gap_top + inter_row_edge_clearance()),
-                gap_bottom - inter_row_header_clearance(),
-            ),
-            ctx.reserved_bands.rows.at(src_row + 1),
-        )
-
-    # Inter-column descent channel left of the target column.  For a fan
-    # feeder, anchor it to the target COLUMN's left edge (shared with the
-    # sibling wrap) so the two bundles descend the same channel; otherwise
-    # use the inter-column gap midpoint.
-    vx: float | None = None
-    if fan is not None and ep_col is not None:
-        vx = _fan_left_entry_descent_x(ctx, ep_col, pos_n, 0.0)
-    if vx is None:
-        vx = _corridor_descent_x(ctx, ep_col, ep_row, 0.0)
-    assert vx is not None
-
-    route = _route_entry_wrap(
-        edge,
-        src,
-        entry_port,
-        ctx,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=gy_base,
-        descent_x=vx,
-        entry_side=PortSide.LEFT,
-    )
-    _declare_channel(route, ctx, vx, vertical_direction(entry_port.y - gy_base))
-    return route
+    return _corridor_descent_x(ctx, ep_col, ep_row) is not None
 
 
 def _descent_rightward_clearable_pierce(
@@ -8232,25 +6418,15 @@ def _around_below_descent(
     i: int,
     n: int,
     channel_y: float | None,
-    *,
-    include_fan: bool = True,
 ) -> tuple[int, float, float, float, int | None]:
     """The fan size, member delta, V1 descent X and traverse Y of a loop
-    below the target row (:func:`_around_section_below_geometry`), with the
-    entry's grid column."""
+    below the target row (:func:`_below_shape`), with the entry's grid
+    column."""
     # The route shares its first corner with any sibling routes from the same
     # junction (junction_fan_info pivots all outgoing edges through one shared
     # corner; merge-branch edges are excluded, so for the merge case the fan is
     # typically absent and the edge's own bundle position is used).
-    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(
-        ctx,
-        edge,
-        src,
-        i,
-        n,
-        Direction.D,
-        include_fan=include_fan,
-    )
+    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(ctx, edge, src, i, n, Direction.D)
 
     # Bypass Y below all sections in the column range so the route
     # clears every intervening section (cross_row=True).
@@ -8301,549 +6477,13 @@ def _below_shape(
     return CorridorShape.BELOW
 
 
-def _around_section_below_geometry(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    src: Station,
-    entry_port: Station,
-    i: int,
-    n: int,
-    channel_y: float | None = None,
-    *,
-    include_fan: bool = True,
-) -> _EntryWrapGeometry:
-    """Resolve the seam shared by around-below planning and emission.
-
-    See :func:`_route_around_section_below` for the shape this describes and
-    for what *channel_y* overrides.
-    """
-    sy = src.y
-    ex = entry_port.x
-    pos_n, delta, corner_x, by, ep_col = _around_below_descent(
-        ctx, edge, src, entry_port, i, n, channel_y, include_fan=include_fan
-    )
-
-    # Vertical V_up channel sits just left of the target section's bbox.
-    ep_section = (
-        ctx.graph.sections.get(entry_port.section_id) if entry_port.section_id else None
-    )
-    if ep_section and ep_section.bbox_w > 0:
-        section_left = ep_section.bbox_x
-    else:
-        section_left = ex
-
-    # V_up X: position the bundle centre within the inter-column gap just
-    # left of the target section, using the principled symmetric placement.
-    # When a sibling merge-trunk bypass shares this gap, we're bundle 1
-    # (rightmost); else we're the sole bundle.
-    paired_with_bypass = _has_bypass_sibling_to_same_entry(edge, entry_port, ctx)
-    if ep_col is not None and ep_col > 0:
-        gap_left, gap_right = column_gap_edges(ctx.graph, ep_col - 1, ep_col)
-        bw = bundle_width(pos_n, ctx.offset_step)
-        widths = [bw, bw] if paired_with_bypass else [bw]
-        bundle_idx = 1 if paired_with_bypass else 0
-        vx = symmetric_bundle_midpoint(gap_left, gap_right, widths, bundle_idx)
-        # Sanity floor: keep the V_up clear of the target section's left
-        # edge when the gap is too narrow for full symmetric placement.
-        vx = min(vx, _left_entry_descent_x(ctx, section_left, pos_n))
-    else:
-        # Fallback for degenerate cases without column info: anchored to the
-        # target section's left edge.
-        vx = _left_entry_descent_x(ctx, section_left, pos_n)
-
-    # The V1 channel descends from the source row to the bypass bottom.  When
-    # it would cut THROUGH a section stacked below the source (one wider than
-    # the source, so its box spans the channel), divert the bundle's channel
-    # clear of it.  A channel that merely runs near a box edge is left
-    # untouched.  The clearance steps past the box far enough to also miss any
-    # LEFT-entry wrap hugging that section's right edge (box_right +
-    # curve_radius), so a line the descent shares with such a wrap reads as a
-    # distinct corridor, not two near-parallel tracks.
-    exclude = {src.section_id} if src.section_id else set[str]()
-    if decided_shape(ctx.graph, edge, BELOW_SHAPES) is CorridorShape.BELOW_PAST_STACK:
-        clearance = (
-            SECTION_ROUTE_CLEARANCE + ctx.curve_radius + EDGE_TO_BUNDLE_CLEARANCE
-        )
-        corner_x = _clear_channel_x_in_band(
-            ctx.graph, corner_x, sy, by, clearance, exclude, bound_left=corner_x
-        )
-
-    if channel_y is not None:
-        # ``by`` holds the level the branch feeders drop onto and the gap was
-        # reserved to hold, but ``_route_entry_wrap`` reads its channel Y as the
-        # bundle centreline and draws this member ``delta`` off it.  Seat the
-        # centreline the other way so the trunk's own track lands on that level.
-        by -= _entry_wrap_run_displacement(delta, corner_x, vx)
-
-    return _entry_wrap_record(
-        ctx,
-        edge,
-        src,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=by,
-        descent_x=vx,
-    )
-
-
-def _route_around_section_below(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    entry_port: Station,
-    i: int,
-    n: int,
-    ctx: _RoutingCtx,
-    channel_y: float | None = None,
-) -> RoutedPath | None:
-    """Route to a LEFT entry port by going AROUND BELOW the target section.
-
-    Used when a standard L-shape or :func:`_route_left_entry_wrap` would
-    have its horizontal segment cross an intervening section's bbox.
-    Routes via 4 corners in a clockwise R-D-L-U-R loop that descends
-    past the target row's bottom, runs leftward under everything, rises
-    in the inter-section gap to the entry Y, and enters the LEFT port
-    from below::
-
-        (lx, sy) -> (cx, sy)          ; H lead-in right
-        (cx, sy) -> (cx, by)          ; V down past target row's bottom
-        (cx, by) -> (vx, by)          ; H left past target's left edge
-        (vx, by) -> (vx, ey)          ; V up to entry Y
-        (vx, ey) -> (ex, ey)          ; H right into LEFT entry port
-
-    All four corners are clockwise (R->D, D->L, L->U, U->R), so the
-    outer line of the bundle stays on the OUTSIDE of every turn and
-    gets the larger radius throughout.
-
-    *tgt* is the L-shape's nominal target (the edge target, often a
-    merge junction).  *entry_port* is the actual endpoint of the route
-    (the LEFT entry port station resolved from the merge junction or
-    equal to *tgt* when the edge targets a port directly).
-
-    *channel_y* overrides the leftward traverse Y.  A merge trunk reaching a
-    leftmost target passes its ``bypass_bottom_y`` channel (the inter-row gap
-    its converging branches drop onto) so the trunk runs left at that shared Y
-    and descends on the target's far side, rather than diving to the canvas
-    bottom where the branches could not meet it.
-    """
-    del tgt
-    geometry = _around_section_below_geometry(
-        ctx, edge, src, entry_port, i, n, channel_y
-    )
-    return _emit_left_entry_wrap(edge, src, entry_port, ctx, geometry)
-
-
-def _wrap_lane_coordinates(
-    members: Sequence[_Member], centre: float, run: Direction
-) -> list[tuple[tuple[str, str, str], float]]:
-    """Each bundle lane's own coordinate on a leg travelling *run*."""
-    sign = right_normal_axis_sign(run)
-    return [
-        ((member.source, member.target, line_id), centre + offset * sign)
-        for member, line_id, offset in members
-    ]
-
-
-@dataclass(frozen=True, slots=True)
-class _OverTopGeometry:
-    lead_x: float
-    channel_y: float
-    descent_x: float
-    source_y: float
-    entry_y: float
-    seam: _SourceSeam
-
-
-def _right_entry_over_top_geometry(
-    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
-) -> _OverTopGeometry:
-    """Resolve the seam shared by over-top planning and emission.
-
-    See :func:`_route_right_entry_over_top` for the loop this describes.  The
-    source-side horizontal sits on ``src_center`` and the entry-side one on
-    ``tgt_center``, the lanes the port seated the looping lines on; this line's
-    own rank against the centreline is what puts its rise one stagger off
-    ``lead_x``.
-    """
-    graph = ctx.graph
-    members, src_center, tgt_center = gather_bundle(ctx, edge)
-
-    sx, sy = src.x, src.y
-    ex, ey = tgt.x, tgt.y
-    ep_section = graph.sections.get(tgt.section_id) if tgt.section_id else None
-    section_right = (
-        ep_section.bbox_x + ep_section.bbox_w
-        if ep_section and ep_section.bbox_w > 0
-        else ex
-    )
-    # The horizontal runs over the target section's own top, so the channel
-    # clears the section's header badge (it protrudes SECTION_HEADER_PROTRUSION
-    # above bbox_y), not merely the box edge.
-    section_top = ep_section.bbox_y if ep_section else min(sy, ey)
-    channel_y = section_top - inter_row_header_clearance() - ctx.curve_radius
-    mid_sy = sy + src_center
-    offset = next(off for _member, line_id, off in members if line_id == edge.line_id)
-    lead_x = sx + ctx.curve_radius + ctx.offset_step
-    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if fan is not None and turns_at_fan_corner(ctx.graph, edge, Direction.R):
-        rise = _leg_direction((sx, mid_sy), (sx, channel_y))
-        lead_x = (
-            _fan_corner_x(ctx, src, fan[1], Direction.R)
-            + l_shape_stagger(*fan, rise, ctx.offset_step)
-            - offset * right_normal_axis_sign(rise)
-        )
-    descent_x = (
-        section_right + ctx.curve_radius + ctx.offset_step + SECTION_ROUTE_CLEARANCE
-    )
-    lines = {line_id for _member, line_id, _off in members}
-    if set(_looping_lanes(ctx, tgt.id)) - lines:
-        descent_x = _right_entry_descent_x(
-            ctx, section_right, len(members)
-        ) + ctx.offset_step * _outward_loop_inner_lanes(ctx, tgt.id, lines, True)
-
-    # Keep the over-top channel below the bottom of any upstream section its
-    # horizontal span crosses: channel_y derives from the target's own top and
-    # would otherwise sit inside a taller row-mate above the span whose bottom
-    # edge dips into the band.
-    exclude = frozenset(
-        sid for sid in (src.section_id, tgt.section_id) if sid is not None
-    )
-    crossed_bottom = lowest_section_bottom_crossing_span(
-        graph,
-        min(lead_x, descent_x),
-        max(lead_x, descent_x),
-        above_y=section_top,
-        exclude=exclude,
-    )
-    if crossed_bottom is not None:
-        fan_reach = (len(members) - 1) * ctx.offset_step
-        channel_y = max(
-            channel_y, crossed_bottom + inter_row_edge_clearance() + fan_reach
-        )
-
-    turn_direction = _leg_direction((lead_x, mid_sy), (lead_x, channel_y))
-    # Both channels are placed from the grid edges to hand, which under-states
-    # what their own corridors' reservations charge them; travel each bundle onto
-    # the band its claims realise so the loop stands where the pre-freeze seating
-    # would put it rather than being moved off an axis the plan has stated.
-    # The loop's own descent shares that corridor, and the two verticals are
-    # joined by the traverse whose ends they turn on, so the rise may only take
-    # the travel that leaves both corners their full radius on the side it
-    # already stands: a corridor and a descent that share no such coordinate
-    # leave the rise where it stands.
-    runway = 2 * ctx.curve_radius
-    clear_of_descent = (
-        ReservedBand(descent_x + runway, inf)
-        if lead_x > descent_x
-        else ReservedBand(-inf, descent_x - runway)
-    )
-    lead_x += seat_bundle_in_corridor_clearance(
-        graph,
-        axis=0,
-        section_ids=section_ids_of_stations(graph, src, tgt),
-        lanes=[
-            lane
-            for _key, lane in _wrap_lane_coordinates(members, lead_x, turn_direction)
-        ],
-        run_start=min(mid_sy, channel_y),
-        run_end=max(mid_sy, channel_y),
-        clear_of=clear_of_descent,
-    )
-    lead_x += seat_bundle_in_claimed_bands(
-        ctx.reserved_bands,
-        _wrap_lane_coordinates(members, lead_x, turn_direction),
-        rank=1,
-    )
-    channel_y += seat_bundle_in_claimed_bands(
-        ctx.reserved_bands,
-        _wrap_lane_coordinates(members, channel_y, Direction.R),
-        rank=2,
-    )
-    return _OverTopGeometry(
-        lead_x,
-        channel_y,
-        descent_x,
-        mid_sy,
-        ey + tgt_center,
-        _SourceSeam(
-            _leg_direction((sx, mid_sy), (lead_x, mid_sy)),
-            turn_direction,
-            sx,
-            lead_x + offset * right_normal_axis_sign(turn_direction),
-        ),
-    )
-
-
-def _route_right_entry_over_top(
-    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Loop a same-row left source over the top of a TB section's RIGHT port.
-
-    The source sits at (nearly) the port's own Y, so a straight or under-the-box
-    channel would cut the interior.  The bundle instead rises over the section's
-    top edge, runs right past its right edge, and descends into the RIGHT port
-    from the port's own outward side.  Approaching a right-side port from the
-    left is a U-turn, which transposes the bundle end-to-end; the descent into
-    the section therefore reverses the lines, matched by the section's reversed
-    internal order (decided from the arrival bundle by the lane plan,
-    :func:`~nf_metro.layout.lane_plan.build_lane_plan`).
-
-    Built via :func:`build_concentric_bundle` from the bundle's centreline, so
-    the loop cannot flip and every corner is concentric by construction.
-    """
-    members, _src_center, _tgt_center = gather_bundle(ctx, edge)
-    geometry = _right_entry_over_top_geometry(ctx, edge, src, tgt)
-    centerline = [
-        (src.x, geometry.source_y),
-        (geometry.lead_x, geometry.source_y),
-        (geometry.lead_x, geometry.channel_y),
-        (geometry.descent_x, geometry.channel_y),
-        (geometry.descent_x, geometry.entry_y),
-        (tgt.x, geometry.entry_y),
-    ]
-    route = route_along(edge, members, centerline, base_radius=ctx.curve_radius)
-    _declare_channel(
-        route,
-        ctx,
-        geometry.descent_x,
-        vertical_direction(geometry.entry_y - geometry.channel_y),
-    )
-    return route
-
-
-def _leadout_self_meets_sibling_descent(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    corner_x: float,
-    y_lo: float,
-    y_hi: float,
-    gap_right: float,
-) -> bool:
-    """Whether a same-line descent already sits in this wrap's lead-out band.
-
-    The wrap turns down at ``corner_x`` into the gap between the source column
-    and the next.  A descent of the SAME line from a DIFFERENT source, already
-    routed down that same gap (``corner_x <= x <= gap_right``) across the drop's
-    Y span, would render as one merged corner with this lead-out.  When one is
-    there the caller carries the horizontal on and turns down clear to its right.
-
-    The wrap answers this from published channel claims alone. Its turn axis is
-    a coordinate its own plan states, and a fact read off the routes built so
-    far would make that coordinate depend on emission order. The claims are
-    selected by canonical edge rank, so they say the same thing in either pass.
-    """
-    lo, hi = (y_lo, y_hi) if y_lo <= y_hi else (y_hi, y_lo)
-    if ctx.convergences is None:
-        return False
-    for claim in ctx.convergences.prior_channel_claims_for_edge(edge):
-        if claim.line_id != edge.line_id or claim.owner_source == edge.source:
-            continue
-        if not (corner_x - COORD_TOLERANCE <= claim.x <= gap_right + COORD_TOLERANCE):
-            continue
-        if min(hi, claim.y_hi) - max(lo, claim.y_lo) > COORD_TOLERANCE:
-            return True
-    return False
-
-
-@dataclass(frozen=True, slots=True)
-class _RightEntryWrapGeometry:
-    """A cross-row RIGHT-entry wrap's channels, and which shape draws them.
-
-    ``drop_in`` names the straight descent down the corridor right of the target
-    column, which the wrap collapses to when that corridor is clear; the staged
-    wrap through the inter-row channel is the general case.  Both open on the
-    same lead-out and differ only in the Y their source-side descent runs to,
-    which is what ``wrap`` carries.
-    """
-
-    wrap: _EntryWrapGeometry
-    drop_in: bool
-
-
-def _right_entry_wrap_geometry(f: _InterFacts) -> _RightEntryWrapGeometry:
-    """Resolve the seam shared by cross-row RIGHT-entry-wrap planning and emission.
-
-    See :func:`_route_right_entry_wrap` for the shapes this describes.  Only
-    valid for the cross-row case -- a same-row source loops over the top instead
-    (:func:`_right_entry_over_top_geometry`).
-    """
-    ctx, edge, src, tgt = f.ctx, f.edge, f.src, f.tgt
-    src_col, src_row, tgt_col, tgt_row = f.src_col, f.src_row, f.tgt_col, f.tgt_row
-    assert src_col is not None and tgt_col is not None and tgt_row is not None
-    vertical = vertical_direction(f.dy)
-
-    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(
-        ctx, edge, src, f.i, f.n, vertical
-    )
-
-    # V2 descent channel centre, just past the entry port in the gap to the
-    # right of the target column.
-    vx = _right_entry_descent_x(ctx, f.tx, pos_n)
-
-    # Horizontal channel Y centre, below the source row's sections, seated in
-    # the clearance its own corridor owes over the stretch it traverses.
-    hy = seat_run_in_corridor_clearance(
-        ctx.graph,
-        axis=1,
-        section_ids=section_ids_of_stations(ctx.graph, src, tgt),
-        coordinate=bypass_bottom_y(
-            ctx.graph, src_col, tgt_col, bypass_clearance(), src_row=src_row
-        ),
-        run_start=min(corner_x, vx),
-        run_end=max(corner_x, vx),
-    )
-    # That seat measures the corridor over the run's own endpoint sections,
-    # which under-states a boundary the reservation charges over a wider span;
-    # where the claim has realised its band, it is the one the closing guard
-    # reads, and a frozen traverse has no later pass to move it back inside.
-    hy += seat_bundle_in_claimed_bands(
-        ctx.reserved_bands,
-        [
-            (
-                (edge.source, edge.target, edge.line_id),
-                hy + _entry_wrap_run_displacement(delta, corner_x, vx),
-            )
-        ],
-        rank=2,
-    )
-
-    # A same-line descent from another source already in the lead-out gap would
-    # merge with a source-hugging turn-down into one corner.  Carry the
-    # horizontal on and turn down clear to its right (bounded at the target row
-    # so the drop misses the descent but never reaches a right-column section).
-    _gap_left, gap_right = column_gap_edges(
-        ctx.graph, src_col, src_col + 1, row=tgt_row
-    )
-    if _leadout_self_meets_sibling_descent(ctx, edge, corner_x, f.sy, hy, gap_right):
-        corner_x = max(corner_x, gap_right - ctx.curve_radius - ctx.offset_step)
-
-    drop_in = (
-        decided_shape(ctx.graph, edge, _RIGHT_ENTRY_WRAP_SHAPES)
-        is CorridorShape.DROP_IN
-    )
-    if drop_in:
-        corner_x = vx
-        # The descent runs straight to the entry lateral, so that -- not the
-        # staging channel -- is the Y the opening turn heads for.
-        hy = tgt.y + _get_offset(ctx, edge.target, edge.line_id) - delta
-    return _RightEntryWrapGeometry(
-        _entry_wrap_record(
-            ctx,
-            edge,
-            src,
-            pos_n=pos_n,
-            delta=delta,
-            corner_x=corner_x,
-            channel_y=hy,
-            descent_x=vx,
-        ),
-        drop_in,
-    )
-
-
-_RIGHT_ENTRY_WRAP_SHAPES = frozenset({CorridorShape.DROP_IN, CorridorShape.STAGED_WRAP})
-
-
-def loops_round_right_entry(f: _InterFacts) -> bool:
-    """Whether *f* is a RIGHT entry fed from the left whose source is not a
-    resolved cross-row one, which routing loops round its target section: the
-    channel beside the source would cut the target's interior."""
-    return corridor_path(
-        f.graph, f.edge
-    ).family is RouteFamilyId.RIGHT_ENTRY_WRAP and not (
-        f.cross_row and f.src_col is not None and f.tgt_col is not None
-    )
-
-
-def draws_over_top_loop(f: _InterFacts) -> bool:
-    """Whether routing draws *f* as a loop over the top of its target section:
-    a loop round a RIGHT entry (:func:`loops_round_right_entry`) the approach
-    record does not send round below.  The exit-turn planner reads this same
-    classification.
-    """
-    return loops_round_right_entry(f) and _recorded_side(f.graph, f.edge) != "below"
-
-
-def _route_right_entry_wrap(f: _InterFacts) -> RoutedPath:
-    """Route to a RIGHT entry port by wrapping around the right side.
-
-    When the source is to the LEFT of a RIGHT entry port, the standard
-    L-shape would cut horizontally through the target section.  Instead,
-    drop into the inter-row gap, run horizontally past the target
-    section's right edge, then drop into the RIGHT entry port::
-
-        (sx,sy) -> (lx, sy) -> (lx, hy) -> (vx, hy) -> (vx, ty) -> (tx, ty)
-
-    For cross-row cases, the horizontal channel runs just below the
-    source row's sections (bypass style) so the line stays high and
-    only drops down when it reaches the target column.
-
-    This avoids crossing through intervening sections.
-
-    Cross-row sources route via :func:`route_along` from the bundle's
-    centreline: the R-D-R-D-L loop is described once at the bundle centre, this
-    line sits ``delta`` off it, and :func:`build_concentric_bundle` nests every
-    corner concentrically so the loop cannot flip.  Same-row sources delegate to
-    :func:`_route_right_entry_over_top` (also a centreline build), or to
-    :func:`_route_right_entry_around_below` where the approach record sends
-    the connector round below (:func:`draws_over_top_loop`).
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    if draws_over_top_loop(f):
-        over_top = _route_right_entry_over_top(edge, src, tgt, ctx)
-        assert over_top is not None  # edge is always among its own bundle members
-        return over_top
-    if loops_round_right_entry(f):
-        return _route_right_entry_around_below(f)
-
-    geometry = _right_entry_wrap_geometry(f)
-    seam = geometry.wrap
-    if geometry.drop_in:
-        return _route_right_entry_drop_in(
-            edge,
-            src,
-            tgt,
-            ctx,
-            pos_n=seam.pos_n,
-            delta=seam.delta,
-            corner_x=seam.descent_x,
-        )
-
-    tgt_col, tgt_row = f.tgt_col, f.tgt_row
-    assert tgt_col is not None
-    route = _route_entry_wrap(
-        edge,
-        src,
-        tgt,
-        ctx,
-        pos_n=seam.pos_n,
-        delta=seam.delta,
-        corner_x=seam.corner_x,
-        channel_y=seam.channel_y,
-        descent_x=seam.descent_x,
-        entry_side=PortSide.RIGHT,
-    )
-    route.seats_in_gap = True
-    route.declare_gap_slot(
-        lo_col=tgt_col,
-        hi_col=tgt_col + 1,
-        row=tgt_row,
-        direction=vertical_direction(f.ty - seam.channel_y),
-        slot_index=0,
-        n_slots=1,
-    )
-    return route
-
-
 def _gap_above_channel_y(ctx: _RoutingCtx, tgt_row: int) -> float:
     """Y of the traverse a route runs in the band ABOVE *tgt_row*.
 
     Below another row the traverse centres in the inter-row gap.  The topmost
     row has no gap above it, only canvas headroom, which the canvas grows to
     fit once everything is drawn (``_canvas_placement``); there the traverse
-    runs clear of every header badge in the row by the same margin as
-    :func:`_right_entry_over_top_geometry`'s.
+    runs clear of every header badge in the row (:func:`gap_above_channel_y`).
     """
     return gap_above_channel_y(
         ctx.graph, tgt_row, ctx.curve_radius, ctx.reserved_bands.rows.at(tgt_row)
@@ -8950,153 +6590,6 @@ def _right_entry_gap_above_fits(f: _InterFacts) -> bool:
     return not f.h_segment_crosses_other_section(src.x, section_right, gy)
 
 
-def _build_right_entry_wrap_route(
-    f: _InterFacts,
-    channel_y_base: float,
-    normalize_exempt: bool = True,
-) -> RoutedPath:
-    """Build a wrap route into a RIGHT entry port from its outward side.
-
-    Shared body of :func:`_route_right_entry_via_gap_above` and
-    :func:`_route_right_entry_around_below`, which differ only in the
-    horizontal channel they pass.  Leads right out of the source, drops to
-    ``channel_y_base``, runs right past the target's right edge, then turns to
-    the entry Y and in to the RIGHT port from ``vx >= ex`` (its outward side),
-    never crossing the section interior.
-
-    Built via :func:`route_along` from the bundle's centreline: the loop is
-    described once at the bundle centre, this line sits ``delta`` off it, and
-    :func:`build_concentric_bundle` nests every corner concentrically so the
-    R-D-R-D-L loop cannot flip.
-    """
-    edge, src, entry_port, ctx = f.edge, f.src, f.tgt, f.ctx
-    ex = entry_port.x
-
-    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(
-        ctx, edge, src, f.i, f.n, vertical_direction(channel_y_base - src.y)
-    )
-
-    # V_down/up channel centre, just RIGHT of the target section's bbox in the
-    # gap to the right of the target column.
-    ep_section = (
-        ctx.graph.sections.get(entry_port.section_id) if entry_port.section_id else None
-    )
-    section_right = (
-        ep_section.bbox_x + ep_section.bbox_w
-        if ep_section and ep_section.bbox_w > 0
-        else ex
-    )
-    vx = _right_entry_descent_x(ctx, section_right, pos_n)
-    lead_under = _left_exit_lead_under(f, pos_n, corner_x, channel_y_base)
-
-    # R-D-R-D-L loop: down to the traverse channel, right past the target's
-    # right edge, then in to the RIGHT port from its own outward side.
-    route = _route_entry_wrap(
-        edge,
-        src,
-        entry_port,
-        ctx,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=channel_y_base,
-        descent_x=vx,
-        entry_side=PortSide.RIGHT,
-        normalize_exempt=normalize_exempt,
-        lead_under=lead_under,
-    )
-    _declare_channel(route, ctx, vx, vertical_direction(entry_port.y - channel_y_base))
-    if not normalize_exempt:
-        # Open to the gap-bundle pass: its source-side lead-in also drops
-        # through an inter-column gap, so declare that channel too or the
-        # always-on gap-channel guard flags it as unmaterialised.
-        rise_from = src.y if lead_under is None else lead_under[1]
-        _declare_channel(
-            route, ctx, corner_x, vertical_direction(channel_y_base - rise_from)
-        )
-    return route
-
-
-def _left_exit_lead_under(
-    f: _InterFacts,
-    pos_n: int,
-    corner_x: float,
-    channel_y: float,
-) -> tuple[float, float] | None:
-    """``(lx, uy)`` for a wrap leaving a LEFT exit under its own section, or ``None``.
-
-    A rightward lead-in from a LEFT exit would run back over every station the
-    line has just served, so the wrap leads out leftward, drops below the box and
-    runs right under it to the turn column, as far below the box as any channel
-    beneath a box edge runs (``inter_row_edge_clearance()``).  ``None``
-    (rightward lead-in) when the port is not a LEFT exit on its box's edge, the
-    turn column is not past the box, or a leg of the detour would cross another
-    section.
-    """
-    ctx, src, port = f.ctx, f.src, f.src_port
-    graph = f.graph
-    section = graph.sections.get(src.section_id) if src.section_id else None
-    if (
-        port is None
-        or port.side is not PortSide.LEFT
-        or section is None
-        or section.bbox_w <= 0
-        or src.x > _section_left_edge(graph, src) + COORD_TOLERANCE
-        or corner_x < _section_right_edge(graph, src)
-    ):
-        return None
-    lx = _fan_stand_off_x(ctx, src, pos_n, Direction.L)
-    uy = (
-        section.bbox_y
-        + section.bbox_h
-        + inter_row_edge_clearance()
-        + bundle_width(pos_n, ctx.offset_step) / 2
-    )
-    exclude = {section.id}
-    if (
-        f.v_segment_crosses_other_section(lx, src.y, uy, exclude)
-        or f.h_segment_crosses_other_section(lx, corner_x, uy, exclude)
-        or f.v_segment_crosses_other_section(corner_x, uy, channel_y, exclude)
-    ):
-        return None
-    return lx, uy
-
-
-def _route_right_entry_via_gap_above(f: _InterFacts) -> RoutedPath:
-    """Route to a RIGHT entry port via the inter-row gap ABOVE the target row.
-
-    Used when the source sits in a row ABOVE the target's row.  Going UNDER
-    the whole target row (:func:`_route_right_entry_around_below`) would run
-    the long rightward horizontal counter to the target row's flow.  Instead
-    run that horizontal in the clear inter-row band just above the target
-    row, then drop straight down the RIGHT side of the target column into the
-    RIGHT entry port::
-
-        (lx, sy) -> (cx, sy)        ; H lead-in right out of the source
-        (cx, sy) -> (cx, gy)        ; V down into the inter-row gap
-        (cx, gy) -> (vx, gy)        ; H right past the target's right edge
-        (vx, gy) -> (vx, ey)        ; V down to the entry Y
-        (vx, ey) -> (ex, ey)        ; H left into the RIGHT entry port
-
-    The approach to the port arrives from ``vx >= ex`` (the port's own
-    outward side), and the horizontal never crosses a section interior
-    (guaranteed by :func:`_right_entry_gap_above_is_clear` at the call site).
-    """
-    ctx, entry_port, tgt_row = f.ctx, f.tgt, f.tgt_row
-    assert tgt_row is not None
-    channel_y_base = _gap_above_channel_y(ctx, tgt_row)
-    # When two or more distinct lines converge into this one RIGHT entry port,
-    # each independently picks the same descent X just right of the target
-    # column and they overlay.  Open those to the gap-bundle pass so the
-    # same-gap descents spread into concentric slots.  A lone feeder has nothing
-    # to spread against, so it stays handler-owned (a normalize restack would
-    # only re-shape its self-contained loop).
-    converging = len({e.line_id for e in ctx.graph.edges_to(entry_port.id)}) > 1
-    return _build_right_entry_wrap_route(
-        f, channel_y_base, normalize_exempt=not converging
-    )
-
-
 def _left_entry_gap_above_is_clear(f: _InterFacts) -> bool:
     """Whether a LEFT-entry feed from above uses the band above the target
     row (:func:`_takes_gap_above`, :func:`_left_entry_gap_above_fits`)."""
@@ -9129,68 +6622,6 @@ def _left_entry_gap_above_fits(f: _InterFacts) -> bool:
     if f.v_segment_crosses_other_section(vx, gy, tgt.y):
         return False
     return not f.h_segment_crosses_other_section(vx, src.x, gy)
-
-
-def _left_entry_gap_above_geometry(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    i: int,
-    n: int,
-    tgt_row: int,
-) -> _EntryWrapGeometry:
-    """Resolve the seam shared by gap-above planning and emission.
-
-    See :func:`_route_left_entry_via_gap_above` for the shape this describes.
-    """
-    channel_y = _gap_above_channel_y(ctx, tgt_row)
-    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(ctx, edge, src, i, n, Direction.D)
-    return _entry_wrap_record(
-        ctx,
-        edge,
-        src,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=channel_y,
-        descent_x=_left_entry_descent_x(ctx, tgt.x, pos_n),
-    )
-
-
-def _route_left_entry_via_gap_above(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    i: int,
-    n: int,
-    ctx: _RoutingCtx,
-    tgt_row: int,
-) -> RoutedPath:
-    """Route to a LEFT entry port via the inter-row gap ABOVE the target row.
-
-    The mirror of :func:`_route_right_entry_via_gap_above`.  Used when the
-    source sits in a row ABOVE the target and an intervening row blocks the
-    source-adjacent wrap band: going AROUND BELOW the whole stack
-    (:func:`_route_around_section_below`) dives to the canvas bottom and runs
-    the full width back.  Instead run the long horizontal LEFTWARD in the clear
-    band abutting the target row, then drop down the LEFT side of the target
-    column into the LEFT entry port from its own outward side::
-
-        (sx, sy)        -> H lead-in right out of the source
-        (corner_x, sy)  ; turn down
-        (corner_x, gy)  -> V down into the inter-row gap above the target
-        (vx, gy)        -> H left past the target's left edge
-        (vx, ey)        -> V down to the entry Y
-        (ex, ey)        -> H right into the LEFT entry port
-
-    The R-D-L-D-R loop is the same shape as :func:`_route_left_entry_wrap`; only
-    the horizontal channel Y differs (the band above the target row rather than
-    the band below the source).  The horizontal never crosses a section interior
-    (guaranteed by :func:`_left_entry_gap_above_is_clear` at the call site).
-    """
-    geometry = _left_entry_gap_above_geometry(ctx, edge, src, tgt, i, n, tgt_row)
-    return _emit_left_entry_wrap(edge, src, tgt, ctx, geometry)
 
 
 def _source_is_boxed_fanout_junction(f: _InterFacts) -> bool:
@@ -9304,28 +6735,6 @@ def _band_hop_geometry(f: _InterFacts) -> _BandHopGeometry | None:
     return _BandHopGeometry(band0_y, band1_y, lead_x, corner_x, vx, pos_n, delta)
 
 
-def _left_entry_band_hop_source_seam(f: _InterFacts) -> _EntryWrapGeometry:
-    """Resolve the seam shared by band-hop planning and emission.
-
-    The hop opens on the same lead-out, turn and traverse as every other shape
-    of the family; where the wrap proper leaves its band on the target's own
-    descent column, the hop leaves it on the clear column between the two bands.
-    See :func:`_route_left_entry_via_band_hop` for the rest of the shape.
-    """
-    geometry = _band_hop_geometry(f)
-    assert geometry is not None
-    return _entry_wrap_record(
-        f.ctx,
-        f.edge,
-        f.src,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=geometry.lead_x,
-        channel_y=geometry.band0_y,
-        descent_x=geometry.corner_x,
-    )
-
-
 def _left_entry_band_hop_is_clear(f: _InterFacts) -> bool:
     """Whether a LEFT-entry feed from a boxed-in fan junction can hop two bands.
 
@@ -9357,86 +6766,3 @@ def _left_entry_band_hop_is_clear(f: _InterFacts) -> bool:
     if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):
         return False
     return not f.v_segment_crosses_other_section(geom.vx, geom.band1_y, tgt.y)
-
-
-def _route_left_entry_via_band_hop(f: _InterFacts) -> RoutedPath:
-    """Route a boxed-in fan branch to a LEFT entry by hopping two inter-row bands.
-
-    The divergent branch of a straddling fan-out cannot descend at the trapped
-    junction (every column there pierces the packed cell-mate or the row below).
-    It drops into the band below the source row, traverses LEFT to a clear
-    inter-column gap, descends that gap through the intervening rows into the
-    band above the target row, then drops down the target's LEFT (outward) side
-    into the port -- the "leave on the left" peel-off the around-below dive
-    (:func:`_route_around_section_below`) can't take::
-
-        (sx, sy)        -> H right into the inter-cell gap
-        (lx, sy)        ; turn down (curve clear of the source edge)
-        (lx, b0)        -> H left to the clear descent column
-        (cx, b0)        ; V down through the intervening rows
-        (cx, b1)        -> H left past the target's left edge
-        (vx, b1)        ; V down to the entry Y
-        (vx, ey)        -> H right into the LEFT port
-        (ex, ey)
-
-    Both channels and the descent column are resolved by
-    :func:`_band_hop_geometry` (guaranteed non-None by
-    :func:`_left_entry_band_hop_is_clear` at the call site).
-    """
-    edge, src, tgt, ctx = f.edge, f.src, f.tgt, f.ctx
-    geom = _band_hop_geometry(f)
-    assert geom is not None
-    delta = geom.delta
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    tgt_off = _get_offset(ctx, edge.target, edge.line_id)
-    ex, ey = tgt.x, tgt.y
-    entry_delta = delta  # a LEFT entry runs rightward in, like the target drop
-    # Lead out of the junction (Y-staggered, matching the upstream feed's end)
-    # into the inter-cell gap, then turn down so the departure curves clear of
-    # the source section edge instead of kinking against it.
-    centerline = [
-        (src.x, src.y + src_off + delta),
-        (geom.lead_x, src.y + src_off + delta),
-        (geom.lead_x, geom.band0_y),
-        (geom.corner_x, geom.band0_y),
-        (geom.corner_x, geom.band1_y),
-        (geom.vx, geom.band1_y),
-        (geom.vx, ey + tgt_off + entry_delta),
-        (ex, ey + tgt_off + entry_delta),
-    ]
-    route = route_along(
-        edge,
-        [(edge, edge.line_id, -delta)],
-        centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(ctx, edge, geom.pos_n, centerline[1:3]),
-    )
-    assert route is not None
-    _declare_channel(route, ctx, geom.corner_x, Direction.D)
-    _declare_channel(route, ctx, geom.vx, vertical_direction(ey - geom.band1_y))
-    return route
-
-
-def _route_right_entry_around_below(f: _InterFacts) -> RoutedPath:
-    """Route to a RIGHT entry port by going AROUND BELOW the target section.
-
-    The mirror of :func:`_route_around_section_below`.  Used when the
-    source sits to the LEFT of a RIGHT entry port across intervening
-    sections, so a standard bypass would rise in the inter-column gap
-    LEFT of the target and then run its final horizontal RIGHTWARD across
-    the section interior to reach the right-edge port (the route would
-    enter the box's far side and double back).  Instead, descend past the
-    target row's bottom, run leftward-to-rightward under everything, rise
-    in the gap to the RIGHT of the target box, then enter the RIGHT port
-    from the right::
-
-        (lx, sy) -> (cx, sy)        ; H lead-in right out of the source
-        (cx, sy) -> (cx, by)        ; V down past the target row's bottom
-        (cx, by) -> (vx, by)        ; H right past the target's right edge
-        (vx, by) -> (vx, ey)        ; V up to the entry Y
-        (vx, ey) -> (ex, ey)        ; H left into the RIGHT entry port
-
-    The approach to the port arrives from ``vx >= ex`` (the port's own
-    outward side), never crossing the section interior.
-    """
-    return _build_right_entry_wrap_route(f, _right_entry_below_channel_y(f))

@@ -55,10 +55,10 @@ from the source on each run:
 * **pinned passes**: the allowlist's ``pinned_later_passes`` names the passes
   the routing table runs; they stay registered after a call leaves the table,
   so a planner that runs one is reported whether or not the table runs it.
-  ``pinned_nested_passes`` names writer sub-passes that a pass runs on routes,
-  such as ``_bundle_same_destination_tails``; they are registered the same way.  The
-  tests require every table pass to be pinned and every pin to name a function
-  that exists and is called somewhere.
+  ``pinned_nested_passes`` names writer sub-passes that a pass runs on routes;
+  they are registered the same way.  The tests require every table pass to be
+  pinned and every pin to name a function that exists and is called
+  somewhere.
 * **render runners**: a render function that calls a route entry point (a
   later pass of ``routing/core.py``, such as ``observe_route_edges_centred``),
   a layout runner, a solver entry point or another render runner, to a fixed
@@ -145,8 +145,9 @@ Detection rules
     hit.
 
 ``route-postpass``
-    In a routing table, a call that takes the emitted ``routes`` list and is
-    not an assertion, validation or snapshot.  Each such pass rewrites routes
+    In a routing table, a call that takes the emitted ``routes`` list, or a
+    list comprehension over it, and is not an assertion, validation or
+    snapshot.  Each such pass rewrites routes
     after emission, so it overrides a planned route or leaves it alone only
     because an assertion after it says so.  The AST cannot tell a pass that
     touches only legacy routes from one that moves planned geometry, so each
@@ -204,6 +205,8 @@ INACTIVE_PACKAGE = "inactive"
 ROUTING_MODULES = frozenset(
     {
         "corridor_plan.py",
+        "corridor_membership.py",
+        "corridor_order.py",
         "envelope_settlement.py",
         "fan_geometry.py",
         "fan_ordering.py",
@@ -570,14 +573,41 @@ def _table_statement_calls(func: Func) -> Iterator[ast.Call]:
             yield stmt.value
 
 
+def _route_list_names(func: Func) -> set[str]:
+    """``routes`` and every name *func* binds to a comprehension drawing from
+    one of them: a pass handed a filtered list of the emitted routes still
+    rewrites them."""
+    names = {"routes"}
+    bound = [
+        (target.id, node.value)
+        for node in func.own_nodes
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, (ast.ListComp, ast.SetComp, ast.GeneratorExp))
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    ]
+    while added := {
+        name
+        for name, value in bound
+        if name not in names
+        and any(
+            isinstance(gen.iter, ast.Name) and gen.iter.id in names
+            for gen in value.generators
+        )
+    }:
+        names |= added
+    return names
+
+
 def _postpass_calls(func: Func) -> list[ast.Call]:
-    """Calls in a routing table that take the emitted ``routes`` list and are
-    not assertions, validations or snapshots."""
+    """Calls in a routing table that take the emitted ``routes`` list, or a
+    filtered list of it, and are not assertions, validations or snapshots."""
+    route_lists = _route_list_names(func)
     return [
         call
         for call in _calls(func)
         if isinstance(call.func, ast.Name)
-        and _first_arg_name(call) == "routes"
+        and _first_arg_name(call) in route_lists
         and not call.func.id.startswith(POSTPASS_SKIP_PREFIXES)
     ]
 

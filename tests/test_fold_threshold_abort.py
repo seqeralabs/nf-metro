@@ -22,13 +22,11 @@ import pytest
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import FoldThresholdError
-from nf_metro.layout.fan_plans import FanRouteInvariantError
-from nf_metro.layout.phases.guards import LayoutInvariantError
-from nf_metro.layout.routing.convergences import ConvergenceInvariantError
-from nf_metro.layout.routing.invariants import CurveInvariantError
+from nf_metro.layout.corridor_membership import RecordError
+from nf_metro.layout.corridor_order import SeatError
+from nf_metro.layout.routing.centrelines import SeamError
 from nf_metro.render import render_svg
-from nf_metro.render.section_header import SectionHeaderClashError
-from nf_metro.render.svg import build_render_plan
+from nf_metro.render.svg import _FOLD_REFRAMED_ABORTS, build_render_plan
 from nf_metro.themes import THEMES, resolve_theme
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -40,16 +38,19 @@ def _find(name: str) -> Path:
     return Path(hits[0])
 
 
+def _prepare_at(name: str, fold: int | None):
+    opts = {"fold_threshold": fold} if fold is not None else {}
+    path = _find(name)
+    return prepare_graph(
+        path.read_text(), layout_options=opts, source_dir=str(path.parent)
+    )
+
+
 def _render_at(name: str, fold: int | None) -> None:
     # Mirror the CLI render path: parse (records fold compression), apply layout
     # options, compute coordinates, then render.  The abort is geometry-driven,
     # so the full layout must run before render for it to surface.
-    opts = {"fold_threshold": fold} if fold is not None else {}
-    path = _find(name)
-    graph = prepare_graph(
-        path.read_text(), layout_options=opts, source_dir=str(path.parent)
-    )
-    render_svg(graph, THEMES["default"])
+    render_svg(_prepare_at(name, fold), THEMES["default"])
 
 
 # (fixture, aggressive fold) - each renders at its default width but, folded to
@@ -59,7 +60,6 @@ def _render_at(name: str, fold: int | None) -> None:
 # represented; off_track_input_above_consumer is the header-clash case.
 COMPRESSED_ABORTS = [
     ("off_track_input_above_consumer", 1),
-    ("mixed_bundle_column", 1),
     ("upward_bypass", 1),
     ("funcprofiler_upstream", 1),
 ]
@@ -67,6 +67,7 @@ COMPRESSED_ABORTS = [
 COMPRESSED_RENDERS = [
     ("fold_fan_across", 1),
     ("fold_stacked_branch", 1),
+    ("mixed_bundle_column", 1),
     ("reconverge_reversed_fold", 1),
 ]
 
@@ -79,16 +80,64 @@ def test_aggressive_fold_raises_authoring_error_not_internal(
         _render_at(name, fold)
     assert "fold" in str(exc.value).lower()
     assert isinstance(exc.value, ValueError)
-    assert not isinstance(
-        exc.value,
-        (
-            ConvergenceInvariantError,
-            CurveInvariantError,
-            FanRouteInvariantError,
-            LayoutInvariantError,
-            SectionHeaderClashError,
-        ),
-    )
+    assert not isinstance(exc.value, _FOLD_REFRAMED_ABORTS)
+
+
+def test_a_seat_the_folded_record_cannot_hold_is_the_folds_fault() -> None:
+    with pytest.raises(FoldThresholdError) as exc:
+        _render_at("upward_bypass", 1)
+    assert isinstance(exc.value.__cause__, SeatError)
+
+
+_RECORD_ABORTS = (SeatError, SeamError, RecordError)
+
+
+def _plant_label_probe_abort(monkeypatch, failure: Exception) -> None:
+    def abort(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("nf_metro.layout.routing.observe_route_edges_centred", abort)
+
+
+def _plant_render_abort(monkeypatch, failure: Exception) -> None:
+    def abort(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("nf_metro.render.svg._build_render_plan_scaled", abort)
+
+
+@pytest.mark.parametrize("error_type", _RECORD_ABORTS)
+def test_a_record_abort_in_the_layout_probe_is_reframed_only_on_a_folded_grid(
+    monkeypatch, error_type
+) -> None:
+    failure = error_type("planted record abort")
+    _plant_label_probe_abort(monkeypatch, failure)
+
+    with pytest.raises(FoldThresholdError) as folded:
+        _prepare_at("mixed_bundle_column", 1)
+    assert folded.value.__cause__ is failure
+
+    with pytest.raises(error_type) as natural:
+        _prepare_at("mixed_bundle_column", None)
+    assert natural.value is failure
+
+
+@pytest.mark.parametrize("error_type", _RECORD_ABORTS)
+def test_a_record_abort_in_the_render_is_reframed_only_on_a_folded_grid(
+    monkeypatch, error_type
+) -> None:
+    folded_graph = _prepare_at("mixed_bundle_column", 1)
+    natural_graph = _prepare_at("mixed_bundle_column", None)
+    failure = error_type("planted record abort")
+    _plant_render_abort(monkeypatch, failure)
+
+    with pytest.raises(FoldThresholdError) as folded:
+        build_render_plan(folded_graph, THEMES["default"])
+    assert folded.value.__cause__ is failure
+
+    with pytest.raises(error_type) as natural:
+        build_render_plan(natural_graph, THEMES["default"])
+    assert natural.value is failure
 
 
 @pytest.mark.parametrize("name, fold", COMPRESSED_ABORTS)

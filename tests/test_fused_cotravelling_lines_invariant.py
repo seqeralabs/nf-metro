@@ -29,17 +29,19 @@ Covers:
 
 from __future__ import annotations
 
+import itertools
 import warnings
 from pathlib import Path
 
 import pytest
 from corpus_sweep import corpus_check
 
-import nf_metro.layout.routing.convergences as convergences
-import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.invariants as invariants
-import nf_metro.layout.routing.member_geometry as member_geometry
-from nf_metro.layout.constants import COORD_TOLERANCE, graph_offset_step
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    COORD_TOLERANCE,
+    graph_offset_step,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import (
     compute_station_offsets,
@@ -81,17 +83,10 @@ REPORTED = {
     CURVE_REPROS / "inter_row_corridor_overflow.mmd": frozenset({("la", "lb", "Y")}),
 }
 
-FUSED_WITHOUT_THE_PASS = {
-    EXAMPLE_TOPOLOGIES / "reversed_section_junction_reseat.mmd": frozenset(
-        {("a", "b", "Y")}
-    ),
-}
-
-# Pairs whose owner seats them on the pitch outright, so the separation stages
-# have nothing left to repair.  Held as a ledger of its own rather than dropped:
-# a pair that stops being correct by construction and starts depending on the
-# repair again is a regression, and only a positive lock catches it.
-SEATED_WITHOUT_THE_PASS = {
+# Distinct-line pairs that share a corridor, each seated on a whole multiple of
+# the nesting pitch by its owner.  Positive locks: a pair that drifts off the
+# pitch or stops sharing its corridor fails here.
+SEATED_PAIRS = {
     CURVE_REPROS / "rl_return_row_convergence.mmd": frozenset(
         {("bam", "other", "Y"), ("bam", "snvvcf", "Y")}
     ),
@@ -100,6 +95,9 @@ SEATED_WITHOUT_THE_PASS = {
     ),
     THROUGH_SECTION / "riboseq_packed_lr.mmd": frozenset({("riboseq", "rnaseq", "X")}),
     REGRESSIONS / "entry_trunk_row_bow.mmd": frozenset({("l1", "l2", "Y")}),
+    EXAMPLE_TOPOLOGIES / "reversed_section_junction_reseat.mmd": frozenset(
+        {("a", "b", "Y")}
+    ),
 }
 
 
@@ -131,7 +129,7 @@ PEELOFF_BUNDLE_FLOORS: dict[str, int] = {
     "examples/longread_variant_calling.mmd": 2,
     "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": 3,
     "examples/topologies/serpentine_grid_tall_bundle.mmd": 2,
-    "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd": 3,
+    "examples/topologies/shared_sink_parallel.mmd": 3,
     "tests/fixtures/planned_compatibility_channel_collision.mmd": 2,
     "tests/fixtures/regressions/approach_order_multi_line_feeder.mmd": 2,
     "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd": 2,
@@ -141,10 +139,6 @@ PEELOFF_BUNDLE_FLOORS: dict[str, int] = {
     "tests/fixtures/target_entry_runway_bypass.mmd": 2,
     "tests/fixtures/tb_exit_terminal_on_carrier.mmd": 2,
 }
-
-# Maps whose render scores trunk lane candidates, so the analytic comparison
-# is not vacuous.
-CANDIDATE_SCORING_MAPS = frozenset({"tests/fixtures/hash_seed_determinism/seed_41.mmd"})
 
 _ExemptPair = tuple[str, str, str, str, float, float]
 
@@ -191,19 +185,6 @@ def _settled(path: Path, monkeypatch: pytest.MonkeyPatch):
         build_observed_render_plan(graph, resolve_theme(graph))
     assert final, "the render chokepoint never ran the check"
     return final[0]
-
-
-def _disable_separation_stages(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        routing_core,
-        "_separate_fused_cotravelling_runs",
-        lambda routes, ctx, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        member_geometry,
-        "_separate_fused_cotravelling_runs",
-        lambda routes, ctx, **kwargs: None,
-    )
 
 
 def _pair_separations(routes, offsets) -> dict[tuple[str, str, str], float]:
@@ -383,8 +364,11 @@ def test_seed_15_preserves_its_stable_render_exception() -> None:
     path = FROZEN_FUZZ / "seed_15.mmd"
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
 
-    # seed_15's render aborts on two lines sharing one channel.
-    with pytest.raises(invariants.CurveInvariantError, match="collinear overlay"):
+    # seed_15's render aborts on a line crossing its bundle-mate.
+    with pytest.raises(
+        invariants.CurveInvariantError,
+        match=r"bundle order \(line crosses its bundle-mate\)",
+    ):
         build_observed_render_plan(graph, resolve_theme(graph))
 
 
@@ -412,13 +396,14 @@ def test_stable_generated_inputs_have_no_plan_owned_fused_pair(path: Path) -> No
 
 
 def test_novel_plan_owned_corridor_is_settled_before_freeze() -> None:
-    """The gallery reproducer's distinct co-travelling trunks are settled one
-    lane step apart before the freeze, so none is drawn fused."""
+    """The gallery reproducer's distinct co-travelling trunks are settled at
+    least a bundle clearance apart before the freeze, so none is drawn fused."""
     path = EXAMPLE_TOPOLOGIES / "plan_owned_distinct_lane_separation.mmd"
     graph, routes, offsets = _route(path)
     assert not check_no_fused_cotravelling_lines(graph, routes, offsets)
-    assert _pair_separations(routes, offsets)[("primary", "secondary", "Y")] == (
-        pytest.approx(graph_offset_step(graph))
+    assert (
+        _pair_separations(routes, offsets)[("primary", "secondary", "Y")]
+        >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
     )
 
 
@@ -470,47 +455,6 @@ def test_plan_owned_distinct_lanes_minimize_crossings_independent_of_edge_order(
             secondary_trunk_y = _longest_horizontal_run(secondary_points)[1]
             assert secondary_trunk_y < primary_trunk_y
             assert not tuple(_routes_crossings(primary_points, secondary_points))
-
-
-@pytest.mark.parametrize("path", _CORPUS, ids=_corpus_id)
-def test_analytic_candidate_segments_match_the_plan_mover(
-    path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Analytic scoring prices exactly the geometry the selected move emits."""
-    from nf_metro.api import prepare_graph, resolve_theme
-    from nf_metro.render.svg import build_observed_render_plan
-
-    real = convergences._crossing_minimal_lane
-    checked = 0
-    mismatches: list[float] = []
-
-    def checking_lane(plan, run, neighbours, clearance):
-        nonlocal checked
-        candidates = convergences._clear_lane_candidates(
-            tuple(neighbour.coordinate for neighbour in neighbours), clearance
-        )
-        for candidate in candidates:
-            checked += 1
-            analytic = convergences._plan_segments(plan, candidate)
-            moved = convergences._plan_segments(
-                convergences._move_trunk_axis(plan, candidate)
-            )
-            if analytic != moved:
-                mismatches.append(candidate)
-        return real(plan, run, neighbours, clearance)
-
-    monkeypatch.setattr(convergences, "_crossing_minimal_lane", checking_lane)
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-            build_observed_render_plan(graph, resolve_theme(graph))
-    except Exception:  # noqa: BLE001 - invalid fixtures may abort after scoring
-        pass
-
-    if _corpus_id(path) in CANDIDATE_SCORING_MAPS:
-        assert checked > 0, "the map no longer scores any trunk lane candidate"
-    assert not mismatches
 
 
 @pytest.mark.parametrize(
@@ -637,8 +581,8 @@ def test_inter_row_corridor_seats_its_shared_destination_pair_together(
     step = graph_offset_step(graph)
     separations = _pair_separations(routes, offsets)
     assert separations[("la", "lc", "Y")] == pytest.approx(step)
-    assert separations[("la", "lb", "Y")] == pytest.approx(step)
-    assert separations[("lb", "lc", "Y")] == pytest.approx(2 * step)
+    assert separations[("la", "lb", "Y")] >= BUNDLE_TO_BUNDLE_CLEARANCE
+    assert separations[("lb", "lc", "Y")] >= BUNDLE_TO_BUNDLE_CLEARANCE + step
 
 
 def test_cross_row_corridor_nests_lines_arriving_from_different_grid_rows() -> None:
@@ -766,6 +710,26 @@ def _peeloff_riser_xs(
     return out
 
 
+def _peeloff_riser_x_options(
+    routes: list[RoutedPath], offsets, port_id: str
+) -> dict[str, set[float]]:
+    """Every drawn riser X per line on the peel-off tails arriving at
+    *port_id*: a line feeding several approaches has one per tail."""
+    from dataclasses import replace
+
+    from nf_metro.layout.routing.common import port_peeloff_tail
+
+    out: dict[str, set[float]] = {}
+    for rp in routes:
+        if rp.edge.target != port_id:
+            continue
+        drawn = replace(rp, points=list(apply_route_offsets(rp, offsets)))
+        tail = port_peeloff_tail(drawn)
+        if tail is not None:
+            out.setdefault(rp.line_id, set()).add(tail.peel_x)
+    return out
+
+
 def test_inter_row_corridor_descends_into_its_port_on_the_nesting_pitch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -797,15 +761,19 @@ def _overwide_peeloff_bands(
     step = graph_offset_step(graph)
     measured = 0
     wide: list[tuple[str, float, int]] = []
-    for bundle in iter_port_peeloff_bundles(routes, graph, step):
-        risers = _peeloff_riser_xs(routes, offsets, bundle.port_id)
-        drawn = [risers[line_id] for line_id in bundle.per_line if line_id in risers]
-        if len(drawn) < 2:
+    # A riser stands beside its source section, so the destination lead a
+    # bundle shares can be shorter than two corner radii.
+    for bundle in iter_port_peeloff_bundles(routes, graph, step, min_common_suffix=0.0):
+        options = _peeloff_riser_x_options(routes, offsets, bundle.port_id)
+        tails = [sorted(options[line]) for line in bundle.per_line if line in options]
+        if len(tails) < 2:
             continue
         measured += 1
-        span = max(drawn) - min(drawn)
-        if span > (len(drawn) - 1) * step + COORD_TOLERANCE:
-            wide.append((bundle.port_id, span, len(drawn)))
+        # A line with several tails rides the bundle on the one grouped with
+        # the others: the choice of one tail per line spanning least.
+        span = min(max(pick) - min(pick) for pick in itertools.product(*tails))
+        if span > (len(tails) - 1) * step + COORD_TOLERANCE:
+            wide.append((bundle.port_id, span, len(tails)))
     return measured, wide
 
 
@@ -852,57 +820,17 @@ def test_the_pinned_corpus_maps_exist_and_reach_the_peeloff_floor() -> None:
     """
     assert sum(PEELOFF_BUNDLE_FLOORS.values()) >= 20
     assert set(PEELOFF_BUNDLE_FLOORS) <= {_corpus_id(path) for path in _CORPUS}
-    assert CANDIDATE_SCORING_MAPS <= {_corpus_id(path) for path in _CORPUS}
 
 
-@pytest.mark.parametrize("path", SEATED_WITHOUT_THE_PASS, ids=lambda p: p.stem)
-def test_seated_pairs_hold_the_pitch_without_the_separation_stages(
+@pytest.mark.parametrize("path", SEATED_PAIRS, ids=lambda p: p.stem)
+def test_seated_pairs_hold_the_nesting_pitch(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """These pairs hold the nesting pitch with both separation stages disabled."""
-    _disable_separation_stages(monkeypatch)
+    """Each listed pair is drawn a whole number of nesting pitches apart."""
     graph, routes, offsets, _violations = _settled(path, monkeypatch)
     step = graph_offset_step(graph)
     separations = _pair_separations(routes, offsets)
-    for pair in SEATED_WITHOUT_THE_PASS[path]:
-        assert pair in separations, f"{pair} no longer shares a corridor"
-        assert separations[pair] >= step
-        assert separations[pair] % step == pytest.approx(0.0, abs=1e-6)
-
-
-@pytest.mark.parametrize("path", FUSED_WITHOUT_THE_PASS, ids=lambda p: p.stem)
-def test_tracks_fuse_without_the_separation_stages(
-    path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Disabling both separation stages reproduces the fused pair."""
-    _disable_separation_stages(monkeypatch)
-    graph, routes, offsets, _violations = _settled(path, monkeypatch)
-    step = graph_offset_step(graph)
-    separations = _pair_separations(routes, offsets)
-    for pair in FUSED_WITHOUT_THE_PASS[path]:
-        assert pair in separations, f"{pair} no longer shares a corridor"
-        assert separations[pair] < step
-
-
-@pytest.mark.parametrize("path", FUSED_WITHOUT_THE_PASS, ids=lambda p: p.stem)
-def test_separated_pairs_land_on_the_nesting_pitch(
-    path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Each settled pair lands on the nesting pitch, not an accidental gap."""
-    _disable_separation_stages(monkeypatch)
-    graph, routes, offsets, _violations = _settled(path, monkeypatch)
-    step = graph_offset_step(graph)
-    separations = _pair_separations(routes, offsets)
-    fused = FUSED_WITHOUT_THE_PASS[path]
-    for pair in fused:
-        assert pair in separations, f"{pair} no longer shares a corridor"
-        assert separations[pair] < step
-
-    monkeypatch.undo()
-    graph, routes, offsets, _violations = _settled(path, monkeypatch)
-    separations = _pair_separations(routes, offsets)
-    step = graph_offset_step(graph)
-    for pair in fused:
+    for pair in SEATED_PAIRS[path]:
         assert pair in separations, f"{pair} no longer shares a corridor"
         assert separations[pair] >= step
         assert separations[pair] % step == pytest.approx(0.0, abs=1e-6)

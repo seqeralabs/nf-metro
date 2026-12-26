@@ -16,9 +16,11 @@ from nf_metro.layout.constants import (
     SAME_Y_TOLERANCE,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.fan_ordering import fanout_divergence_peel_order
 from nf_metro.layout.geometry import (
     AxisFrame,
+    axis_split,
     lane_delta,
     section_lane_sign,
     station_lane_coord,
@@ -34,7 +36,6 @@ from nf_metro.layout.route_topology import (
     divergence_junction_sources,
     fanout_junction_ids,
     fork_join_stations,
-    merge_fanout_junction_ids,
 )
 from nf_metro.layout.routing.common import (
     EXIT_SIDE_DIRECTION,
@@ -54,10 +55,7 @@ from nf_metro.layout.routing.common import (
     vertical_flow_sections,
 )
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
-from nf_metro.layout.routing.reversal import (
-    detect_reversed_sections,
-    tb_positive_fan_sections,
-)
+from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import (
@@ -214,17 +212,15 @@ class FanCorridor:
     junction's row, while a bypass branch runs lower, below the sections its
     U-shape clears.  The corridor models that band CHOICE -- it owns one band per
     kind, computed once per fanning junction and cached on the routing context,
-    so every branch of a kind shares one reference instead of each sizing its own
-    and leaving the normalize stack to reconcile them.
+    so every branch of a kind shares one reference instead of each sizing its own.
 
     ``band_y`` is the inter-row-gap band (``None`` when the in-column gap below
     the junction is too narrow to hold the fan bundle).  ``bypass_band_y`` is the
     below-row bypass band: the deepest ``bypass_bottom_y`` across the fan's
     bypass branches, so a shallower sibling shares the deepest one's band rather
     than running a few px above it (``None`` when the fan has no bypass branch).
-    A corridor exists whenever either band is available.  Descent-column sharing
-    across co-descending branches runs through ``_fan_left_entry_descent_x``,
-    keyed on the fan rank.
+    A corridor exists whenever either band is available.  Co-descending branches
+    share the fan's left-entry descent column, keyed on the fan rank.
     """
 
     band_y: float | None = None
@@ -251,7 +247,6 @@ class _RoutingCtx:
     fork_targets: dict[str, set[str]]
     join_sources: dict[str, set[str]]
     tb_sections: set[str]
-    reversed_sections: set[str]
     positive_fan: set[str]
     bundle_info: dict[_EdgeKey, tuple[int, int]]
     bypass_gap_idx: dict[_EdgeKey, tuple[int, int, int, int]]
@@ -273,6 +268,9 @@ class _RoutingCtx:
     route_systems: RouteSystemEmissionExecution | None = None
     skip_edges: set[_EdgeKey] = field(default_factory=set)
     built_routes: list[RoutedPath] = field(default_factory=list)
+    seats: Mapping[tuple[_EdgeKey, int], float] | None = None
+    """Every corridor leg's seat against this pass's placement, where the
+    corridor stage has decided its record."""
     co_row_diagonal_groups: Mapping[_EdgeKey, CoRowDiagonalGroup] = field(
         default_factory=dict
     )
@@ -283,7 +281,6 @@ class _RoutingCtx:
     junction_fan_info: dict[_EdgeKey, tuple[int, int]] = field(default_factory=dict)
     fan_corridors: dict[str, FanCorridor] = field(default_factory=dict)
     section_trunk_y: dict[str, float] = field(default_factory=dict)
-    merge_fanouts: set[str] = field(default_factory=set)
     merge: _MergeRouting = field(
         default_factory=lambda: _MergeRouting(
             junctions=set(),
@@ -478,7 +475,6 @@ def _build_routing_context(
     fork_join = fork_join_stations(graph)
 
     tb_sections = vertical_flow_sections(graph)
-    reversed_sections = detect_reversed_sections(graph)
     positive_fan = tb_positive_fan_sections(graph)
 
     # Merge routing classification
@@ -522,7 +518,7 @@ def _build_routing_context(
         graph, junction_fan_info, resolved_offset_step, merge.junctions, bands
     )
 
-    return _RoutingCtx(
+    ctx = _RoutingCtx(
         graph=graph,
         edge_by_key={
             (edge.source, edge.target, edge.line_id): edge for edge in graph.edges
@@ -542,7 +538,6 @@ def _build_routing_context(
         fork_targets=fork_join.targets,
         join_sources=fork_join.sources,
         tb_sections=tb_sections,
-        reversed_sections=reversed_sections,
         positive_fan=positive_fan,
         bundle_info=bundle_info,
         bypass_gap_idx=bypass_gap_idx,
@@ -556,8 +551,112 @@ def _build_routing_context(
         skip_edges=merge.skip_edges,
         section_trunk_y=section_trunk_y,
         merge=merge,
-        merge_fanouts=set(merge_fanout_junction_ids(graph, topology, merge.junctions)),
     )
+    ctx.seats = _placed_seats(ctx)
+    return ctx
+
+
+def assert_seats_hold(
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float],
+    routes: Iterable[RoutedPath],
+) -> None:
+    """Raise :class:`~nf_metro.layout.corridor_order.SeatError` where the
+    record's seats, placed against *graph*'s drawn boxes, break a relation
+    the corridor stage decided or leave their usable stretch, where a route
+    drawn on its record holds a run shorter than its two corners beside a
+    free lateral or enters a section holding neither of its ends, or where
+    a connection of *routes* its family's builder draws holds a seated leg
+    off the lateral the record seats it on.
+
+    Every routing pass places the same record, and placing raises where no
+    layout holds a group
+    (:func:`~nf_metro.layout.corridor_order.place_group`): the corridor
+    stage has widened each gap for its groups.  The relations and the route
+    checks here are asked of the drawn boxes only; each run drawn with the
+    travel its record states is checked where each route is seated.  Its
+    neighbours are spaced against a builder-drawn leg's seat, so the
+    builder's lane must be that seat."""
+    from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
+    from nf_metro.layout.routing.centrelines import (
+        bundle_routes,
+        drawn_on_record,
+        section_crossed,
+        short_runs,
+    )
+
+    record = corridor_record_of(graph)
+    if record is None:
+        return
+    ctx = build_active_routing_context(graph, station_offsets)
+    inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
+    faults = seat_faults(record.seats, inputs.boxes, inputs.lanes)
+    for edge in graph.edges:
+        key = (edge.source, edge.target, edge.line_id)
+        if key not in record.runs or not drawn_on_record(ctx, key):
+            continue
+        mates = bundle_routes(
+            ctx, edge, graph.stations[edge.source], graph.stations[edge.target]
+        )
+        crossed = section_crossed(graph, edge, mates[edge.line_id])
+        if crossed is not None:
+            faults.append(
+                f"{key} is seated through section {crossed}, which holds "
+                "neither of its ends"
+            )
+        faults.extend(
+            f"{key} run {i} is shorter than two corners ({stretch:.1f} px)"
+            for i, stretch, pinned in short_runs(
+                ctx, key, mates[edge.line_id], mates.values()
+            )
+            if not pinned
+        )
+    for route in routes:
+        key = (route.edge.source, route.edge.target, route.line_id)
+        if key not in record.runs or drawn_on_record(ctx, key):
+            continue
+        faults.extend(_builder_seat_faults(ctx, key, route.points))
+    if faults:
+        raise SeatError("; ".join(faults))
+
+
+def _builder_seat_faults(
+    ctx: _RoutingCtx, key: _EdgeKey, points: list[tuple[float, float]]
+) -> list[str]:
+    """A fault for each seated leg of builder-drawn connection *key* whose
+    run's lateral *points* hold on no stretch at the leg's seat."""
+    record = corridor_record_of(ctx.graph)
+    assert record is not None and ctx.seats is not None
+    found: list[str] = []
+    for i, run in enumerate(record.runs[key]):
+        laterals = [
+            axis_split(run.axis, a)[0]
+            for a, b in zip(points, points[1:])
+            if abs(axis_split(run.axis, a)[0] - axis_split(run.axis, b)[0])
+            <= COORD_TOLERANCE
+        ]
+        for n in record.run_legs(key, i):
+            seat = ctx.seats.get((key, n))
+            if seat is not None and not any(
+                abs(lateral - seat) <= COORD_TOLERANCE for lateral in laterals
+            ):
+                found.append(
+                    f"{key} run {i} leg {n} is drawn off its record seat "
+                    f"{run.axis}={seat:.1f}"
+                )
+    return found
+
+
+def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
+    """The record's seats against *ctx*'s placement, or ``None`` before the
+    corridor stage decides one."""
+    from nf_metro.layout.corridor_order import seat_inputs
+
+    record = corridor_record_of(ctx.graph)
+    if record is None:
+        return None
+    inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
+    return record.place(inputs)
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:
@@ -1020,7 +1119,7 @@ def is_far_side_around_below_left_entry(graph: MetroGraph, port: Port) -> bool:
     with an intervening section, is a reverse-flow bypass that leaves the source
     westward, drops below every box, and rises into the far-side port from its
     outward side -- a half-turn that transposes the bundle end-to-end.  Routed
-    by ``_route_left_exit_around_below_left_entry``; the destination section takes
+    by the far-side LEFT entry's loop round below; the destination section takes
     the feeder's delivered order transposed once by the lane plan
     (``build_lane_plan``) and the layout reserves left clearance for the wrap.
 
@@ -1252,11 +1351,10 @@ def _compute_junction_fan_info(
         # leave the wrap routes free to pick a different corner X than
         # the bypass routes.
         # The cross-row bypass clause below is scoped to multi-line junctions:
-        # it newly classifies a cross-row sibling as a bypass so distinct lines
+        # it classifies a cross-row sibling as a bypass so distinct lines
         # peeling to different targets share one fan corner.  A single-line
-        # fan-out is fused by the coincidence pass, so applying it there would
-        # only reroute it identically (or, worse, perturb a merge feeder), so a
-        # single-line junction keeps the same-row-only classification main uses.
+        # fan-out shares one lane already, so a single-line junction keeps the
+        # same-row-only classification and leaves its merge feeders alone.
         multi_line = len({e.line_id for e in graph.edges_from(jid)}) >= 2
         outgoing: list[Edge] = []
         has_lshape = False
@@ -1264,11 +1362,9 @@ def _compute_junction_fan_info(
         has_wrap = False
         has_perp_entry = False
         # Source-side channels anchored NEAR the junction (no resolvable
-        # inter-column gap to centre in) keyed by their rounded X.  These are
-        # NOT touched by ``_materialize_gap_slots`` (which only re-stacks
-        # channels inside a real column gap), so two distinct lines to two
-        # distinct targets that resolve to the same near-source X overlay
-        # there; the unified fan is the only thing that separates them.
+        # inter-column gap to centre in) keyed by their rounded X.  Two
+        # distinct lines to two distinct targets that resolve to the same
+        # near-source X overlay there unless the unified fan separates them.
         near_src_channel: dict[int, set[tuple[str, str]]] = defaultdict(set)
         for edge in graph.edges_from(jid):
             tgt = graph.station_for_edge_target(edge)
@@ -1330,11 +1426,10 @@ def _compute_junction_fan_info(
             else:
                 has_lshape = True
             # A plain L-shape into an ADJACENT column gets a true inter-column
-            # gap channel that _materialize_gap_slots centres + separates, so
-            # it is not a near-source overlay.  Every other source-anchored
-            # case - a non-adjacent / same-column L-shape (near-source
-            # fallback) or a wrap (source-side V1 hugging the junction, exempt
-            # from gap-normalise) - hugs the source with no gap to normalise.
+            # gap channel, so it is not a near-source overlay.  Every other
+            # source-anchored case - a non-adjacent / same-column L-shape
+            # (near-source fallback) or a wrap (source-side V1 hugging the
+            # junction) - hugs the source with no gap channel.
             lshape_gap_channel = not is_wrap and abs(tgt_col - src_col) == 1
             if not is_bypass and not lshape_gap_channel:
                 near_src_channel[round(jst.x)].add((edge.line_id, edge.target))
@@ -1342,8 +1437,8 @@ def _compute_junction_fan_info(
                 outgoing.append(edge)
 
         # A near-source channel shared by 2+ distinct lines headed to 2+
-        # distinct targets overlays those lines (no gap-normalise pass
-        # reaches it); the unified fan gives each line its own slot.
+        # distinct targets overlays those lines (it lies outside every
+        # inter-column gap); the unified fan gives each line its own slot.
         near_src_collision = any(
             len({lid for lid, _ in members}) >= 2 and len({t for _, t in members}) >= 2
             for members in near_src_channel.values()
@@ -1356,10 +1451,10 @@ def _compute_junction_fan_info(
         #   * perp-entry + anything else: a TOP/BOTTOM entry shares its
         #     gap-branch band with the others, so it needs the same corner.
         #   * near_src_collision: distinct lines to distinct targets sharing
-        #     one source-hugging channel that no gap-normalise pass reaches.
+        #     one source-hugging channel outside every inter-column gap.
         # A junction whose source-side channels are all distinct (e.g. a pure
-        # adjacent-column L-shape fan whose gap channels _materialize_gap_slots
-        # separates) needs no shared first corner.
+        # adjacent-column L-shape fan, each line in its own gap channel) needs
+        # no shared first corner.
         needs_unified = (
             (has_lshape and has_bypass)
             or (has_wrap and (has_lshape or has_bypass))
@@ -1461,7 +1556,7 @@ def _compute_fan_corridors(
     traverse (:func:`_fan_gap_branch_columns`), so a taller section in a crossed
     column drops the band below its box while an untraversed far column leaves it
     unconstrained; the lower edge stays in the junction's own column, matching
-    :func:`_route_inter_row_gap_corridor`.  ``band_y`` is ``None`` when its row is
+    the inter-row gap corridor route.  ``band_y`` is ``None`` when its row is
     bottommost, the fan is same-row or above, or the gap is too narrow for the
     bundle.  A junction with neither band gets no corridor.
 

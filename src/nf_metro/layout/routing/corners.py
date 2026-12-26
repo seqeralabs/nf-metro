@@ -606,33 +606,13 @@ def turn_shift(
     ) / 2
 
 
-def concentric_reference_radius_at(
-    prev: tuple[float, float],
-    corner: tuple[float, float],
-    nxt: tuple[float, float],
-    dx: float,
-    lane_radius: float,
-) -> float:
-    """Reference radius that gives one displaced lane *lane_radius*.
-
-    This is the inverse of :func:`concentric_corner_radius_at` for a single
-    lane.  A caller choosing one reference for a corner family takes the
-    maximum result across its lanes, then derives every lane radius through
-    :func:`concentric_corner_radius_at`.  Keeping both directions here gives
-    routing code one source of truth for the turn-dependent offset sign.
-    """
-    turn_in, turn_out = _corner_travel_units(prev, corner, nxt)
-    lane_adjustment = concentric_corner_radius(turn_in, turn_out, dx, base_radius=0.0)
-    return reference_anchored_radius(-lane_adjustment, lane_radius)
-
-
 def widest_coincident_radius(radii: Iterable[float]) -> float:
     """The outermost of several corner radii meeting at one shared vertex.
 
-    Same-line legs a coincidence pass fuses onto one channel each arrive with
-    the radius their own handler produced; where they share a turn vertex the
-    fused stroke must draw the widest so it nests outside any concentric bundle
-    sharing that corner.  Selecting among radii the helper family already
+    Same-line legs fused onto one channel each arrive with the radius their
+    own handler produced; where they share a turn vertex the fused stroke must
+    draw the widest so it nests outside any concentric bundle sharing that
+    corner.  Selecting among radii the helper family already
     produced keeps corner sizing centralised in this module rather than
     scattered as inline arithmetic at the fusion site.
     """

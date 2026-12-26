@@ -10,12 +10,11 @@ perpendicular riser lateral, and the direction
 sequence (never the coordinates) of the routes as emitted.
 
 A port the deal cannot order is refused, once, with the reason; while the plan
-is compiled a refused port keeps its own lane order and the reconcile's
-trunk-depth riser order.  The reconciles after emission read
-:func:`planned_landing_orders` instead, which takes a port as decided when the
-plan lands every edge into it once, on one axis, with no line from two
-sources, and otherwise leaves it to trunk depth; the two decided sets can
-differ.
+is compiled a refused port keeps its own lane order.  The render-time
+peel-off check reads :func:`planned_landing_orders` instead, which takes a
+port as decided when the plan lands every edge into it once, on one axis,
+with no line from two sources, and otherwise leaves it to trunk depth; the
+two decided sets can differ.
 """
 
 from __future__ import annotations
@@ -257,11 +256,6 @@ def _runs_against(leg: tuple[int, int], travel: Direction) -> bool:
 def landing_order(deal: Mapping[str, float]) -> tuple[str, ...]:
     """A decided port's lines in ascending landing coordinate."""
     return tuple(sorted(deal, key=deal.__getitem__))
-
-
-def landing_orders_of(deals: LandingDeals) -> dict[str, tuple[str, ...]]:
-    """Each decided port's lines in ascending landing coordinate."""
-    return {port_id: landing_order(deal) for port_id, deal in deals.items()}
 
 
 def planned_landing_orders(

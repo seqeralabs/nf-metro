@@ -22,11 +22,13 @@ from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
     INTER_ROW_EDGE_CLEARANCE,
+    graph_offset_step,
 )
-from nf_metro.layout.routing import normalize
+from nf_metro.layout.route_plan import DemandAxis
 from nf_metro.layout.routing.common import segments_properly_cross
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.plan import RenderPlan
+from nf_metro.render.svg import build_observed_render_plan
 from nf_metro.themes import resolve_theme
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,30 +111,38 @@ def test_corridor_runs_keep_the_box_edge_clearance_under_annotate(
 def test_member_yields_only_a_lane_a_plan_states_as_its_trunk(
     relative_path: str,
     trunk_lines: set[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``m1``'s member run lies on the lane ``m0``'s convergence plan states as
-    its trunk, so the member yields that lane to ``m0`` and to no other line."""
-    coincident: list[str] = []
-    yielded_to: set[str] = set()
-    real = normalize._coincident_convergence_trunk
-
-    def spy(lane, pinned_obstacles, movable_route_ids):
-        trunk = real(lane, pinned_obstacles, movable_route_ids)
-        coincident.extend(
-            other.line_id
-            for other in pinned_obstacles
-            if lane.axis == 1 and abs(other.coord - lane.coord) <= COORD_TOLERANCE_FINE
-        )
-        if trunk is not None:
-            yielded_to.add(trunk.line_id)
-        return trunk
-
-    monkeypatch.setattr(normalize, "_coincident_convergence_trunk", spy)
+    """``m1``'s member run passes the lane ``m0``'s convergence plan states as
+    its trunk, so ``m0`` alone rides that lane and every other line's run along
+    the trunk stands at least one offset step off it."""
     path = ROOT / relative_path
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
-    assert coincident
-    assert yielded_to == trunk_lines
+        observed = build_observed_render_plan(graph, resolve_theme(graph, "light"))
+    step = graph_offset_step(graph)
+    (trunk,) = (
+        plan.trunk_axis
+        for plan in observed.route_plan.convergence_plans
+        if plan.trunk_axis is not None
+    )
+    assert trunk.axis is DemandAxis.X
+    beside: dict[str, float] = {}
+    for route in observed.plan.routes:
+        for a, b in itertools.pairwise(route.points):
+            if (
+                abs(a[1] - b[1]) > COORD_TOLERANCE
+                or min(a[0], b[0]) >= trunk.extent_end - COORD_TOLERANCE
+                or max(a[0], b[0]) <= trunk.extent_start + COORD_TOLERANCE
+            ):
+                continue
+            off = abs(a[1] - trunk.coordinate)
+            beside[route.line_id] = min(off, beside.get(route.line_id, off))
+    riders = {line for line, off in beside.items() if off <= COORD_TOLERANCE_FINE}
+    assert riders == trunk_lines
+    assert "m1" in beside
+    assert all(
+        off >= step - COORD_TOLERANCE_FINE
+        for line, off in beside.items()
+        if line not in trunk_lines
+    )

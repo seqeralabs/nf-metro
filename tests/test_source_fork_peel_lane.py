@@ -82,11 +82,7 @@ DECLARATION_ORDERS = {
     "sibling_line_first": _sibling_declared_first,
 }
 
-_TB, _BT = ("m270", "r90"), ("m90", "r270")
-_CORRIDOR = (
-    "with its neighbour stacked along the flow, the bundle carried across "
-    "leaves outside the inter-row corridor its reservation realises"
-)
+_TB = ("m270", "r90")
 _STACKED_FEED = "lines fed from the stacked frame cross the trunk"
 _CENTRED_TB_ABORT = (
     "the lane pin leaves the centred fork's planned fan off its boundary "
@@ -100,9 +96,6 @@ _FED_SHAPES = [
 ]
 _AUTO_GRID = "fed_bundle_with_the_peel_line_auto_grid"
 _KNOWN_DEFECTS = {
-    "test_no_guard_downgrade": {
-        ("fed_fork_across_sections", o): _CORRIDOR for o in _TB + _BT
-    },
     "test_contender_shapes_stay_clear": {
         **{
             (f"centered_{order}", o): _CENTRED_TB_ABORT
@@ -113,19 +106,6 @@ _KNOWN_DEFECTS = {
             (shape, o): _STACKED_FEED
             for shape in [*_FED_SHAPES, _AUTO_GRID]
             for o in _TB
-        },
-        **{
-            (f"flat_frame_carried_{order}", o): _CORRIDOR
-            for order in DECLARATION_ORDERS
-            for o in _TB + _BT
-        },
-        **{(shape, o): _CORRIDOR for shape in _FED_SHAPES for o in _BT},
-        **{
-            (_AUTO_GRID, o): (
-                "the bundle carried over the top keeps less canvas margin than "
-                "it reserved"
-            )
-            for o in _BT
         },
         **{
             (_AUTO_GRID, o): "the inferred grid reverses the flow and aborts"

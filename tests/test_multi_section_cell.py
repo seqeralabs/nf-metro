@@ -14,11 +14,14 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import SECTION_X_PADDING
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.pass_metrics import min_inter_section_gap
 from nf_metro.layout.section_placement import _pack_cells
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Section
+from nf_metro.render.svg import build_render_plan
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 TOPO_DIR = EXAMPLES_DIR / "topologies"
@@ -149,3 +152,42 @@ def test_packed_member_stations_inside_bbox(sid):
             f"{st_id} x={st.x:.0f} outside packed bbox "
             f"[{_left(sec):.0f},{_right(sec):.0f}] of {sid}"
         )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["fanout_intersection_shared_channel", "samerow_bypass_over_top_flat_bundle"],
+)
+@pytest.mark.parametrize("section_x_gap", [0.0, 20.0])
+def test_packed_members_keep_the_gap_adjacent_columns_keep(name, section_x_gap):
+    """A route descends between two members of a cell as it does between two
+    columns, so a small ``section_x_gap`` leaves either the same floor."""
+    path = TOPO_DIR / f"{name}.mmd"
+    g = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"section_x_gap": section_x_gap},
+    )
+    build_render_plan(g, resolve_theme(g))
+    for members in g.cell_packs.values():
+        secs = sorted((g.sections[m] for m in members), key=_left)
+        for upstream, downstream in zip(secs, secs[1:]):
+            assert _left(downstream) - _right(upstream) >= min_inter_section_gap()
+
+
+@pytest.mark.parametrize("name", ["merge_right_entry", "merge_leftmost_sink_branch"])
+def test_sections_keep_the_column_gap_across_an_empty_column(name):
+    """Row neighbours whose columns have an empty one between them stand as far
+    apart as neighbours in adjacent columns, whatever ``section_x_gap`` says."""
+    path = TOPO_DIR / f"{name}.mmd"
+    g = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"section_x_gap": 0.0},
+    )
+    build_render_plan(g, resolve_theme(g))
+    rows = {s.grid_row for s in g.sections.values()}
+    for row in rows:
+        secs = sorted((s for s in g.sections.values() if s.grid_row == row), key=_left)
+        for upstream, downstream in zip(secs, secs[1:]):
+            assert _left(downstream) - _right(upstream) >= min_inter_section_gap()

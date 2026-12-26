@@ -1,0 +1,279 @@
+"""Committed maps under the layout options a user may set.
+
+A render that breaks a curve or corridor invariant raises, so building the plan
+is itself the check that the map draws; each test adds the measure its option
+strains.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.pass_metrics import graph_radius_context
+from nf_metro.layout.route_reservations import _record_regions
+from nf_metro.layout.routing.common import section_header_top
+from nf_metro.parser.model import MetroGraph
+from nf_metro.render.svg import ROUTING_ABORTS, build_render_plan
+
+ROOT = Path(__file__).resolve().parent.parent
+_Points = list[tuple[float, float]]
+
+
+def _drawn(
+    path: str, **options: object
+) -> tuple[MetroGraph, dict[tuple[str, str, str], _Points]]:
+    """The laid-out graph and every drawn polyline by connection and line."""
+    file = ROOT / path
+    graph = prepare_graph(
+        file.read_text(), source_dir=str(file.parent), layout_options=options
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    return graph, {
+        (r.edge.source, r.edge.target, r.line_id): [(x, y) for x, y in points]
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+    }
+
+
+@pytest.mark.parametrize("y_spacing", [55.0, 60.0])
+def test_lines_joining_one_port_through_two_merges_share_a_jogs_length(
+    y_spacing: float,
+) -> None:
+    """Two lines reach one port through a merge junction each; the jog both
+    take holds the inner corner of one end and the outer corner of the other."""
+    _graph, drawn = _drawn(
+        "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd",
+        y_spacing=y_spacing,
+    )
+    for line in ("m1", "m2"):
+        jog = drawn[
+            ("__junction_z1__exit_right", f"__merge_z3__entry_left__{line}", line)
+        ]
+        assert abs(jog[-2][1] - jog[-3][1]) >= 24.0
+
+
+def test_a_feeder_rides_its_trunk_past_the_widest_arc_of_its_bundle() -> None:
+    """The feeders of one trunk nest where they join it, at a wide lane pitch
+    as at the usual one."""
+    _drawn(
+        "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
+        track_gap=3.0,
+    )
+
+
+@pytest.mark.parametrize("y_spacing", [55.0, 60.0])
+def test_a_line_joining_a_jog_widens_the_corner_it_nests_in(y_spacing: float) -> None:
+    """``l2`` joins the jog of ``l0`` and ``l1`` on its way to their port, so
+    their far corner nests three lines and the near one two."""
+    _graph, drawn = _drawn(
+        "tests/data/trunk_corner_groups/f8402303.mmd", y_spacing=y_spacing
+    )
+    jog = drawn[("sec4__exit_left", "sec5__entry_bottom", "l0")]
+    assert abs(jog[2][1] - jog[1][1]) >= 28.0
+
+
+@pytest.mark.parametrize("stroke_scale", [0.6, 1.6])
+def test_a_run_of_exactly_two_corners_is_long_enough(stroke_scale: float) -> None:
+    """A jog the seats give two corner radii draws, whatever the last binary
+    digit of its length."""
+    _drawn("tests/data/canvas_placement/f8401369.mmd", stroke_scale=stroke_scale)
+
+
+@pytest.mark.parametrize("stroke_scale", [1.5, 3.0])
+def test_a_lines_return_leg_clears_the_turn_it_came_out_of(
+    stroke_scale: float,
+) -> None:
+    """``assemblies`` climbs to one section beside its own descent to the
+    next, and the two stand a corner radius apart."""
+    _graph, drawn = _drawn("examples/genomeassembly.mmd", stroke_scale=stroke_scale)
+    climb = drawn[
+        (
+            "__junction_raw_asm__exit_right",
+            "__merge_scaffolding__entry_left__assemblies",
+            "assemblies",
+        )
+    ][-2][0]
+    descents = [
+        points[1][0]
+        for (source, target, line), points in drawn.items()
+        if source == "__junction_polishing__exit_right"
+        and target.startswith("__merge_genome_statistics")
+        and line == "assemblies"
+    ]
+    assert descents
+    assert all(abs(climb - x) >= 10.0 * stroke_scale for x in descents)
+
+
+@pytest.mark.parametrize("stroke_scale", [1.0, 2.0, 3.0])
+def test_a_drop_beside_a_wall_leaves_room_for_the_corner_into_it(
+    stroke_scale: float,
+) -> None:
+    """The branch turns out of its section's side into its drop on a full
+    corner, so the drop stands at least that corner's radius off the side."""
+    graph, drawn = _drawn(
+        "examples/topologies/straight_drop_below.mmd", stroke_scale=stroke_scale
+    )
+    wall = graph.sections["top"].bbox_x + graph.sections["top"].bbox_w
+    drop = drawn[("__junction_top__exit_right", "bottom__entry_top", "branch")]
+    assert drop[1][0] - wall >= max(16.0, 10.0 * stroke_scale)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"center_ports": False},
+        {"line_order": "span", "center_ports": False},
+        {"x_spacing": 40.0},
+        {"x_spacing": 45.0},
+        {"x_spacing": 50.0},
+        {"x_spacing": 55.0},
+    ],
+)
+def test_a_left_entry_near_below_its_feed_is_reached_by_the_wrap(
+    options: dict[str, object],
+) -> None:
+    """``te``'s left port stands within two corners of the junction above it
+    while the map is laid out, so the branch into it runs back through the row
+    gap and comes in from the port's left."""
+    _graph, drawn = _drawn("examples/riboseq_metro.mmd", **options)
+    points = drawn[("__junction_alignment__exit_right", "te__entry_left", "rnaseq")]
+    _out, down, back, drop, land = zip(points, points[1:])
+    assert down[0][0] > points[0][0]
+    assert back[0][1] == back[1][1] and back[1][0] < back[0][0]
+    assert drop[0][0] < points[-1][0]
+    assert land[1][0] > land[0][0]
+
+
+def test_a_left_entry_just_ahead_of_its_feed_is_reached_by_the_wrap() -> None:
+    """At twice the stroke weight ``te``'s left port stands just right of the
+    junction in the row above, nearer than the two corners of one descent, so
+    ``rnaseq`` runs back through the row gap with the bundle bound for
+    ``psite`` and comes in from the port's left."""
+    _graph, drawn = _drawn(
+        "tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd",
+        stroke_scale=2.0,
+    )
+    points = drawn[("__junction_alignment__exit_right", "te__entry_left", "rnaseq")]
+    assert points[0][0] < points[-1][0]
+    _out, down, back, drop, land = zip(points, points[1:])
+    assert down[0][0] > points[0][0]
+    assert back[0][1] == back[1][1] and back[1][0] < back[0][0]
+    assert drop[0][0] < points[-1][0]
+    assert land[1][0] > land[0][0]
+
+
+def test_a_left_entry_in_the_next_column_keeps_its_one_descent() -> None:
+    """The gap between the two columns opens for the descent, so a port that
+    starts nearer than two corners is reached by one all the same."""
+    _graph, drawn = _drawn(
+        "tests/fixtures/regressions/fanout_repeat_reach_sorted_depth_span.mmd",
+        section_x_gap=20.0,
+    )
+    for target in ("t0", "t1"):
+        points = drawn[("__junction_src__exit_right", f"{target}__entry_left", "rep")]
+        assert len(points) == 4
+
+
+def test_a_wrap_out_of_a_packed_cell_passes_below_its_row() -> None:
+    """The wrap runs right of its source, below the row, and up left of its
+    target."""
+    graph, drawn = _drawn(
+        "examples/topologies/packed_cell_left_entry_blocked_top_corridor.mmd",
+        stroke_scale=3.0,
+    )
+    source, target = graph.sections["source"], graph.sections["target"]
+    points = drawn[("source__exit_right", "target__entry_left", "flow")]
+    assert source.bbox_x + source.bbox_w < points[1][0]
+    assert points[-2][0] < target.bbox_x
+    assert max(y for _x, y in points) > max(
+        s.bbox_y + s.bbox_h for s in graph.sections.values()
+    )
+
+
+@pytest.mark.parametrize("name", ["variantbenchmarking", "variantbenchmarking_auto"])
+def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) -> None:
+    """The run into a right entry comes in from beyond the section's right
+    side."""
+    graph, drawn = _drawn(f"examples/{name}.mmd", font_scale=2.0)
+    target = graph.sections["benchmarking"]
+    points = drawn[
+        ("__junction_filtering__exit_right", "benchmarking__entry_right", "test")
+    ]
+    assert points[-2][0] > target.bbox_x + target.bbox_w
+
+
+@pytest.mark.parametrize(
+    ("path", "font_scale", "section"),
+    [
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_fan.mmd",
+            2.0,
+            "upper_target",
+        ),
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_multiline_branch.mmd",
+            2.0,
+            "upper_target",
+        ),
+        ("tests/fixtures/regressions/approach_order_tied_risers.mmd", 1.5, "sec4"),
+        ("tests/fixtures/regressions/approach_order_tied_risers.mmd", 2.0, "sec4"),
+        (
+            "tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd",
+            2.0,
+            "orf_calling",
+        ),
+    ],
+)
+def test_a_gap_widened_for_its_runs_holds_the_title_that_wraps_into_it(
+    path: str, font_scale: float, section: str
+) -> None:
+    """The title over the lower box wraps once the gap opens, and the runs in
+    the gap stand clear of it."""
+    graph, drawn = _drawn(path, font_scale=font_scale)
+    lower = graph.sections[section]
+    with graph_radius_context(graph):
+        title_top = section_header_top(graph, lower)
+    above = [
+        a[1]
+        for points in drawn.values()
+        for a, b in zip(points, points[1:])
+        if a[1] == b[1]
+        and lower.bbox_y - 100.0 < a[1] < lower.bbox_y
+        and min(a[0], b[0]) < lower.bbox_x + lower.bbox_w
+        and max(a[0], b[0]) > lower.bbox_x
+    ]
+    boxes_above = max(
+        s.bbox_y + s.bbox_h
+        for s in graph.sections.values()
+        if s.bbox_y + s.bbox_h < lower.bbox_y
+        and s.bbox_x < lower.bbox_x + lower.bbox_w
+        and lower.bbox_x < s.bbox_x + s.bbox_w
+    )
+    in_gap = [y for y in above if y > boxes_above]
+    assert in_gap
+    assert max(in_gap) <= title_top
+
+
+def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
+    """A route that does not draw its record's runs aborts the render as every
+    other routing defect does."""
+    graph, _points = _drawn(
+        "examples/topologies/bottom_exit_stacked_right_entry_fan.mmd"
+    )
+    route = next(
+        r
+        for r in build_render_plan(graph, resolve_theme(graph)).routes
+        if r.edge.target == "upper_target__entry_right"
+    )
+    with pytest.raises(ROUTING_ABORTS, match="for record runs"):
+        _record_regions(graph, route, [])
+
+
+def test_mates_of_unequal_run_counts_refuse_as_a_routing_abort() -> None:
+    """Bundle mates whose records state different runs refuse the bundle as a
+    routing defect: the shortest-run measure counts only the mates taking a
+    run's two turns with it, so it reads no run a mate does not have."""
+    with pytest.raises(ROUTING_ABORTS, match="l4 runs xyx, l3 runs xyxyx"):
+        _drawn("tests/data/gate_witnesses/f8401189.mmd", stroke_scale=3.0)

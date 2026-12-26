@@ -194,15 +194,11 @@ _COLUMN_THROUGH_LABELS = pytest.mark.xfail(
             "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
             marks=_COLUMN_THROUGH_LABELS,
         ),
-        pytest.param(
-            "tests/data/canvas_placement/f8400369.mmd", marks=_COLUMN_THROUGH_LABELS
-        ),
+        "tests/data/canvas_placement/f8400369.mmd",
         pytest.param(
             "tests/data/canvas_placement/f8404589.mmd", marks=_COLUMN_THROUGH_LABELS
         ),
-        pytest.param(
-            "tests/data/gate_witnesses/f8404544.mmd", marks=_COLUMN_THROUGH_LABELS
-        ),
+        "tests/data/gate_witnesses/f8404544.mmd",
     ],
     ids=lambda path: Path(path).stem,
 )

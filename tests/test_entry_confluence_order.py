@@ -3,31 +3,27 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS, DIAGONAL_RUN
+from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
-from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.common import (
     OpposingEntryConfluence,
     PeeloffTail,
     RoutedPath,
     iter_opposing_entry_confluences,
-    opposing_entry_confluence_slots,
     port_peeloff_tail,
 )
-from nf_metro.layout.routing.context import _build_routing_context
 from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     _segments_properly_cross,
     check_opposing_entry_confluence_order,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section
+from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "examples" / "topologies" / "leftward_up_exit_turn_order.mmd"
@@ -221,81 +217,3 @@ def test_complete_opposing_candidate_is_recognised() -> None:
         "a": PeeloffTail(0.0, 0.0, 100.0, 100.0, 1, 1, 1),
         "b": PeeloffTail(200.0, 4.0, 104.0, 104.0, -1, 1, 1),
     }
-
-
-def _swap_confluence_channels(feeders: dict[str, RoutedPath]) -> None:
-    first_x = feeders["feed_a"].points[-3][0]
-    second_x = feeders["feed_b"].points[-3][0]
-    for point_index in (-3, -2):
-        feeders["feed_a"].points[point_index] = (
-            second_x,
-            feeders["feed_a"].points[point_index][1],
-        )
-        feeders["feed_b"].points[point_index] = (
-            first_x,
-            feeders["feed_b"].points[point_index][1],
-        )
-
-
-def test_planner_owned_opposing_group_is_left_atomic() -> None:
-    graph, offsets, routes, feeders = _feeders()
-    _swap_confluence_channels(feeders)
-    feeders["feed_a"].fan_route_emitter = "planned"
-    before = {line_id: list(route.points) for line_id, route in feeders.items()}
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-
-    routing_normalize._stagger_convergent_distinct_lines(routes, ctx)
-
-    assert {line_id: route.points for line_id, route in feeders.items()} == before
-
-
-def test_obstructed_opposing_group_is_left_atomic() -> None:
-    graph, offsets, routes, feeders = _feeders()
-    _swap_confluence_channels(feeders)
-    bundle = next(iter(iter_opposing_entry_confluences(routes, graph, 4.0)))
-    slots = opposing_entry_confluence_slots(bundle, graph, 4.0)
-    blocked_x = slots["feed_a"].peel_x
-    graph.sections["obstacle"] = Section(
-        id="obstacle",
-        name="Obstacle",
-        bbox_x=blocked_x - 5.0,
-        bbox_y=180.0,
-        bbox_w=10.0,
-        bbox_h=130.0,
-    )
-    before = {line_id: list(route.points) for line_id, route in feeders.items()}
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-
-    routing_normalize._stagger_convergent_distinct_lines(routes, ctx)
-
-    assert {line_id: route.points for line_id, route in feeders.items()} == before
-
-
-def test_opposing_group_with_an_extra_mapped_approach_uses_generic_ownership(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    graph, offsets, routes, feeders = _feeders()
-    port_id = feeders["feed_a"].edge.target
-    extra = replace(
-        feeders["feed_a"],
-        edge=Edge(
-            feeders["feed_a"].edge.source,
-            "source_a",
-            feeders["feed_a"].line_id,
-        ),
-        points=list(feeders["feed_a"].points),
-    )
-    routes.append(extra)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-    ctx.merge.entry_port_for["source_a"] = port_id
-
-    def fail_if_compatibility_claims_group(*_args, **_kwargs):
-        pytest.fail("partial destination group reached compatibility slotting")
-
-    monkeypatch.setattr(
-        routing_normalize,
-        "opposing_entry_confluence_slots",
-        fail_if_compatibility_claims_group,
-    )
-
-    routing_normalize._stagger_convergent_distinct_lines(routes, ctx)

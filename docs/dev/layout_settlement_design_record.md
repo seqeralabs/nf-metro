@@ -19,7 +19,7 @@ The settlement work merged in `36089574` measured several alternatives while def
 Landing boxes were removed from a reservation's blockers only when every claim in that reservation landed in the box.
 The corpus published the same claims on 557 reservations with or without that reduction.
 Six reservations in four fixtures had claims that disagreed about a landing box, and a union would have removed a blocker other claims in the same reservation needed.
-The `reportho.metro` column 4-to-5 corridor is retained as the concrete regression case in `test_a_box_only_one_claims_run_ends_inside_bounds_the_whole_reservation`.
+`test_a_reservation_lands_only_in_a_box_every_claim_ends_inside` pins that reduction as the intersection of the claims' landing sets.
 
 The settlement contract originally quoted 557 realized gap reservations and 1007 claims as if those totals were pinned.
 Re-measuring `bd0b805a` for issue #1699 produced 588 reservations and 1064 claims.
@@ -95,18 +95,9 @@ A fourth, the second arm of `SHARED_TRUNK_CHANNEL`, was measuring the turn radiu
 The corrected arm asks each pair for the clearance its own kind requires.
 The count is now zero by proof rather than by absence of detection, and the renders across that corpus are byte-identical to the ones the six-condition tree drew.
 
-A later measurement established what keeps the remaining four silent, by neutralizing each settlement pass in turn and recording every pair the condition would then have caught.
-
-With `_settle_shared_trunk_channels` neutralized, the same-line arm of `SHARED_TRUNK_CHANNEL` catches 5 pairs on `merge_around_below_leftmost`, all of them central-run pairs.
-Its co-traveling arm catches none anywhere, with or without that pass, because construction already seats same-line flanks at separation 0 and distinct-line flanks at exactly one `OFFSET_STEP`.
-
-With `_settle_opposing_landing_channels` neutralized, `SHARED_APPROACH_CHANNEL` and `OPPOSING_OPENING_CHANNEL` each catch one pair on `merge_bottom_row_bypass` and one on `merge_feeder_shared_channel_gap`.
-The two opening passes account for none of it, and `_settle_shared_opening_pivots` cannot, because its group key partitions by the travel direction of flank 1.
-
-`_landing_trunk_flank_conflict` sees 32 crowded, entirely unexcused pairs across 5 fixtures.
-`_settle_landing_trunk_flanks` clears every one, and every one sits at `endpoint - landing = 30` against a `clearance + curve_radius = 21` requirement.
-`merge_gap_min()`, 50 at the base radius, holds that 9px of headroom, not fixture geometry.
-Its three excuse predicates fire nowhere in the corpus.
+No settlement pass seats the pairs the remaining four conditions name.
+The corridor record seats them before routing: runs sharing a corridor are ordered and stand on blocks that keep the spacing each neighbouring pair owes, so a same-line pair shares a block at separation 0 and a distinct-line pair stands at least one `OFFSET_STEP` apart.
+The four conditions stay as feasibility refusals in `_validate_final_convergence_feasibility`.
 `test_every_corpus_convergence_is_planned_not_left_to_compatibility` in `tests/test_convergence_planner.py` is the live guard.
 It asserts the absence rather than any of the totals listed earlier.
 

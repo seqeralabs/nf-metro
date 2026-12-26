@@ -373,6 +373,9 @@
     "_guard_bridges|None",
     "_guard_section_headers_clear_routes|None",
     "_guard_section_headers_fit_box_width|None",
+    "_guard_record_runs_keep_their_clearance|None",
+    "_guard_runs_stand_below_the_title_band|None",
+    "_guard_record_corners_are_concentric|None",
     "_guard_section_headers_hold_the_reserved_band|None"
   ]
 }

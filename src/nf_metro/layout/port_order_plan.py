@@ -1271,7 +1271,18 @@ class PortOrderBuilder:
             for i, lid in enumerate(lines)
             if (source_id, True) in self.upstream_sources(entry_id, lid)
         ]
-        inner = min(mine) > 0 if turn > 0 else max(mine) < len(lines) - 1
+        # A branch nests inside the lanes that turn with it alone: a line
+        # forking the other way leaves the bundle before the turn.
+        with_it = [
+            i
+            for i, lid in enumerate(lines)
+            if any(
+                _lateral(direction_vector(port_travel(port)), _ORIGIN, heading) * turn
+                > 0
+                for port in self.fork_entries(source_id, lid)
+            )
+        ]
+        inner = min(mine) > min(with_it) if turn > 0 else max(mine) < max(with_it)
         facing = _sign(_lateral(direction_vector(heading), _ORIGIN, travel))
         return -facing if inner else facing
 
@@ -1344,6 +1355,23 @@ class PortOrderBuilder:
                 if e.line_id == line_id
             )
         return sorted(found)
+
+    def fork_entries(self, source_id: str, line_id: str) -> list[Port]:
+        """The entry ports *line_id* reaches from *source_id* through
+        junctions alone."""
+        found: dict[str, Port] = {}
+        seen = {source_id}
+        frontier = [source_id]
+        while frontier:
+            for e in self.graph.edges_from(frontier.pop()):
+                if e.line_id != line_id or e.target in seen:
+                    continue
+                seen.add(e.target)
+                if e.target in self.junctions:
+                    frontier.append(e.target)
+                elif e.target in self.graph.ports:
+                    found[e.target] = self.graph.ports[e.target]
+        return [found[k] for k in sorted(found)]
 
     def exit_feeders(self, port_id: str, line_id: str) -> list[str]:
         return sorted(

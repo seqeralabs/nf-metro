@@ -1,17 +1,12 @@
 """A concentric bundle fan anchors its innermost lane at ``CURVE_RADIUS``.
 
-Issue #1961.  Two nesting passes each sized an interior concentric corner's
-radius reference from the wrong cohort -- ``_restack_htrunk`` from the global
-packed-band track index, ``_flanking_reference_radii`` from the max across all
-bundle members -- rather than the lines that actually co-turn at that corner.
-Both inflate the whole fan uniformly: it stays concentric (the lanes share an
-arc centre) but the innermost lane seats one or more steps above
-``CURVE_RADIUS`` instead of exactly at it.
-
-The fix re-anchors every wholesale-translated concentric fan so its innermost
+An interior concentric corner's radius reference is the lines that co-turn
+at that corner, never a wider cohort: a reference taken from a packed-band
+track index or from every bundle member keeps the fan concentric but seats
+its innermost lane one or more steps above ``CURVE_RADIUS``.  The innermost
 lane sits at ``CURVE_RADIUS`` and each outer lane one ``OFFSET_STEP`` wider.
-These tests pin the two regression targets to their exact radius sets and the
-corpus-wide oracle to the tightened ``== CURVE_RADIUS`` property.
+These tests pin two maps to their exact radius sets and the corpus-wide
+oracle to the ``== CURVE_RADIUS`` property.
 """
 
 from __future__ import annotations

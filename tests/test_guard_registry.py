@@ -3,10 +3,10 @@
 The golden-baseline oracle (``test_guard_registry_golden``) pins the *runtime*
 guard call sequence.  These tests pin the *classification* registries
 themselves: every guard and check is registered, the tiers are well-formed,
-and the Tier-A routing-check set provably equals the always-on render
-chokepoint.  The tier table in ``docs/dev/guard_tiers.md`` is hand-maintained
-prose that nothing here parses, so it can still fall behind the registries
-these tests pin.
+and the Tier-A routing-check set provably equals the checks the functions run
+on every render name.  The tier table in ``docs/dev/guard_tiers.md`` is
+hand-maintained prose that nothing here parses, so it can still fall behind
+the registries these tests pin.
 """
 
 from __future__ import annotations
@@ -22,24 +22,9 @@ from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     render_curve_violations,
 )
+from nf_metro.render import svg
 
 VALID_TIERS = {"A", "B", "C"}
-
-
-def _render_chokepoint_checks() -> set[str]:
-    """The ``check_*`` functions :func:`assert_render_curve_invariants` runs.
-
-    It runs exactly the set :func:`render_curve_violations` builds, so that
-    function's source names them.
-    """
-    assert render_curve_violations.__name__ in inspect.getsource(
-        assert_render_curve_invariants
-    )
-    checks = set(
-        re.findall(r"\bcheck_[a-z_]+", inspect.getsource(render_curve_violations))
-    )
-    assert checks
-    return checks
 
 
 def _defined(module, prefix: str) -> set[str]:
@@ -48,6 +33,88 @@ def _defined(module, prefix: str) -> set[str]:
         for name, obj in vars(module).items()
         if name.startswith(prefix) and inspect.isfunction(obj)
     }
+
+
+def _checks_named_in(fn) -> set[str]:
+    """The routing ``check_*`` invariants *fn*'s source names."""
+    named = set(re.findall(r"\bcheck_[a-z_]+", inspect.getsource(fn)))
+    return named & _defined(invariants, "check_")
+
+
+def _assert_call_chain(*chain) -> None:
+    """Each function of *chain* names the next in its source."""
+    for caller, callee in zip(chain, chain[1:]):
+        assert callee.__name__ in inspect.getsource(caller), (
+            f"{caller.__name__} does not call {callee.__name__}"
+        )
+
+
+# Every SVG is built by this chain; each always-on site below hangs off its
+# last link.
+_RENDER_PATH = (
+    svg.render_svg,
+    svg.build_render_plan,
+    svg._build_render_plan_result,
+    svg._build_render_plan_scaled,
+)
+
+
+def _render_chokepoint_checks() -> set[str]:
+    """The ``check_*`` functions :func:`assert_render_curve_invariants` runs.
+
+    It runs exactly the set :func:`render_curve_violations` builds, so that
+    function's source names them.
+    """
+    _assert_call_chain(
+        *_RENDER_PATH,
+        svg._settle_once_on_the_canvas,
+        svg._settle_render_geometry,
+        assert_render_curve_invariants,
+        render_curve_violations,
+    )
+    checks = _checks_named_in(render_curve_violations)
+    assert checks
+    return checks
+
+
+def _drawn_geometry_render_checks() -> set[str]:
+    """The ``check_*`` functions the render plan's guards on drawn geometry run.
+
+    The render plan builder calls each ``_guard_*`` its source names through
+    ``call_guard``, on the drawn polylines, corner radii and header placements
+    that the curve chokepoint does not have.
+    """
+    _assert_call_chain(*_RENDER_PATH)
+    called = re.findall(
+        r"call_guard\(\s*(_guard_\w+)", inspect.getsource(_RENDER_PATH[-1])
+    )
+    assert called
+    return {name for guard in called for name in _checks_named_in(getattr(svg, guard))}
+
+
+def _layout_render_guard_checks() -> set[str]:
+    """The ``check_*`` functions the render-layout chokepoint's guards run."""
+    _assert_call_chain(
+        *_RENDER_PATH,
+        svg._settle_once_on_the_canvas,
+        svg._assert_settled_geometry_is_drawable,
+        guards.assert_render_layout_invariants,
+        guards.render_layout_invariant_specs,
+    )
+    return {
+        name
+        for spec in guards.render_layout_invariant_specs()
+        for name in _checks_named_in(spec.fn)
+    }
+
+
+def _always_on_checks() -> set[str]:
+    """Every ``check_*`` function a function run on every render runs."""
+    return (
+        _render_chokepoint_checks()
+        | _drawn_geometry_render_checks()
+        | _layout_render_guard_checks()
+    )
 
 
 def test_guard_registry_tiers_are_well_formed() -> None:
@@ -93,14 +160,16 @@ def test_check_registry_classifies_every_check() -> None:
     assert all(spec.tier in VALID_TIERS for spec in CHECK_REGISTRY)
 
 
-def test_tier_a_checks_are_exactly_the_render_chokepoint() -> None:
-    """Tier A means 'already always-on'.  For routing checks that is precisely
-    the set called by :func:`assert_render_curve_invariants`, so the two must
-    match exactly -- a check moved in or out of the chokepoint must move tier."""
-    chokepoint = _render_chokepoint_checks()
+def test_tier_a_checks_are_exactly_the_always_on_checks() -> None:
+    """Tier A means 'runs on every render'.  For routing checks that is the set
+    the functions run on every render name: the curve chokepoint
+    :func:`assert_render_curve_invariants`, the render plan's guards on the
+    drawn geometry, and the render-layout chokepoint's guards.  The two sets
+    match exactly, so a check moved into or out of any of them moves tier."""
+    always_on = _always_on_checks()
     tier_a = {spec.name for spec in CHECK_REGISTRY if spec.tier == "A"}
-    assert tier_a == chokepoint, (
-        f"Tier-A checks {sorted(tier_a)} != chokepoint {sorted(chokepoint)}"
+    assert tier_a == always_on, (
+        f"Tier-A checks {sorted(tier_a)} != always-on checks {sorted(always_on)}"
     )
 
 
@@ -136,11 +205,12 @@ def _guards_citing_an_issue() -> dict[str, set[str]]:
 
 
 def test_no_registry_guard_duplicates_an_always_on_check() -> None:
-    """A ``validate=True`` guard that merely raises around a check already in
-    the always-on render chokepoint is pure duplication: the check runs on
-    every render regardless of ``validate``.  The check is the single
-    authority; the guard wrapper must not re-register it."""
-    chokepoint = _render_chokepoint_checks()
+    """A ``validate=True`` guard that merely raises around a check the render
+    already runs on its own, in the curve chokepoint or among the render plan's
+    guards, is pure duplication: the check runs on every render regardless of
+    ``validate``.  The check is the single authority; the guard wrapper must
+    not re-register it."""
+    chokepoint = _render_chokepoint_checks() | _drawn_geometry_render_checks()
     offenders = {}
     for spec in GUARD_REGISTRY:
         refs = set(re.findall(r"\bcheck_[a-z_]+", inspect.getsource(spec.fn)))

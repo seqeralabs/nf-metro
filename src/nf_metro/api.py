@@ -453,9 +453,15 @@ def prepare_graph(
       :class:`~nf_metro.layout.PhaseInvariantError` (not a ``ValueError``;
       indicates a problem in the layout engine's own intermediate state
       rather than the input).
+    - The corridor record that closes layout failing to state a
+      connection's legs or seats:
+      :class:`~nf_metro.layout.corridor_membership.RecordError` or
+      :class:`~nf_metro.layout.corridor_order.SeatError` (neither a
+      ``ValueError`` nor an :class:`~nf_metro.NfMetroError`; a defect in
+      the engine, never downgraded under ``graph.permissive``).
 
     This function only parses and lays out the graph; it never draws it, so
-    it cannot raise the render-time self-checks described in
+    it raises no other render-time self-check described in
     :func:`render_string`'s docstring.
 
     When ``graph.permissive`` is set (``%%metro permissive: true`` or
@@ -539,10 +545,19 @@ def render_string(
       directive to relax, rather than the render-time engine self-check it
       would otherwise raise.
     - At the map's natural (un-folded) width, a raw render-time self-check
-      can fire directly:
-      :class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
+      can fire directly: one of
+      :data:`~nf_metro.render.svg.ROUTING_ABORTS`
+      (:class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
+      :class:`~nf_metro.layout.routing.corridor_cohort_integration.CorridorCohortCompilationError`,
+      :class:`~nf_metro.layout.routing.exit_turns.ExitTurnInvariantError`,
+      :class:`~nf_metro.layout.fan_plans.FanRouteInvariantError`,
+      :class:`~nf_metro.layout.corridor_membership.RecordError`,
+      :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,
+      :class:`~nf_metro.layout.routing.centrelines.SeamError`,
+      :class:`~nf_metro.layout.corridor_order.SeatError`,
       :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
+      :class:`~nf_metro.render.svg.TitleBandRunError`),
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
       :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
       :class:`~nf_metro.render.bridges.BridgeInvariantError`. These are

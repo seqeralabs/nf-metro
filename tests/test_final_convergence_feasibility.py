@@ -1,6 +1,6 @@
 """Final convergence settlement cannot publish infeasible planned geometry."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,13 +15,7 @@ from nf_metro.layout.route_plan import (
     ConvergenceConflictKind,
     RouteSystemId,
 )
-from nf_metro.layout.routing.convergences import (
-    ConvergencePlanExecution,
-    FinalConvergenceFeasibilityError,
-    settle_global_convergence_execution,
-)
 from nf_metro.layout.routing.core import observe_route_edges
-from nf_metro.layout.routing.member_geometry import empty_member_geometry_execution
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.route_topology import ResolvedEdge
 
@@ -30,7 +24,6 @@ ROOT = Path(__file__).parents[1]
 
 def test_same_source_channels_from_distinct_systems_never_share_a_carrier() -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -55,7 +48,6 @@ def test_same_source_channels_from_distinct_systems_never_share_a_carrier() -> N
 
 def test_disjoint_same_system_exit_channels_do_not_share_a_carrier() -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -85,7 +77,6 @@ def test_same_direction_distinct_lines_require_the_maps_lane_pitch(
     pitch: float,
 ) -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -151,7 +142,6 @@ def test_plan_gap_channel_rejects_missing_carrier_provenance(field: str) -> None
 
     with pytest.raises(ValueError, match="complete carrier provenance"):
         convergences._PlanGapChannel(
-            None,
             100.0,
             0.0,
             100.0,
@@ -227,96 +217,6 @@ def test_shared_source_convergences_fuse_one_opening_carrier() -> None:
     assert len({channel.coordinate for _rank, channel in channels}) == 1
 
 
-def test_coupled_flank_moves_do_not_leave_order_dependent_resident_channels(
-    monkeypatch,
-) -> None:
-    @dataclass(frozen=True)
-    class Plan:
-        id: str
-        trunk_axis: object
-        coordinate: float
-        line_id: str
-        tag: str
-
-    axis = SimpleNamespace(axis=convergences.DemandAxis.X)
-
-    def channels(plan, graph, lookup):
-        return (
-            convergences._PlanGapChannel(
-                1,
-                plan.coordinate,
-                0.0,
-                100.0,
-                True,
-                (0, 0),
-                frozenset({plan.line_id}),
-                frozenset({plan.tag}),
-                frozenset({plan.line_id}),
-                frozenset({f"{plan.line_id}-connector"}),
-                RouteSystemId("system"),
-                frozenset({plan.line_id}),
-                False,
-            ),
-        )
-
-    fixed = convergences._PlanGapChannel(
-        None,
-        100.0,
-        0.0,
-        100.0,
-        False,
-        (0, 0),
-        frozenset({"fixed"}),
-        frozenset({"fixed"}),
-        frozenset({"fixed-source"}),
-        frozenset({"fixed-connector"}),
-        RouteSystemId("system"),
-        frozenset({"fixed-source"}),
-        True,
-    )
-    monkeypatch.setattr(convergences, "gap_lookup_geometry", lambda graph: None)
-    monkeypatch.setattr(convergences, "_plan_gap_channels", channels)
-    monkeypatch.setattr(
-        convergences,
-        "_gap_channels_crowd",
-        lambda channel, obstacle, pitch: bool(
-            channel.claimant_member_ids & {"trigger", "third"}
-        ),
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_move_trunk_flank",
-        lambda plan, flank_rank, coordinate: replace(plan, coordinate=coordinate),
-    )
-    monkeypatch.setattr(
-        convergences, "_landing_trunk_flank_conflict", lambda *args: None
-    )
-
-    def lane_coordinate(plan, flank_rank, coordinate, obstacles, *args, **kwargs):
-        if plan.tag == "trigger":
-            return 20.0
-        return sum({obstacle.coordinate for obstacle in obstacles})
-
-    monkeypatch.setattr(convergences, "_flank_lane_coordinate", lane_coordinate)
-
-    def settle(first_coordinate: float) -> float:
-        plans = (
-            Plan("first", axis, first_coordinate, "shared", "first"),
-            Plan("trigger", axis, first_coordinate, "shared", "trigger"),
-            Plan("third", axis, 50.0, "third", "third"),
-        )
-        settled = convergences._settle_opposing_gap_flanks(
-            plans,
-            SimpleNamespace(),
-            curve_radius=8.0,
-            pitch=OFFSET_STEP,
-            fixed_channels=(fixed,),
-        )
-        return settled[2].coordinate
-
-    assert settle(3.0) == settle(7.0) == 120.0
-
-
 def test_chained_source_exemption_does_not_hide_target_flank_collision(
     monkeypatch,
 ) -> None:
@@ -353,7 +253,7 @@ def test_chained_source_exemption_does_not_hide_target_flank_collision(
     monkeypatch.setattr(
         convergences,
         "_landing_cross_segment",
-        lambda candidate, graph: (
+        lambda candidate: (
             (target_flank[1], target_flank[0]) if candidate is landing else None
         ),
     )
@@ -394,7 +294,12 @@ def test_fan_in_coupled_convergence_flanks_move_as_one_allocation() -> None:
         same_line=False, counter_running=False, curve_radius=CURVE_RADIUS
     )
 
-    assert member_channel.start[0] == member_channel.end[0] == 216.0
+    # Nothing pins the two-lane block, so it centres in the gap between the
+    # source and step_a boxes.
+    gap_lo = graph.sections["source"].bbox_x + graph.sections["source"].bbox_w
+    gap_hi = graph.sections["step_a"].bbox_x
+    centred = (gap_lo + gap_hi - OFFSET_STEP) / 2
+    assert member_channel.start[0] == member_channel.end[0] == centred
     assert convergence_columns == {member_channel.start[0] + clearance}
     assert all(plan.owns_geometry for plan in observation.plan.convergence_plans)
 
@@ -412,11 +317,16 @@ def test_genomic_pipeline_mirrored_bundles_keep_exact_line_channels() -> None:
         for channel in convergences._plan_gap_channels(plan, graph, lookup)
         if channel.gap == (0, 1)
     )
-    member_channels = tuple(
-        (plan, channel)
-        for plan in observation.plan.member_geometry_plans
-        for channel in plan.gap_channels
-        if (channel.gap_lo_col, channel.row) == (0, 1)
+    gap_lo = (
+        graph.sections["variant_calling"].bbox_x
+        + graph.sections["variant_calling"].bbox_w
+    )
+    gap_hi = graph.sections["post_vc"].bbox_x
+    drawn_legs = tuple(
+        (route.line_id, start[0])
+        for route in observation.routes
+        for start, end in zip(route.points, route.points[1:])
+        if start[0] == end[0] and gap_lo < start[0] < gap_hi
     )
 
     assert convergence_channels
@@ -427,12 +337,8 @@ def test_genomic_pipeline_mirrored_bundles_keep_exact_line_channels() -> None:
             for _plan, channel in convergence_channels
             if channel.line_ids == frozenset({line_id})
         }
-        member_columns = {
-            channel.start[0]
-            for plan, channel in member_channels
-            if plan.edge.line_id == line_id
-        }
-        assert convergence_columns == member_columns
+        drawn_columns = {x for line, x in drawn_legs if line == line_id}
+        assert convergence_columns == drawn_columns
 
 
 def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
@@ -477,102 +383,18 @@ def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
         same_line=False, counter_running=False, curve_radius=CURVE_RADIUS
     )
 
-    assert member_channel.start[0] == member_channel.end[0] == 256.0
+    # The inner lane of the block turns one full curve radius past the fork,
+    # which holds the block above the gap's centre.
+    fork = graph.stations["__junction_raw_asm__exit_right"].x
+    gap_lo = graph.sections["raw_asm"].bbox_x + graph.sections["raw_asm"].bbox_w
+    gap_hi = graph.sections["organellar_assembly"].bbox_x
+    assert fork + CURVE_RADIUS > (gap_lo + gap_hi - OFFSET_STEP) / 2
+    assert member_channel.start[0] == member_channel.end[0] == fork + CURVE_RADIUS
     assert convergence_columns == {member_channel.start[0] + clearance}
     assert tuple(route.points) == member.points
     assert tuple(
         route.points[member_channel.segment_rank : member_channel.segment_rank + 2]
     ) == (member_channel.start, member_channel.end)
-
-
-def test_starved_final_settlement_does_not_publish_crowded_plan(monkeypatch) -> None:
-    path = ROOT / "examples" / "topologies" / "fan_in_merge.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    observation = observe_route_edges(
-        graph, station_offsets=compute_station_offsets(graph)
-    )
-    plan = observation.plan.convergence_plans[0]
-    system_id = plan.system_id
-    edge_order = tuple(member.edge for member in observation.plan.members)
-    query = convergences._query((plan,), edge_order)
-    execution = ConvergencePlanExecution((plan,), (), (), (), query)
-    convergence_channel = convergences._PlanGapChannel(
-        1,
-        100.0,
-        0.0,
-        100.0,
-        True,
-        (0, 0),
-        frozenset({"convergence"}),
-        frozenset({"convergence-member"}),
-        frozenset({"convergence-source"}),
-        frozenset({"convergence-connector"}),
-        system_id,
-        frozenset({"convergence-source"}),
-        False,
-    )
-    member_channel = convergences._PlanGapChannel(
-        None,
-        102.0,
-        0.0,
-        100.0,
-        True,
-        (0, 0),
-        frozenset({"member"}),
-        frozenset({"member"}),
-        frozenset({"member-source"}),
-        frozenset({"member-connector"}),
-        system_id,
-        frozenset({"member-source"}),
-        True,
-    )
-
-    monkeypatch.setattr(
-        convergences,
-        "_planned_member_gap_channels",
-        lambda plans, member_geometry: (member_channel,),
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_plan_gap_channels",
-        lambda candidate, graph, lookup: (convergence_channel,),
-    )
-    monkeypatch.setattr(convergences, "gap_lookup_geometry", lambda graph: None)
-    monkeypatch.setattr(convergences, "_system_conflict", lambda plans, ctx: None)
-    for name in (
-        "_settle_shared_trunk_channels",
-        "_settle_shared_opening_pivots",
-        "_settle_landing_trunk_flanks",
-    ):
-        monkeypatch.setattr(convergences, name, lambda plans, *args, **kwargs: plans)
-    monkeypatch.setattr(
-        convergences,
-        "_settle_opposing_landing_channels",
-        lambda plans, *args, **kwargs: plans,
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_settle_opposing_gap_flanks",
-        lambda plans, *args, **kwargs: plans,
-    )
-
-    with pytest.raises(
-        FinalConvergenceFeasibilityError,
-        match="crowds a planned member channel",
-    ):
-        settle_global_convergence_execution(
-            execution,
-            graph,
-            SimpleNamespace(
-                curve_radius=8.0,
-                offset_step=OFFSET_STEP,
-                prior_exit_turn_dispositions=None,
-            ),
-            exit_turn_plans=(),
-            member_geometry=empty_member_geometry_execution(),
-            planned_system_ids=frozenset({system_id}),
-            include_resources=False,
-        )
 
 
 def test_a_pair_settlement_cannot_seat_is_refused_rather_than_re_emitted() -> None:

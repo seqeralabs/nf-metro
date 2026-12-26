@@ -16,17 +16,14 @@ from types import SimpleNamespace
 import pytest
 
 from nf_metro.layout import engine
-from nf_metro.layout.fan_plans import FanRouteInvariantError
 from nf_metro.layout.phases.guards import (
     FoldThresholdError,
     LayoutInvariantError,
     PhaseInvariantError,
 )
-from nf_metro.layout.routing.convergences import ConvergenceInvariantError
-from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.render.section_header import SectionHeaderClashError
+from nf_metro.render import svg
+from nf_metro.render.svg import ROUTING_ABORTS
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -162,16 +159,19 @@ def test_deferred_route_guard_failure_propagates_from_validated_layout(
     assert raised.value is failure
 
 
-@pytest.mark.parametrize(
-    "error_type",
-    [
-        ConvergenceInvariantError,
-        CurveInvariantError,
-        ExitTurnInvariantError,
-        FanRouteInvariantError,
-        SectionHeaderClashError,
-    ],
-)
+def test_every_self_check_the_render_defines_is_a_routing_abort() -> None:
+    defined = {
+        value
+        for value in vars(svg).values()
+        if isinstance(value, type)
+        and issubclass(value, Exception)
+        and value.__module__ == svg.__name__
+    }
+    assert defined
+    assert defined <= set(ROUTING_ABORTS)
+
+
+@pytest.mark.parametrize("error_type", ROUTING_ABORTS)
 def test_deferred_route_guard_invariant_has_layout_boundary(
     monkeypatch, error_type
 ) -> None:

@@ -49,6 +49,7 @@ took rather than a fixed band above ``bbox_y``.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -56,10 +57,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
-from nf_metro.layout.constants import SAME_COORD_TOLERANCE, SECTION_HEADER_PROTRUSION
+from nf_metro.layout.constants import (
+    CANVAS_ORIGIN_MARGIN,
+    SAME_COORD_TOLERANCE,
+    SECTION_HEADER_PROTRUSION,
+)
 from nf_metro.layout.geometry import point_to_polyline_distance
-from nf_metro.layout.title_band import title_band_bottom
-from nf_metro.parser.model import MetroGraph, Section
+from nf_metro.layout.title_band import outboard_ink_lift, title_band_bottom
+from nf_metro.parser.model import MetroGraph, PortSide, Section
 from nf_metro.render.constants import (
     HEADER_WRAP_CLEARANCE,
     SECTION_HEADER_ROUTE_PAD,
@@ -68,8 +73,6 @@ from nf_metro.render.constants import (
     SECTION_LABEL_TEXT_OFFSET,
     SECTION_NUM_CIRCLE_R_LARGE,
     SECTION_NUM_Y_OFFSET,
-    TITLE_DESCENT_RATIO,
-    title_baseline_y,
 )
 from nf_metro.text_metrics import DEFAULT_TEXT_METRICS, TextRole, text_style
 
@@ -111,8 +114,9 @@ class SectionHeaderPlacement:
     section box rather than toward it, never crossing the box's own border.
     ``keepout`` is the union bbox of badge and title (all lines) used by the
     render-time guard.  ``height_capped`` is True when the wrap wanted more
-    lines than fit before the nearest obstruction in its growth direction (the
-    map title, another section's box, or the canvas edge) and was forced onto
+    lines than fit before the nearest obstruction in its growth direction
+    (another section's box, the map title, or the top edge of the map's own
+    frame) and was forced onto
     fewer, wider lines instead (see :func:`_wrapped_header_geometry`); such a
     header is exempt from :func:`check_section_headers_fit_box_width`, since a
     bounded width overhang is preferable to overlapping something else.
@@ -295,16 +299,19 @@ def _bbox_cols_overlap(a: Section, b: Section) -> bool:
 
 
 def _nearest_section_above(graph: MetroGraph, section: Section) -> float | None:
-    """bbox_bottom of the closest other (x-overlapping) section whose box sits
-    above ``section``, or None when there is no such section."""
+    """bbox_bottom of the closest other section whose box sits above
+    ``section`` and either overlaps it in x or roofs a corridor run that
+    passes over ``section`` (one straight lane has to fit under that box and
+    over this header), or None when there is no such section."""
     best: float | None = None
+    lane_roofs = graph._lanes_between.get(section.id, frozenset())
     for other in graph.sections.values():
         if other.id == section.id or other.bbox_w <= 0 or other.bbox_h <= 0:
             continue
         other_bottom = other.bbox_y + other.bbox_h
         if other_bottom > section.bbox_y + SAME_COORD_TOLERANCE:
             continue
-        if not _bbox_cols_overlap(other, section):
+        if not (_bbox_cols_overlap(other, section) or other.id in lane_roofs):
             continue
         best = other_bottom if best is None else max(best, other_bottom)
     return best
@@ -374,41 +381,55 @@ def _single_line_protrusion(font_size: float) -> float:
     )
 
 
-def _upward_ceiling(
-    graph: MetroGraph, section: Section, title_font_size: float | None
-) -> float:
-    """Y of the lowest thing standing above ``section``'s box: the map title
-    or standalone logo, another section's box, or the canvas top."""
-    ceiling = 0.0
-    if title_font_size is not None:
-        ceiling = title_band_bottom(graph)
-        if graph.title:
-            ceiling = max(
-                ceiling,
-                title_baseline_y(title_font_size)
-                + title_font_size * TITLE_DESCENT_RATIO,
-            )
-    above_bottom = _nearest_section_above(graph, section)
-    if above_bottom is not None:
-        ceiling = max(ceiling, above_bottom)
-    return ceiling
-
-
 class _BandQuery(NamedTuple):
     """The placed geometry one side's free room is read from."""
 
     graph: MetroGraph
     section: Section
     label_font_size: float
-    title_font_size: float | None
+
+
+def _frame_ceiling(graph: MetroGraph, reserving: bool = False) -> float:
+    """Y of the lowest thing standing above every box inside the map's own
+    frame: the bottom of the title/logo band where one is drawn, else the top
+    edge of the margin the layout seats the topmost row under.
+
+    Measured from the topmost box, never from the canvas: that box's badge
+    band stands ``CANVAS_ORIGIN_MARGIN`` below the frame's top edge, and a
+    band deeper than the margin pushes the map down by ``outboard_ink_lift``.
+    A header therefore wraps the same wherever the map stands.
+
+    *reserving* states the room the layout keeps for a header: the whole
+    margin, the most any header has there.  A band takes some of it from the
+    header drawn, so a drawn header never takes a line the layout did not
+    keep, and the layout is the same with a band or without one.
+    """
+    map_top = min(
+        other.bbox_y
+        for other in graph.sections.values()
+        if other.bbox_w > 0 and other.bbox_h > 0
+    )
+    margin_top = map_top - SECTION_HEADER_PROTRUSION - CANVAS_ORIGIN_MARGIN[1]
+    if reserving:
+        return margin_top
+    return margin_top - outboard_ink_lift(graph) + title_band_bottom(graph)
+
+
+def _upward_ceiling(
+    graph: MetroGraph, section: Section, reserving: bool = False
+) -> float:
+    """Y of the lowest thing standing above ``section``'s box: another
+    section's box, or the map frame's ceiling (:func:`_frame_ceiling`)."""
+    ceiling = _frame_ceiling(graph, reserving)
+    above_bottom = _nearest_section_above(graph, section)
+    return ceiling if above_bottom is None else max(ceiling, above_bottom)
 
 
 def _top_edge_room(query: _BandQuery) -> float:
     return max(
         SECTION_HEADER_PROTRUSION,
         _single_line_protrusion(query.label_font_size),
-        query.section.bbox_y
-        - _upward_ceiling(query.graph, query.section, query.title_font_size),
+        query.section.bbox_y - _upward_ceiling(query.graph, query.section),
     )
 
 
@@ -479,7 +500,6 @@ def header_band_room(
     section: Section,
     mode: HeaderMode,
     label_font_size: float,
-    title_font_size: float | None = None,
 ) -> float:
     """Depth of the band the layout leaves free on the side ``mode`` hangs off.
 
@@ -490,14 +510,14 @@ def header_band_room(
     off its own placement:
 
     ``above``/``nudge``
-        down from whatever stands above the box (see :func:`_upward_ceiling`) to
-        ``bbox_y``, but never less than the default position's own reach.  The top
-        side is the one the layout keeps a caption's room on unconditionally -
+        down from the box standing above (see :func:`_nearest_section_above`)
+        to ``bbox_y``, but never less than the default position's own reach.  The
+        top side is the one the layout keeps a caption's room on unconditionally -
         ``SECTION_HEADER_PROTRUSION``, which ``assert_render_header_clearance``
-        gates - so it holds what is drawn there whatever else the geometry says: a
-        title band calibrated for a fixed font can land below a box top placed
-        against other content, and the reservation itself is calibrated for the
-        default label size rather than the scaled one actually drawn.
+        gates - so it holds what is drawn there whatever else the geometry says:
+        the reservation is calibrated for the default label size rather than the
+        scaled one actually drawn.  With no box above, down from the ceiling
+        of the map's own frame (:func:`_frame_ceiling`).
     ``below``
         the inter-row gap under the box, less the ``SECTION_HEADER_PROTRUSION``
         the section below reserves for its own badge.  Unbounded with nothing
@@ -506,9 +526,7 @@ def header_band_room(
         the inter-column gap beside the box.  Unbounded to the right for the same
         reason; to the left it stops at the canvas edge.
     """
-    return _HEADER_SIDES[mode].room(
-        _BandQuery(graph, section, label_font_size, title_font_size)
-    )
+    return _HEADER_SIDES[mode].room(_BandQuery(graph, section, label_font_size))
 
 
 def header_band_protrusion(
@@ -523,27 +541,22 @@ def _fits_its_band(
     section: Section,
     placement: SectionHeaderPlacement,
     label_font_size: float,
-    title_font_size: float | None,
 ) -> bool:
     """True when the caption's protrusion is within the room its own side has."""
-    room = header_band_room(
-        graph, section, placement.mode, label_font_size, title_font_size
-    )
+    room = header_band_room(graph, section, placement.mode, label_font_size)
     return header_band_protrusion(section, placement) <= room + SAME_COORD_TOLERANCE
 
 
 def _max_lines_upward(
-    graph: MetroGraph,
-    section: Section,
-    title_font_size: float | None,
-    font_size: float,
+    graph: MetroGraph, section: Section, font_size: float, reserving: bool = False
 ) -> int:
     """Most lines an ``above``/``nudge`` header can grow to before reaching
-    the map title, another section's box, or the canvas top."""
+    another section's box above it or the ceiling of the map's own frame
+    (:func:`_upward_ceiling`)."""
     available = (
         section.bbox_y
         - _single_line_protrusion(font_size)
-        - _upward_ceiling(graph, section, title_font_size)
+        - _upward_ceiling(graph, section, reserving)
         - HEADER_WRAP_CLEARANCE
     )
     return _lines_for_room(available, font_size)
@@ -636,12 +649,149 @@ def _band_slot_placements(
     return [slot for slot in slots if _placement_clear(slot, polylines)]
 
 
+def _upward_block(
+    graph: MetroGraph,
+    section: Section,
+    label_font_size: float,
+    badges: bool,
+    max_lines: int | None = None,
+) -> _BandBlock:
+    """The header block of the band above the box (``above``/``nudge``).
+
+    A rotated side header runs down a vertical edge and is never wrapped; a
+    horizontal header wraps onto extra lines instead of overhanging bbox_w,
+    growing away from the box - upward for above/nudge, downward for below -
+    capped at however many lines fit before whatever is nearest that way, or
+    at *max_lines* where the caller states it.
+    """
+    circle_r = SECTION_NUM_CIRCLE_R_LARGE
+    badge_r = circle_r if badges and section.has_badge else 0.0
+    lines, length, extra_height, height_capped = _wrapped_header_geometry(
+        section.name,
+        label_font_size,
+        section.bbox_w,
+        _header_length(section.name, label_font_size, badge_r),
+        _max_lines_upward(graph, section, label_font_size)
+        if max_lines is None
+        else max_lines,
+        badge_r,
+    )
+    return _BandBlock(
+        circle_r,
+        badge_r,
+        SECTION_NUM_Y_OFFSET,
+        length,
+        SECTION_LABEL_HALF_HEIGHT_RATIO * label_font_size,
+        lines,
+        extra_height,
+        height_capped,
+    )
+
+
+def upward_header_extent(
+    graph: MetroGraph,
+    section: Section,
+    label_font_size: float,
+    badges: bool,
+    full_wrap: bool = False,
+) -> tuple[float, float, float] | None:
+    """Where ``section``'s header stands above its box: the x extent it may
+    take there and how far above the box it reaches, the badge band
+    ``SECTION_HEADER_PROTRUSION`` plus the extra lines a title too wide for
+    the box wraps onto, which stack upward, away from the box.
+
+    The extent is the header's home, or where the lines of the box's own top
+    ports cross that, the stretch of the band slots a full header band clear
+    of them (the slots that outrank every other position).  None where no
+    such slot is left: the header cannot stand above the box.  A section that
+    draws no box keeps the badge band over its whole width.  With *full_wrap*
+    the title takes every line its box's width asks for, whatever room the band
+    above it has; without it, the most lines that fit there under any title
+    band (:func:`_frame_ceiling`)."""
+    if not section.is_drawn_box:
+        return (
+            section.bbox_x,
+            section.bbox_x + section.bbox_w,
+            SECTION_HEADER_PROTRUSION,
+        )
+    block = _upward_block(
+        graph,
+        section,
+        label_font_size,
+        badges,
+        _UNBOUNDED_WRAP_LINES
+        if full_wrap
+        else _max_lines_upward(graph, section, label_font_size, reserving=True),
+    )
+    reach = SECTION_HEADER_PROTRUSION + block.extra_height
+    stubs = _top_port_stubs(graph, section)
+    above = _above(section.bbox_x, section.bbox_y, block)
+    box_right = section.bbox_x + section.bbox_w
+    if (
+        above.keepout[2] > box_right + SAME_COORD_TOLERANCE
+        and _next_cell_mate_left(graph, section) < math.inf
+    ):
+        return None
+    if not stubs or _placement_clear(above, stubs):
+        return above.keepout[0], above.keepout[2], reach
+    slots = [
+        slot
+        for slot in _band_slot_placements(section, above, block, stubs)
+        if _route_clearance(slot, stubs) >= SECTION_HEADER_PROTRUSION
+    ]
+    if not slots:
+        return None
+    return (
+        min(slot.keepout[0] for slot in slots),
+        max(slot.keepout[2] for slot in slots),
+        reach,
+    )
+
+
+def _next_cell_mate_left(graph: MetroGraph, section: Section) -> float:
+    """Left edge of the nearest section packed to the right of ``section`` in
+    its grid cell; infinite where none is.
+
+    The gap between cell-mates is fixed when they are packed and carries their
+    runs, so the layout keeps no room there for a title wider than its box.  A
+    drawn title may stand over it, clear of the lines drawn, up to
+    ``SECTION_HEADER_SIDE_GAP`` short of the neighbour."""
+    mates = graph.cell_packs.get((section.grid_col, section.grid_row), ())
+    return min(
+        (
+            graph.sections[mate].bbox_x
+            for mate in mates
+            if mate in graph.sections and graph.sections[mate].bbox_x > section.bbox_x
+        ),
+        default=math.inf,
+    )
+
+
+def _top_port_stubs(graph: MetroGraph, section: Section) -> list[Polyline]:
+    """The stretch of the band above ``section``'s box each of its top-edge
+    ports' lines must cross, whatever route they take beyond it."""
+    stubs: list[Polyline] = []
+    for port_id in (*section.entry_ports, *section.exit_ports):
+        port = graph.ports.get(port_id)
+        station = graph.stations.get(port_id)
+        if port is None or station is None or port.side is not PortSide.TOP:
+            continue
+        if not graph.station_lines(port_id):
+            continue
+        stubs.append(
+            [
+                (station.x, section.bbox_y),
+                (station.x, section.bbox_y - SECTION_HEADER_PROTRUSION),
+            ]
+        )
+    return stubs
+
+
 def resolve_section_header_placement(
     graph: MetroGraph,
     section: Section,
     label_font_size: float,
     polylines: list[Polyline] | None = None,
-    title_font_size: float | None = None,
     badges: bool = True,
 ) -> SectionHeaderPlacement:
     """Pick a clash-free position for ``section``'s header (see module docstring).
@@ -650,10 +800,8 @@ def resolve_section_header_placement(
     a line crossing the header band - whether it enters through an edge port or
     merely skirts the box - forces a relocation.  With no polylines supplied the
     default above-left position is returned (used only where routes are not yet
-    available).  ``title_font_size`` sizes the map title's clearance band for an
-    ``above``/``nudge`` header wrapping upward; omit it for an untitled map or
-    when the caller doesn't know the theme yet.  ``badges`` False (a theme
-    without number badges) lays every header out as an unnumbered one."""
+    available).  ``badges`` False (a theme without number badges) lays every
+    header out as an unnumbered one."""
     circle_r = SECTION_NUM_CIRCLE_R_LARGE
     badge_r = circle_r if badges and section.has_badge else 0.0
     num_y = SECTION_NUM_Y_OFFSET
@@ -665,26 +813,14 @@ def resolve_section_header_placement(
     box_right = section.bbox_x + section.bbox_w
     half_text = SECTION_LABEL_HALF_HEIGHT_RATIO * label_font_size
 
-    # A rotated side header runs down a vertical edge and is never wrapped; a
-    # horizontal header wraps onto extra lines instead of overhanging bbox_w,
-    # growing away from the box - upward for above/nudge, downward for below -
-    # capped at however many lines fit before whatever is nearest that way.
     side_length = _header_length(section.name, label_font_size, badge_r)
-    up_max_lines = _max_lines_upward(graph, section, title_font_size, label_font_size)
-    lines, length, extra_height, height_capped = _wrapped_header_geometry(
-        section.name,
-        label_font_size,
-        section.bbox_w,
-        side_length,
-        up_max_lines,
-        badge_r,
-    )
-    block = _BandBlock(
-        circle_r, badge_r, num_y, length, half_text, lines, extra_height, height_capped
-    )
+    block = _upward_block(graph, section, label_font_size, badges)
     above = _above(x0, y0, block)
-    if polylines is None or _placement_clear(above, polylines):
+    stands_above = above.keepout[2] + gap <= _next_cell_mate_left(graph, section)
+    if stands_above and (polylines is None or _placement_clear(above, polylines)):
         return above
+    if polylines is None:
+        polylines = []
 
     down_max_lines = _max_lines_downward(graph, section, label_font_size)
     lines_dn, length_dn, extra_dn, capped_dn = _wrapped_header_geometry(
@@ -714,7 +850,9 @@ def resolve_section_header_placement(
     # upward one). ``_right`` reads downward into always-growable canvas.
     badge_diameter = 2.0 * circle_r
     side_room = section.bbox_h >= badge_diameter
-    band_slots = _band_slot_placements(section, above, block, polylines)
+    band_slots = (
+        _band_slot_placements(section, above, block, polylines) if stands_above else []
+    )
     upright = [*band_slots, _below(x0, box_bottom, down_block)]
     rotated = []
     if (
@@ -735,9 +873,7 @@ def resolve_section_header_placement(
             _Scored(_route_clearance(candidate, polylines), rank, candidate)
             for rank, candidate in enumerate(candidates)
             if _placement_clear(candidate, polylines)
-            and _fits_its_band(
-                graph, section, candidate, label_font_size, title_font_size
-            )
+            and _fits_its_band(graph, section, candidate, label_font_size)
         ]
 
     # A band slot a full header band clear of every route, then the roomiest of
@@ -753,7 +889,7 @@ def resolve_section_header_placement(
     if scored:
         return max(scored, key=lambda item: (item.clearance, -item.rank)).placement
     return _band_shift(
-        _leftmost_clear_band_start(section, above, length, polylines),
+        _leftmost_clear_band_start(section, above, block.length, polylines),
         section,
         block,
     )
@@ -763,13 +899,12 @@ def resolve_all_section_headers(
     graph: MetroGraph,
     label_font_size: float,
     polylines: list[Polyline],
-    title_font_size: float | None = None,
     badges: bool = True,
 ) -> dict[str, SectionHeaderPlacement]:
     """Resolve every drawn section's header placement once, keyed by section id."""
     return {
         section.id: resolve_section_header_placement(
-            graph, section, label_font_size, polylines, title_font_size, badges
+            graph, section, label_font_size, polylines, badges
         )
         for section in graph.sections.values()
         if section.is_drawn_box
@@ -941,7 +1076,6 @@ def check_section_headers_hold_the_reserved_band(
     graph: MetroGraph,
     placements: dict[str, SectionHeaderPlacement],
     label_font_size: float,
-    title_font_size: float | None = None,
 ) -> list[str]:
     """Report every section whose caption reaches past the band its own side has.
 
@@ -963,9 +1097,7 @@ def check_section_headers_hold_the_reserved_band(
         if (section := graph.sections.get(section_id)) is not None
         and section.bbox_w > 0
         and section.bbox_h > 0
-        and not _fits_its_band(
-            graph, section, placement, label_font_size, title_font_size
-        )
+        and not _fits_its_band(graph, section, placement, label_font_size)
     )
 
 

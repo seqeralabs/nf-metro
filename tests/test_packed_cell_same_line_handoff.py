@@ -4,12 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.layout.constants import SECTION_HEADER_PROTRUSION
+from nf_metro.layout.corridor_plan import corridor_path
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.pass_metrics import bypass_clearance
 from nf_metro.layout.routing.common import apply_route_offsets, column_gap_edges
 from nf_metro.layout.routing.core import route_edges
 from nf_metro.layout.routing.invariants import check_packed_cell_same_line_handoff
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.layout.section_placement import _inter_row_routing_minimums
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 TOPOLOGY = (
@@ -20,8 +22,40 @@ TOPOLOGY = (
 )
 
 
-def _routed():
-    graph = parse_metro_mermaid(TOPOLOGY.read_text())
+# Three sections packed in one cell.  ``input`` sends ``ref`` into the first
+# and the third; the second takes ``ref`` in from ``prep``.
+THREE_PACKED = """\
+%%metro line: ref | refs
+%%metro grid: input | 0,0
+%%metro grid: prep | 1,0
+%%metro grid: first,second,third | 2,0
+
+graph LR
+    subgraph input [Inputs]
+        genome [Genome]
+    end
+    subgraph prep [Prepare]
+        index [Index]
+    end
+    subgraph first [First]
+        check [Check]
+    end
+    subgraph second [Second]
+        align [Align]
+    end
+    subgraph third [Third]
+        annotate [Annotate]
+    end
+
+    genome --> |ref| index
+    genome --> |ref| check
+    genome --> |ref| annotate
+    index --> |ref| align
+"""
+
+
+def _routed(text: str | None = None):
+    graph = parse_metro_mermaid(TOPOLOGY.read_text() if text is None else text)
     compute_layout(graph, validate=True)
     offsets = compute_station_offsets(graph)
     routed_paths = route_edges(graph, station_offsets=offsets)
@@ -59,10 +93,11 @@ def test_far_packed_cell_branch_reuses_near_sibling_corridor() -> None:
     assert [c for p in annotation[:3] for c in p] == pytest.approx(
         [c for p in qc[:3] for c in p]
     )
-    assert annotation[3] == pytest.approx(qc[3])
+    assert annotation[3][1] == pytest.approx(qc[3][1])
     gap_left, gap_right = column_gap_edges(graph, 1, 2, row=0)
     assert gap_left <= min(qc[3][0], annotation[3][0])
     assert max(qc[3][0], annotation[3][0]) <= gap_right
+    assert annotation[4][1] > annotation[3][1]
     assert min(y for _x, y in annotation) >= (
         graph.stations["annot__entry_left"].y - 0.1
     )
@@ -129,11 +164,51 @@ def test_top_row_boxes_share_one_header_line() -> None:
 
 
 def test_lower_row_closes_only_to_its_overlapping_upper_sections() -> None:
-    graph, _routes, _routed_paths, _offsets = _routed()
+    """The gap under Input QC holds the runs passing through it and no more:
+    the first a clearance below the box, the last a header and a clearance
+    above the next row's."""
+    graph, routes, _routed_paths, _offsets = _routed()
     qc = graph.sections["qc"]
     scaffold = graph.sections["scaffold"]
-    required = _inter_row_routing_minimums(graph)[(0, 1)]
+    bottom, top = qc.bbox_y + qc.bbox_h, scaffold.bbox_y
 
-    actual = scaffold.bbox_y - (qc.bbox_y + qc.bbox_h)
+    levels = [
+        a[1]
+        for (_source, target, _line), points in routes.items()
+        if target in graph.ports
+        for a, b in zip(points, points[1:])
+        if a[1] == pytest.approx(b[1])
+        and bottom < a[1] < top
+        and min(a[0], b[0]) < qc.bbox_x + qc.bbox_w
+        and max(a[0], b[0]) > qc.bbox_x
+    ]
 
-    assert actual == pytest.approx(required)
+    assert min(levels) - bottom == pytest.approx(bypass_clearance())
+    assert top - max(levels) == pytest.approx(
+        SECTION_HEADER_PROTRUSION + bypass_clearance()
+    )
+
+
+def test_hand_over_leaves_its_line_beside_the_mate_its_own_source_feeds() -> None:
+    """The hand-over into the third of three packed sections rides the branch
+    its own source sends into the first.  The second takes the same line in
+    from another section and carries nothing of it: the route steps down in
+    the gap before the first and passes under both."""
+    graph, routes, routed_paths, _offsets = _routed(THREE_PACKED)
+    key = ("__junction_input__exit_right", "third__entry_left", "ref")
+    (edge,) = (
+        route.edge
+        for route in routed_paths
+        if (route.edge.source, route.edge.target, route.line_id) == key
+    )
+    assert corridor_path(graph, edge).carrier == "first"
+
+    third = routes[key]
+    branch = routes[("__junction_input__exit_right", "first__entry_left", "ref")]
+    assert [c for p in third[:3] for c in p] == pytest.approx(
+        [c for p in branch[:3] for c in p]
+    )
+    step_top, step_bottom = third[3], third[4]
+    assert step_top[0] == pytest.approx(step_bottom[0])
+    assert step_bottom[1] > step_top[1]
+    assert step_top[0] < graph.sections["first"].bbox_x

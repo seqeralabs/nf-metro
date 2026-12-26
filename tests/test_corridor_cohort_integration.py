@@ -38,6 +38,7 @@ from nf_metro.layout.route_reservations import (
     FinalCanvasGeometry,
     RowGapRegion,
 )
+from nf_metro.layout.routing import centrelines
 from nf_metro.layout.routing import corridor_cohort_integration as cci
 from nf_metro.layout.routing import member_geometry as member_geometry_routing
 from nf_metro.layout.routing.common import Direction, graph_offset_step
@@ -130,6 +131,28 @@ def _render(relative_path: str):
     path = ROOT / relative_path
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     return graph, svg.build_observed_render_plan(graph, resolve_theme(graph))
+
+
+def _also_compile_record_runs_movable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Follow every cohort compile with a second compile of the same inputs in
+    which each target the corridor record draws enters movable, as a run the
+    solve may seat.
+
+    The render draws the first compile's plan; the second reads copies and
+    publishes nothing, so it shows the solve acting on a real plan.
+    """
+    real_compile = member_geometry_routing._compile_corridor_cohorts
+
+    def compile_twice(*args, **kwargs):
+        result = real_compile(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(centrelines, "drawn_on_record", lambda _ctx, _key: False)
+            real_compile(*args, **kwargs)
+        return result
+
+    monkeypatch.setattr(
+        member_geometry_routing, "_compile_corridor_cohorts", compile_twice
+    )
 
 
 @pytest.mark.parametrize(
@@ -453,9 +476,12 @@ def test_final_fingerprint_dataclass_field_coverage_is_explicit() -> None:
     }
 
 
-def test_materialized_turnout_radius_mutation_after_cohort_final_is_rejected(
+def test_materialized_curve_radius_mutation_after_cohort_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The final canvas holds each route's corner radii as their own
+    materialised list, which the fingerprint reads, so a radius changed there
+    is rejected though the route itself is untouched."""
     real_guard = svg._assert_final_canvas_read_only_guards
 
     def mutate_after_guard(graph, station_offsets, routes, route_plan, final_canvas):
@@ -463,8 +489,10 @@ def test_materialized_turnout_radius_mutation_after_cohort_final_is_rejected(
         route_index = next(
             index
             for index, route in enumerate(routes)
-            if route.source_turnout is not None
-            and final_canvas.route_curve_radii[index]
+            if route.curve_radii and final_canvas.route_curve_radii[index]
+        )
+        assert final_canvas.route_curve_radii[route_index] is not (
+            routes[route_index].curve_radii
         )
         radii = final_canvas.route_curve_radii[route_index]
         assert isinstance(radii, list)
@@ -2092,10 +2120,9 @@ def test_no_solver_owner_contains_opposite_running_claims(
 ) -> None:
     """No solver cohort or lane equality binds claims travelling opposite ways.
 
-    Seed 77 compiles one cohort over both directions of several shared gaps; a
+    With every run the corridor record draws entered movable, the compile of
+    this map solves one problem whose lanes run both ways along one gap; a
     cohort or equality owner holding both would bundle counter-running lines.
-    Scalar trunk lanes are their own cohort and carry no ledger claim.  The
-    map's ordinary render aborts on a curve guard, so it renders permissively.
     """
     ledgers = []
     problems = []
@@ -2114,20 +2141,23 @@ def test_no_solver_owner_contains_opposite_running_claims(
         member_geometry_routing, "compile_corridor_cohort_plan", capture_ledger
     )
     monkeypatch.setattr(cci, "solve_corridor_cohorts", capture_problem)
-    path = ROOT / "tests/fixtures/hash_seed_determinism/seed_77.mmd"
-    graph = prepare_graph(
-        path.read_text(),
-        layout_options={"permissive": True},
-        source_dir=str(path.parent),
-    )
-    svg.build_observed_render_plan(graph, resolve_theme(graph))
+    _also_compile_record_runs_movable(monkeypatch)
+    _render("tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd")
 
     assert problems
-    for ledger in ledgers:
-        assert {claim.direction for claim in ledger.claims} >= {
-            Direction.U,
-            Direction.D,
+    claims_by_id = {
+        claim.claim_id: claim for ledger in ledgers for claim in ledger.claims
+    }
+    assert any(
+        {
+            claims_by_id[lane.member_id].direction
+            for lane in problem.lanes
+            if lane.member_id in claims_by_id
         }
+        >= pair
+        for _ledger, problem in problems
+        for pair in ({Direction.U, Direction.D}, {Direction.L, Direction.R})
+    )
     for ledger, problem in problems:
         direction_by_claim = {
             claim.claim_id: claim.direction for claim in ledger.claims
@@ -2153,6 +2183,59 @@ def test_no_solver_owner_contains_opposite_running_claims(
 
 
 # --- Endpoint cohort lane ranks over fixed members ---
+
+
+def test_a_cross_line_footprint_order_binds_only_carriers_sharing_a_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lead leaving its carrier orders another line's carrier it passes
+    beside only where the two carriers share a corridor region: carriers in
+    disjoint regions never stand side by side, so no order binds them, while
+    the lead's own endpoint order stands.
+
+    The order is read from the movable re-compile of
+    ``longread_variant_calling``, and the same inputs are built again with one
+    of its two carriers in a region of its own."""
+    real_model = cci._member_footprint_model
+    built: list[tuple[tuple, object]] = []
+
+    def capture(*args):
+        model = real_model(*args)
+        built.append((args, model))
+        return model
+
+    monkeypatch.setattr(cci, "_member_footprint_model", capture)
+    _also_compile_record_runs_movable(monkeypatch)
+    _render("examples/longread_variant_calling.mmd")
+    found = [
+        (args, order, model)
+        for args, model in built
+        for order in model.orders
+        if order.owner_id.startswith("member-footprint-order|")
+    ]
+    assert found
+    (claims, *rest), order, model = found[0]
+    variables = {item.variable_id: item for item in model.variables}
+    moved = variables[order.participant_variable_ids[0]]
+    segment = (moved.member_id, moved.edge_key, moved.segment_rank)
+    apart = RowGapRegion(1000, 1001)
+    assert all(apart not in order_item.regions for order_item in model.orders)
+    separated = tuple(
+        replace(claim, ledger=replace(claim.ledger, region=apart))
+        if (claim.ledger.member_id, claim.target.edge_key, claim.ledger.segment_rank)
+        == segment
+        else claim
+        for claim in claims
+    )
+    rebuilt = {item.owner_id for item in real_model(separated, *rest).orders}
+    original = {item.owner_id for item in model.orders}
+    (lead,) = (
+        witness
+        for witness in order.witness_ids
+        if f"member-footprint-endpoint-order|{witness}" in original
+    )
+    assert order.owner_id not in rebuilt
+    assert f"member-footprint-endpoint-order|{lead}" in rebuilt
 
 
 def _entry_cohort_claim(
@@ -2528,8 +2611,9 @@ _ENDPOINT_RANK_FIXTURES = (
 def test_rendered_endpoint_lanes_rank_over_every_cohort_member(
     relative_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every built allocation problem ranks its endpoint lanes over the whole
-    cohort, and every pinned lane pair agrees with its fixed lanes."""
+    """Every allocation problem the map's compile builds, with each run the
+    corridor record draws entered movable, ranks its endpoint lanes over the
+    whole cohort, and every pinned lane pair agrees with its fixed lanes."""
     built = []
     original = cci._problem
 
@@ -2539,9 +2623,15 @@ def test_rendered_endpoint_lanes_rank_over_every_cohort_member(
         return problem
 
     monkeypatch.setattr(cci, "_problem", capture)
+    _also_compile_record_runs_movable(monkeypatch)
     _render(relative_path)
 
     assert built
+    assert any(
+        claim.ledger.endpoint_cohort_id is not None
+        for claims, _offset_step, _problem in built
+        for claim in claims
+    )
     violations = [
         violation
         for claims, offset_step, problem in built
@@ -2566,159 +2656,6 @@ def test_interleaved_fixed_lane_hash_seed_stable() -> None:
         observations
     )
     assert len({item["svg_sha256"] for item in observations.values()}) == 1
-
-
-def _capture_cohort_compiles(
-    monkeypatch: pytest.MonkeyPatch, relative_path: str
-) -> list[SimpleNamespace]:
-    """Render *relative_path*, keeping every cohort compile's model and components."""
-    current: dict[str, object] = {}
-    records: list[SimpleNamespace] = []
-    real_model = cci._member_footprint_model
-    real_components = cci._atomic_components
-    real_compile = member_geometry_routing.compile_corridor_cohort_plan
-
-    def model(*args, **kwargs):
-        current["model"] = real_model(*args, **kwargs)
-        return current["model"]
-
-    def components(claims, physical, footprint_model):
-        current["components"] = real_components(claims, physical, footprint_model)
-        current.update(claims=claims, physical=physical)
-        return current["components"]
-
-    def compile_plan(ledger, targets, **kwargs):
-        plan = real_compile(ledger, targets, **kwargs)
-        records.append(SimpleNamespace(plan=plan, **current))
-        return plan
-
-    monkeypatch.setattr(cci, "_member_footprint_model", model)
-    monkeypatch.setattr(cci, "_atomic_components", components)
-    monkeypatch.setattr(
-        member_geometry_routing, "compile_corridor_cohort_plan", compile_plan
-    )
-    _render(relative_path)
-    return records
-
-
-def _component_claim_ids(record: SimpleNamespace, component) -> set[str]:
-    return {
-        record.claims[claim_rank].claim_id
-        for physical_rank in component.physical_ranks
-        for claim_rank in record.physical[physical_rank]
-    }
-
-
-def test_trunk_scalar_shares_a_component_with_its_bundled_member(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A trunk held on its bundle solves in one component with the run it holds to.
-
-    The bundle relates the trunk scalar to a member run that is itself a movable
-    lane, so the two coordinates are one decision: solved apart, each lands on
-    the other's coordinate from before the solve.
-    """
-    records = _capture_cohort_compiles(
-        monkeypatch, "examples/topologies/merge_right_entry.mmd"
-    )
-
-    bundles = [
-        (record, bundle) for record in records for bundle in record.model.bundles
-    ]
-    assert bundles
-    for record, bundle in bundles:
-        witness = next(
-            item
-            for item in record.model.witnesses
-            if item.footprint_id == bundle.witness_id
-        )
-        assert witness.coordinate_variable_id is not None
-        run_claims = set(
-            record.model.claim_ids_by_variable[witness.coordinate_variable_id]
-        )
-        assert run_claims
-        scalar_component = next(
-            component
-            for component in record.components
-            if bundle.variable_id in component.scalar_variable_ids
-        )
-        assert run_claims <= _component_claim_ids(record, scalar_component)
-
-
-_JOINT_SOLVE_GRANTS = {
-    "examples/topologies/merge_right_entry.mmd": (350.0,),
-    "tests/fixtures/regressions/perp_entry_column_merge_feeder.mmd": (247.0,),
-}
-
-
-def _run_allocation(record: SimpleNamespace, witness_id: str, axis: int):
-    """The allocation of the member run *witness_id* names along *axis*, if any."""
-    witness = next(
-        item for item in record.model.witnesses if item.footprint_id == witness_id
-    )
-    if witness.axis != axis or not record.model.claim_ids_by_variable.get(
-        witness.coordinate_variable_id or "", ()
-    ):
-        return None
-    return next(
-        item
-        for item in record.plan.allocations
-        if (item.member_id, item.edge_key, item.segment_rank)
-        == (witness.member_id, witness.edge_key, witness.segment_rank)
-    )
-
-
-@pytest.mark.parametrize("relative_path", sorted(_JOINT_SOLVE_GRANTS))
-def test_joint_solve_grant_matches_member_allocation(
-    monkeypatch: pytest.MonkeyPatch, relative_path: str
-) -> None:
-    """A trunk grant and the member run it is coupled to agree on one solve.
-
-    A bundled trunk sits exactly its bundle delta from the run's allocation,
-    and a trunk crowded by a distinct line's run clears that run's allocation
-    by the pitch its forbidden interval states, with the member run left at
-    the coordinate it is drawn at.
-    """
-    records = _capture_cohort_compiles(monkeypatch, relative_path)
-
-    first = records[0]
-    assert (
-        tuple(sorted(grant.coordinate for grant in first.plan.scalar_grants))
-        == (_JOINT_SOLVE_GRANTS[relative_path])
-    )
-    couplings = 0
-    for record in records:
-        grants = {grant.variable_id: grant for grant in record.plan.scalar_grants}
-        for bundle in record.model.bundles:
-            grant = grants[bundle.variable_id]
-            allocation = _run_allocation(record, bundle.witness_id, grant.variable.axis)
-            if allocation is None:
-                continue
-            couplings += 1
-            assert allocation.coordinate == pytest.approx(
-                allocation.source_coordinate, abs=COORD_TOLERANCE
-            )
-            assert grant.coordinate == pytest.approx(
-                allocation.coordinate + bundle.delta
-            )
-        for interval in record.model.forbidden_intervals:
-            grant = grants.get(interval.member_id)
-            if grant is None:
-                continue
-            allocation = _run_allocation(
-                record, interval.obstacle_id, grant.variable.axis
-            )
-            if allocation is None:
-                continue
-            couplings += 1
-            pitch = (interval.maximum_coordinate - interval.minimum_coordinate) / 2
-            assert allocation.coordinate == pytest.approx(
-                allocation.source_coordinate, abs=COORD_TOLERANCE
-            )
-            assert abs(grant.coordinate - allocation.coordinate) >= pitch - (
-                COORD_TOLERANCE
-            )
-    assert couplings
 
 
 def _owned_free_segment(plan) -> int | None:

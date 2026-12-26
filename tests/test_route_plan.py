@@ -15,7 +15,6 @@ from pathlib import Path
 
 import networkx as nx
 import pytest
-from conftest import ROUTE_EMISSION_ABORT_FIXTURES
 from corpus_sweep import corpus_check, corpus_observed
 from layout_metrics import compute_metrics
 
@@ -72,14 +71,12 @@ from nf_metro.render.svg import build_render_plan, emit_render_plan
 ROOT = Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"
 FROZEN = ROOT / "tests" / "fixtures" / "hash_seed_determinism"
-SEED_15_ABORT = "collinear overlay: line 'l0'"
+SEED_15_ABORT = r"bundle order \(line crosses its bundle-mate\)"
 ROUTABLE_CORPUS = tuple(
     path
     for base in (ROOT / "examples", ROOT / "tests" / "fixtures")
     for path in sorted(base.rglob("*.mmd"))
-    if "nextflow" not in path.parts
-    and "invalid" not in path.parts
-    and str(path.relative_to(ROOT)) not in ROUTE_EMISSION_ABORT_FIXTURES
+    if "nextflow" not in path.parts and "invalid" not in path.parts
 )
 
 _REORDERABLE = """\
@@ -728,7 +725,7 @@ def test_invalid_caller_line_order_is_not_recorded_as_typed_provenance() -> None
 def test_frozen_sources_have_canonical_plan_serialisation(name: str) -> None:
     _graph, _routes, plan = _observe(FROZEN / name)
     if name == "seed_15.mmd":
-        # seed_15 plans; its render aborts on two lines sharing one channel.
+        # seed_15 plans; its render aborts on a line crossing its bundle-mate.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
@@ -783,25 +780,13 @@ print(json.dumps(result, sort_keys=True, separators=(',', ':')))
     assert len(set(outputs)) == 1
 
 
-@pytest.mark.parametrize("relative_path", sorted(ROUTE_EMISSION_ABORT_FIXTURES))
-def test_route_emission_abort_fixture_aborts_on_its_owned_segment(
-    relative_path: str,
-) -> None:
-    with (
-        warnings.catch_warnings(),
-        pytest.raises(RuntimeError, match=r"owned segment \d+ geometry changed"),
-    ):
-        warnings.simplefilter("ignore")
-        _observe(ROOT / relative_path)
-
-
 _PLAN_COVERAGE_ABORTS = {
     # seed_41 aborts in its convergence plan; test_hash_seed_determinism.py
     # pins that abort with its defect classes.
     FROZEN / "seed_41.mmd",
     # Aborts in production in its exit-turn plan; test_known_curve_aborts.py
     # pins that abort.
-    ROOT / "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
+    ROOT / "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
 }
 
 

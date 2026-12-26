@@ -127,40 +127,10 @@ class CorridorScalarControlledPoint:
 
 
 @dataclass(frozen=True, slots=True)
-class CorridorScalarFixedPoint:
-    member_id: str
-    edge_key: tuple[str, str, str]
-    connector_ids: tuple[ConnectorId, ...]
-    point_rank: int
-    axis: int
-    coordinate: float
-    role_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class CorridorScalarDirectedRunway:
-    owner_id: str
-    member_id: str
-    edge_key: tuple[str, str, str]
-    controlled_role_id: str
-    axis: int
-    direction_sign: int
-    minimum_distance: float
-    anchor_role_id: str | None = None
-    anchor_coordinate: float | None = None
-
-    def __post_init__(self) -> None:
-        if (self.anchor_role_id is None) == (self.anchor_coordinate is None):
-            raise ValueError("runway anchor must be exactly controlled or fixed")
-
-
-@dataclass(frozen=True, slots=True)
 class CorridorScalarControlRecipe:
     owner_id: str
     source_coordinate: float
     controlled_points: tuple[CorridorScalarControlledPoint, ...]
-    fixed_points: tuple[CorridorScalarFixedPoint, ...] = ()
-    directed_runways: tuple[CorridorScalarDirectedRunway, ...] = ()
     governed_member_ids: frozenset[str] = frozenset()
 
 
@@ -1085,21 +1055,7 @@ class AcceptedCorridorOwnerFrame:
         recipe = self.recipe
         if recipe is not None:
             recipe = replace(
-                recipe,
-                source_coordinate=recipe.source_coordinate + across,
-                fixed_points=tuple(
-                    replace(point, coordinate=point.coordinate + move[point.axis])
-                    for point in recipe.fixed_points
-                ),
-                directed_runways=tuple(
-                    runway
-                    if runway.anchor_coordinate is None
-                    else replace(
-                        runway,
-                        anchor_coordinate=runway.anchor_coordinate + move[runway.axis],
-                    )
-                    for runway in recipe.directed_runways
-                ),
+                recipe, source_coordinate=recipe.source_coordinate + across
             )
         extent = self.longitudinal_extent
         return replace(
@@ -1510,7 +1466,7 @@ def _validate_control_recipe(
     point_keys: set[tuple[str, tuple[str, str, str], int, int]] = set()
 
     def check_point_identity(
-        point: CorridorScalarControlledPoint | CorridorScalarFixedPoint,
+        point: CorridorScalarControlledPoint,
         finite_value: float,
         expected_coordinate: float,
         kind: str,
@@ -1545,29 +1501,6 @@ def _validate_control_recipe(
             recipe.source_coordinate + point.source_offset,
             "controlled point",
         )
-    for fixed in recipe.fixed_points:
-        check_point_identity(
-            fixed,
-            fixed.coordinate,
-            fixed.coordinate,
-            "fixed point",
-        )
-    for runway in recipe.directed_runways:
-        if (
-            runway.controlled_role_id not in role_ids
-            or (
-                runway.anchor_role_id is not None
-                and runway.anchor_role_id not in role_ids
-            )
-            or runway.axis not in (0, 1)
-            or runway.direction_sign not in (-1, 1)
-            or not isfinite(runway.minimum_distance)
-            or runway.minimum_distance < 0
-        ):
-            raise CorridorCohortCompilationError(
-                f"corridor scalar request {request.variable.variable_id} has an "
-                "invalid directed runway"
-            )
 
 
 def _witnesses_by_lane(
@@ -2153,10 +2086,9 @@ def _cotravelling_run_intervals(
     """Forbid a crowded scalar lane every distinct line co-travelling its span.
 
     Once a distinct line's run travelling the same way lies closer than one
-    pitch, the scalar has to clear every such run along its span by a pitch,
-    which leaves it exactly the lanes ``_separate_distinct_cotravelling_trunks``
-    chooses among.  A scalar already a pitch clear of each keeps its lane.  Only
-    a scalar whose coordinate is a Y takes part, as only those are separated.
+    pitch, the scalar has to clear every such run along its span by a pitch.
+    A scalar already a pitch clear of each keeps its lane.  Only a scalar whose
+    coordinate is a Y takes part.
     """
     pitch = cotravelling_lane_clearance(
         same_line=False,
@@ -2220,8 +2152,7 @@ def _scalar_bundles(
     The nearest such run is the reference and the trunk keeps the side it lies
     on, so the bundle narrows without transposing.  No relation is stated when
     the reference's pitch would put the trunk inside another lane of the bundle.
-    Only a trunk whose coordinate is a Y is bundled, as
-    ``_pack_cotravelling_corridor_runs`` packs only those.
+    Only a trunk whose coordinate is a Y is bundled.
     """
     targets_by_identity = {
         (target.member_id, target.edge_key): target for target in targets

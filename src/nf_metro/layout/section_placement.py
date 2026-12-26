@@ -327,6 +327,12 @@ def _scoped_cell_packs(
     return packs
 
 
+def _cellmate_gap(section_x_gap: float) -> float:
+    """The gap between two members of one cell: *section_x_gap*, but no less
+    than adjacent columns keep, since the same routes descend in either."""
+    return max(section_x_gap, min_inter_section_gap())
+
+
 def _packed_content_width(members: list[Section], section_x_gap: float) -> float:
     """Total width a packed cell occupies: members' effective widths plus the
     inter-section gaps between them.
@@ -335,10 +341,9 @@ def _packed_content_width(members: list[Section], section_x_gap: float) -> float
     (:func:`_compute_col_widths`) must agree on this, or the pack overruns the
     width its column reserved and the overlap guard fires.
     """
-    return (
-        sum(_effective_section_width(s) for s in members)
-        + (len(members) - 1) * section_x_gap
-    )
+    return sum(_effective_section_width(s) for s in members) + (
+        len(members) - 1
+    ) * _cellmate_gap(section_x_gap)
 
 
 def _pack_cells(
@@ -367,7 +372,7 @@ def _pack_cells(
         for section_id in packed_section_visual_order(scoped, member_ids):
             section = scoped[section_id]
             section.offset_x = x
-            x += _effective_section_width(section) + section_x_gap
+            x += _effective_section_width(section) + _cellmate_gap(section_x_gap)
 
 
 def _compute_col_widths(
@@ -731,7 +736,7 @@ def _wrap_run_gaps(graph: MetroGraph) -> Iterator[_WrapRun]:
 
     An inter-section bundle that crosses grid rows into a horizontal-side
     (LEFT/RIGHT) entry port wraps through the inter-row gap as a horizontal
-    run (see ``_route_left_entry_wrap``); a TOP entry drops in via a
+    run (see the left-entry wrap); a TOP entry drops in via a
     horizontal lead-in.  ``two_leg`` marks a LEFT entry reached from its own
     side that bypasses an intervening box, and ``band_hop`` the band below
     the source row a packed fan-out junction's branch first hops.
@@ -779,22 +784,22 @@ def _wrap_run_gaps(graph: MetroGraph) -> Iterator[_WrapRun]:
         elif port.side == PortSide.RIGHT and src_row < tgt_row:
             # A multi-row RIGHT entry reached from a source above and to its
             # left runs just below the source row before descending beside the
-            # target (``_route_right_entry_wrap``).
+            # target.
             gap = (src_row, src_row + 1)
         elif port.side == PortSide.LEFT and src_row < tgt_row:
             # A multi-row LEFT entry reached from a source ABOVE runs its long
             # horizontal in the band abutting the target row
-            # (``_route_left_entry_via_gap_above``) when that band is clear.
+            # (the left entry's gap-above route) when that band is clear.
             gap = (tgt_row - 1, tgt_row)
             # A fan-out junction boxed in by a packed cell-mate can't descend at
             # its own trapped column, so its divergent branch first hops the band
             # just below the source row across to a clear column
-            # (``_route_left_entry_via_band_hop``).
+            # (the left entry's band-hop route).
             if edge.source in divergence_ids and graph.is_packed_section(src_sec.id):
                 band_hop = (src_row, src_row + 1)
         else:
             # A multi-row crossing routed around below the stack
-            # (``_route_around_section_below``) is sized by that path.
+            # (the around-section-below route) is sized by that path.
             continue
         yield _WrapRun(
             edge,
@@ -1637,7 +1642,8 @@ def _apply_column_gap_deficits(
     among row-overlapping section pairs (measured from ``right_extent`` of a
     left-column section to ``left_extent`` of a right-column section) and, if
     it falls short of the pair's :func:`_column_pair_min_gap`, ``shift`` all
-    sections in columns ``> col`` rightward by the deficit.
+    sections in columns ``> col`` rightward by the deficit.  Where no section
+    starts in ``col``, the left column is the nearest one before it that has one.
 
     The extent readers and ``shift`` abstract over the coordinate space:
     ``offset_x``-relative before Stage 2.1, absolute global coordinates after.
@@ -1659,8 +1665,11 @@ def _apply_column_gap_deficits(
     ) | _fan_perp_entry_turn_gap_pairs(graph, col_assign, col_sections)
 
     for col in range(min_col, max_col):
-        left_secs = col_sections.get(col, [])
         right_secs = col_sections.get(col + 1, [])
+        left_secs = next(
+            (col_sections[c] for c in range(col, min_col - 1, -1) if c in col_sections),
+            [],
+        )
         if not left_secs or not right_secs:
             continue
 

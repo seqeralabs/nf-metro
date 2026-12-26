@@ -27,7 +27,6 @@ from pathlib import Path
 import pytest
 from conftest import (
     CURVE_ABORT_FIXTURES,
-    ROUTE_EMISSION_ABORT_FIXTURES,
     lane_reach_param,
     recording_guard_spec,
 )
@@ -67,14 +66,12 @@ from nf_metro.layout.routing import offsets as offsets_module
 from nf_metro.layout.routing import route_edges
 from nf_metro.layout.routing.common import right_normal_axis_sign
 from nf_metro.layout.routing.context import _section_lane_frame
-from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.orientation import (
     DemandAxis,
     lateral_axis,
 )
 from nf_metro.parser.model import LineSpread, MetroGraph
-from nf_metro.render.bridges import BridgeInvariantError
 
 DRAWN_TOLERANCE = 0.5
 """Pixels a drawn lane may sit off its planned coordinate."""
@@ -632,13 +629,13 @@ def test_a_feeder_meeting_a_trunk_corner_lands_on_the_leg_past_it() -> None:
     trunk = [(0.0, 0.0), (100.0, 0.0), (100.0, 80.0)]
     feeder = [(100.0, -60.0), (100.0, 0.0)]
     radius = 10.0
-    assert _trunk_landing_point(feeder, trunk, radius) == (100.0, 2 * radius)
+    assert _trunk_landing_point(feeder, trunk, 2 * radius) == (100.0, 2 * radius)
     short = [(0.0, 0.0), (100.0, 0.0), (100.0, 12.0)]
-    assert _trunk_landing_point(feeder, short, radius) == (100.0, 12.0)
+    assert _trunk_landing_point(feeder, short, 2 * radius) == (100.0, 12.0)
     across = [(40.0, -60.0), (40.0, 0.0)]
-    assert _trunk_landing_point(across, trunk, radius) == (40.0, 0.0)
+    assert _trunk_landing_point(across, trunk, 2 * radius) == (40.0, 0.0)
     against = [(100.0, 60.0), (100.0, 0.0)]
-    assert _trunk_landing_point(against, trunk, radius) == (100.0, 0.0)
+    assert _trunk_landing_point(against, trunk, 2 * radius) == (100.0, 0.0)
 
 
 # ---- 7. exit turns plan from the record
@@ -878,30 +875,14 @@ _REGRESSIONS = "tests/fixtures/regressions"
 # Per map whose render aborts, its exception type and message start.
 DRAW_ABORTS: dict[str, Abort] = {
     **LAYOUT_ABORTS,
-    "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
-        RuntimeError,
-        "member geometry plan route-member-geometry|685:route-system|",
-    ),
     "tests/fixtures/hash_seed_determinism/seed_15.mmd": _DEFECTIVE_CURVES,
-    "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
-        ConvergenceInvariantError,
-        "convergence system route-system|",
-    ),
+    "tests/fixtures/hash_seed_determinism/seed_41.mmd": _DEFECTIVE_CURVES,
     "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/cohort_grant_beside_seated_runs.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/cohort_line_split_branches.mmd": (
-        BridgeInvariantError,
-        "bridge gap at (650,187) sits on a node",
-    ),
+    f"{_REGRESSIONS}/cohort_line_split_branches.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/departure_order_fork_port_stop_tb.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/perp_entry_column_feeder_conflict.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/perp_entry_column_opposite_side_fan.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/perp_entry_column_straight_drop.mmd": (
-        exit_turns_module.ExitTurnInvariantError,
-        "exit-turn plan exit-turn-plan|",
-    ),
 }
-assert set(CURVE_ABORT_FIXTURES) | ROUTE_EMISSION_ABORT_FIXTURES <= set(DRAW_ABORTS)
+assert set(CURVE_ABORT_FIXTURES) <= set(DRAW_ABORTS)
 
 _L_SHAPE_DROP = (
     "the TOP/BOTTOM entry's L-shaped connector drops straight in on the port "

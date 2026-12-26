@@ -1061,7 +1061,7 @@ def _place_single_node(
         if len(pred_lines) > len(node_lines):
             # An in-section merge carries its only successor on the merged track.
             if len(preds) == 1 and list(G.successors(preds[0])) == [node]:
-                if G.in_degree(preds[0]) > 1:
+                if G.in_degree[preds[0]] > 1:
                     return pred_avg
             # Check if this is a diamond (temporary fork-join)
             if diamond_members is not None and node in diamond_members:
@@ -1325,7 +1325,7 @@ def _linear_chain_to_merge(branch: str, G: nx.DiGraph[str]) -> list[str] | None:
         if nxt in seen:
             return None
         chain.append(nxt)
-        if G.in_degree(nxt) > 1:
+        if G.in_degree[nxt] > 1:
             return chain
         seen.add(nxt)
         node = nxt

@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 from conftest import (
-    ROUTE_EMISSION_ABORT_FIXTURES,
     curve_abort_softened,
     is_curve_abort_fixture,
 )
@@ -34,7 +33,6 @@ from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
-from nf_metro.layout.phases.guards import LayoutInvariantError
 from nf_metro.layout.route_plan import build_route_plan_query
 from nf_metro.layout.route_reservations import (
     ColumnGapRegion,
@@ -64,17 +62,11 @@ _CORPUS = _corpus()
 # Maps pinned to the abort each raises here, so a change of failure is a named
 # one.
 PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {
-    # The exit-turn planner reads the record, and planned differs from drawn
-    # at the straight continuation.
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-        ExitTurnInvariantError,
-        "straight continuation changed source lane",
-    ),
-    # l4 crosses a section to reach sec2's BOTTOM entry instead of looping
-    # round to enter from outside, which the guard refuses loudly.
+    # The exit-turn planner's plan for sec0's TOP exit fan does not keep the
+    # source lanes the drawing compacts.
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
-        LayoutInvariantError,
-        r"_guard_no_route_through_section\] render: line 'l4'",
+        ExitTurnInvariantError,
+        "source lane compaction was not preserved",
     ),
 }
 
@@ -101,9 +93,6 @@ KNOWN_NOT_RENDERING = frozenset(
         "tests/fixtures/nextflow/unquoted_labels.mmd",
         "tests/fixtures/nextflow/variant_calling.mmd",
         "tests/fixtures/nextflow/with_subworkflows.mmd",
-        # Defects, not a category: each aborts in routing on a second owner of a
-        # member-plan-owned coordinate.
-        *ROUTE_EMISSION_ABORT_FIXTURES,
         # The TB twin of the port-stop fork trips the curve invariant, held by
         # a strict xfail in tests/test_departure_lane_order.py.
         "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
@@ -119,11 +108,7 @@ KNOWN_NOT_RENDERING = frozenset(
 # tolerance" is only worth something if the population sitting just inside the
 # tolerance cannot grow without anyone noticing.  Adding one here is a decision
 # to be argued for, not a side effect.
-WITHIN_TOLERANCE_OVERHANGS: frozenset[tuple[str, int, int]] = frozenset(
-    {
-        ("examples/genomeassembly.mmd", 39, 3),
-    }
-)
+WITHIN_TOLERANCE_OVERHANGS: frozenset[tuple[str, int, int]] = frozenset()
 
 # Claims exempt from the in-band bound below, and from nothing else: a riser
 # the engine's drawn pass seats outside its reserved band on a map that fails
