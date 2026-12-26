@@ -3466,9 +3466,15 @@ class _Seating:
             if own_i is None or own_j is None:
                 continue
             # No widening parts two walled blocks, so they stand in the
-            # order that leaves them the more room.
+            # order that leaves them the more room.  The rule speaks only
+            # where they owe each other one spacing in either order.
+            one_spacing = blocks[i][1].right == blocks[j][1].right or {
+                e.line for e in members[i]
+            }.isdisjoint(e.line for e in members[j])
             room_i, room_j = (
-                self.room_middle(blocks[k][1]) if self.walled(members[k]) else None
+                self.room_middle(blocks[k][1])
+                if one_spacing and self.walled(members[k])
+                else None
                 for k in (i, j)
             )
             if (
@@ -3882,9 +3888,10 @@ class _Seating:
         both its margins kept inside its walls and port cuts; ``None``
         where it is pinned or a side of that room is open.
 
-        Of two blocks that owe each other a spacing, the one whose room has
-        the lower middle lying low leaves them the more room: where either
-        order has a layout, that one has."""
+        Of two blocks that owe each other one spacing whichever lies low,
+        the one whose room has the lower middle lying low leaves them the
+        more room: where either order has a layout for the two, that one
+        has."""
         limits = group_limits(
             SeatGroup((block,), ()),
             self.inputs.boxes,
