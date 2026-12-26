@@ -22,8 +22,8 @@ import pytest
 from conftest import LANE_REACH_ABORT
 
 from nf_metro.api import render_string
+from nf_metro.layout.routing import centrelines, member_geometry
 from nf_metro.layout.routing import corridor_cohort_integration as cci
-from nf_metro.layout.routing import member_geometry
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.member_geometry import _corner_state
 
@@ -83,7 +83,21 @@ def _patch_state(patch: cci._RoutePatch) -> tuple[Any, ...]:
 
 
 def _compiles(monkeypatch: pytest.MonkeyPatch, relative_path: str) -> list[_Compile]:
+    """Every cohort compile of *relative_path*: the render's own, whose record
+    runs are fixed, and after each a second of the same inputs in which they
+    enter movable, as runs the solve may seat.  The second reads copies and
+    publishes nothing."""
     compiles: list[_Compile] = []
+    compile_cohorts = member_geometry._compile_corridor_cohorts
+
+    def compile_twice(*args: Any, **kwargs: Any) -> Any:
+        result = compile_cohorts(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(centrelines, "drawn_on_record", lambda _ctx, _key: False)
+            compile_cohorts(*args, **kwargs)
+        return result
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", compile_twice)
     compile_plan = member_geometry.compile_corridor_cohort_plan
 
     def capture(
@@ -123,17 +137,17 @@ def _unit(start: tuple[float, float], end: tuple[float, float]) -> tuple[float, 
 def test_moved_landing_corner_nests_concentrically_with_its_mate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The patch moves the ``second`` and ``third`` descents into
-    target_lane_transition's left entry 5px east, keeping their 4px pitch, so
-    the outer ``second`` landing corner takes radius 14 around the inner
-    ``third`` corner's 10, and the two arcs share one centre."""
-    inner_key = ("__junction_upstream__exit_right", "source__entry_left", "third")
-    outer_key = ("__junction_upstream__exit_right", "source__entry_left", "second")
-    compiles = _compiles(monkeypatch, "examples/topologies/target_lane_transition.mmd")
+    """The patch moves the ``truth`` and ``test`` descents into benchmarking's
+    right entry side by side, so the outer ``truth`` landing corner grows from
+    10 to 14 around the inner ``test`` corner's 10, and the two arcs share one
+    centre."""
+    entry = "benchmarking__entry_right"
+    inner_key = ("__junction_filtering__exit_right", entry, "test")
+    outer_key = ("__junction_normalization__exit_right", entry, "truth")
     moved = [
         record
-        for record in compiles
-        if inner_key in record.patches
+        for record in _compiles(monkeypatch, "examples/variantbenchmarking_auto.mmd")
+        if {inner_key, outer_key} <= record.patches.keys()
         and record.moves_a_point(record.patches[inner_key])
         and record.moves_a_point(record.patches[outer_key])
     ]
@@ -142,16 +156,11 @@ def test_moved_landing_corner_nests_concentrically_with_its_mate(
     for record in moved:
         inner = record.patches[inner_key]
         outer = record.patches[outer_key]
-        assert inner.points[-2] == (194.0, 128.0)
-        assert outer.points[-2] == (190.0, 124.0)
+        assert record.read_route(outer).curve_radii[-1] == pytest.approx(10.0)
         assert inner.radii[-1] == pytest.approx(10.0)
         assert outer.radii[-1] == pytest.approx(14.0)
-        assert (
-            math.dist(
-                _landing_arc_centre(inner.points, inner.radii[-1]),
-                _landing_arc_centre(outer.points, outer.radii[-1]),
-            )
-            <= 1.0
+        assert _landing_arc_centre(inner.points, inner.radii[-1]) == pytest.approx(
+            _landing_arc_centre(outer.points, outer.radii[-1])
         )
 
 
