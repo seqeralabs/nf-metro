@@ -954,8 +954,9 @@ _FORCED = 1e9
 @dataclass(frozen=True)
 class Rigid:
     """What the seat holds fixed before any order: each item's lane (items
-    of one lane take one place across their keys) and each lane's usable
-    stretch across its strips, a pinned lane's being its pin."""
+    of one lane take one place across their keys) and each lane's stretch
+    across its strips as its seat reads it (:meth:`_Seating.lies`), a pinned
+    lane's being its pin."""
 
     lane: Mapping[Item, Any] = field(default_factory=dict)
     span: Mapping[Any, Interval] = field(default_factory=dict)
@@ -2738,7 +2739,8 @@ class _Seating:
 
     def lane_sets(self, lanes: Sequence[Sequence[Entry]]) -> _UnionFind:
         """*lanes* joined where one run passes from one to the next or a
-        merge branch joins a sibling straight on: each set is one lane."""
+        merge branch holds a sibling's lane (:meth:`lane_joins`): each set is
+        one lane."""
         lane_of = {(e.edge, e.leg): n for n, lane in enumerate(lanes) for e in lane}
         sets = _UnionFind(len(lanes))
         for members in self.run_entries.values():
@@ -2752,16 +2754,10 @@ class _Seating:
         items = list(lanes)
         sets = self.lane_sets([lanes[it] for it in items])
         lane = {it: sets.find(n) for n, it in enumerate(items)}
-        span: dict[int, Interval] = {}
-        for it in items:
-            for e in lanes[it]:
-                span[lane[it]] = _cap(
-                    span.get(lane[it], (-math.inf, math.inf)), self.interval(e)
-                )
         members: dict[int, list[Entry]] = defaultdict(list)
         for it in items:
             members[lane[it]].extend(lanes[it])
-        span = {r: self.lies(members[r], s) for r, s in span.items()}
+        span = {r: self.lane_span(es) for r, es in members.items()}
         by_line: dict[tuple[str, str], list[int]] = defaultdict(list)
         for root, es in members.items():
             by_line[(es[0].line, es[0].key.axis)].append(root)
@@ -3187,12 +3183,7 @@ class _Seating:
         its first lane puts every lane, each at its own pitch offset, inside
         the stretch its walls, port cuts and rides leave it.  Neither the
         order the lanes are read in nor the hand enters that list."""
-        spans = {
-            r: self.lies(
-                members_of[r], reduce(_cap, (self.interval(e) for e in members_of[r]))
-            )
-            for r in ordered
-        }
+        spans = {r: self.lane_span(members_of[r]) for r in ordered}
         place = {r: n for n, r in enumerate(ordered)}
 
         def declared(r: int) -> tuple[int, int]:
@@ -4030,8 +4021,8 @@ class _Seating:
         )
 
     def walled(self, members: Sequence[Entry]) -> bool:
-        """Whether a block has a leg in a strip no grid boundary parts
-        (:meth:`parted`): it stands between walls no widening moves."""
+        """Whether any of *members* has a leg in a strip no grid boundary
+        parts (:meth:`parted`): it stands between walls no widening moves."""
         return any(not self.parted(e.strip) for e in members)
 
     def lies(self, members: Sequence[Entry], span: Interval) -> Interval:
@@ -4040,6 +4031,11 @@ class _Seating:
         has.  Elsewhere the corridor stage widens a gap short of room, so
         the stretch says only where the lane lies, even where it is empty."""
         return span if self.walled(members) else _placed(span)
+
+    def lane_span(self, members: Sequence[Entry]) -> Interval:
+        """The usable stretch the lane of *members* shares, as its seat reads
+        it (:meth:`lies`)."""
+        return self.lies(members, reduce(_cap, (self.interval(e) for e in members)))
 
     def low_by_room(
         self,
@@ -4244,9 +4240,9 @@ def corridor_seats(
     where their usable stretches are equal or they leave one fork or feed
     one target with stretches that meet; a channel's lanes merge its keys'
     orders; a block holds lanes at *pitch* and never one line twice; blocks
-    of a strip lie B apart (2 x *radius* where one line's corners would
-    otherwise pinch), centred where a block runs through and at *clearance*
-    from the boxes its loops round."""
+    of a strip lie B apart, further where one line's two strokes need it
+    (:meth:`_Seating.gap`), centred where a block runs through and at
+    *clearance* from the boxes its loops round."""
     return _Seating(inputs, orders, pitch, radius).build(clearance)
 
 
