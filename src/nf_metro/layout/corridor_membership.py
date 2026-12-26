@@ -1480,10 +1480,10 @@ def _stated_template(e: EdgeInput, mirror: str) -> _P | None:
     shapes: tuple[CorridorShape | _Any | None, ...] = (seen(e.path.shape), _ANY)
     levels: tuple[CorridorLevel | _Any | None, ...] = (e.path.level, _ANY)
     src, tgt = side(e.src.side), side(e.tgt.side)
-    for sides in ((src, tgt), (src, None), (None, None)):
+    for src_side, tgt_side in ((src, tgt), (src, None), (None, None)):
         for shape in shapes:
             for level in levels:
-                found = _TEMPLATES.get((family, shape, level, *sides))
+                found = _TEMPLATES.get((family, shape, level, src_side, tgt_side))
                 if found is not None:
                     return found
     return None
