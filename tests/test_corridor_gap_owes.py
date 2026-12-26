@@ -6,7 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from nf_metro.api import prepare_graph
-from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    EDGE_TO_BUNDLE_CLEARANCE,
+)
 from nf_metro.layout.corridor_membership import MARGIN
 from nf_metro.layout.corridor_order import _Seating
 from nf_metro.render.svg import build_render_plan
@@ -83,3 +86,21 @@ def test_only_a_gap_no_grid_boundary_parts_owes_the_least_spacing() -> None:
     assert owed(block(packed), block(across_rows)) == full
     assert owed(block(across_columns), block(across_rows)) == full
     assert owed(block(open_side), block(packed)) == full
+
+
+def test_one_lines_two_strokes_travelling_one_way_stand_clear_of_a_split() -> None:
+    """Two neighbouring blocks travelling the same way that carry one line
+    owe more than the clearance within which that line's two strokes read as
+    a split, however small the curve radius; a larger radius owes its two
+    corners."""
+    low = high = SimpleNamespace(right=1)
+    line = [SimpleNamespace(line="a")]
+    other = [SimpleNamespace(line="b")]
+    for radius in (3.0, 7.0, 8.0):
+        seating = SimpleNamespace(radius=radius)
+        owed = _Seating.gap(seating, low, line, high, line)  # type: ignore[arg-type]
+        assert owed > EDGE_TO_BUNDLE_CLEARANCE
+        unshared = _Seating.gap(seating, low, line, high, other)  # type: ignore[arg-type]
+        assert unshared == BUNDLE_TO_BUNDLE_CLEARANCE
+    seating = SimpleNamespace(radius=15.0)
+    assert _Seating.gap(seating, low, line, high, line) == 30.0  # type: ignore[arg-type]
