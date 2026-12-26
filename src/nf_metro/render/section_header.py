@@ -60,7 +60,6 @@ from nf_metro.layout.constants import (
     CANVAS_ORIGIN_MARGIN,
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_PROTRUSION,
-    TITLE_BAND_HEADER_GAP,
 )
 from nf_metro.layout.geometry import point_to_polyline_distance
 from nf_metro.layout.title_band import outboard_ink_lift, title_band_bottom
@@ -399,24 +398,20 @@ def _frame_ceiling(graph: MetroGraph, reserving: bool = False) -> float:
     band deeper than the margin pushes the map down by ``outboard_ink_lift``.
     A header therefore wraps the same wherever the map stands.
 
-    *reserving* states the room the layout keeps for a header, which is the
-    same whether or not a band is drawn: ``TITLE_BAND_HEADER_GAP``, all that a
-    band leaves above the topmost badge.  A band then only moves the map.
+    *reserving* states the room the layout keeps for a header: the whole
+    margin, the most any header has there.  A band takes some of it from the
+    header drawn, so a drawn header never takes a line the layout did not
+    keep, and the layout is the same with a band or without one.
     """
     map_top = min(
         other.bbox_y
         for other in graph.sections.values()
         if other.bbox_w > 0 and other.bbox_h > 0
     )
+    margin_top = map_top - SECTION_HEADER_PROTRUSION - CANVAS_ORIGIN_MARGIN[1]
     if reserving:
-        return map_top - SECTION_HEADER_PROTRUSION - TITLE_BAND_HEADER_GAP
-    frame_top = (
-        map_top
-        - SECTION_HEADER_PROTRUSION
-        - CANVAS_ORIGIN_MARGIN[1]
-        - outboard_ink_lift(graph)
-    )
-    return frame_top + title_band_bottom(graph)
+        return margin_top
+    return margin_top - outboard_ink_lift(graph) + title_band_bottom(graph)
 
 
 def _upward_ceiling(
@@ -710,8 +705,8 @@ def upward_header_extent(
     such slot is left: the header cannot stand above the box.  A section that
     draws no box keeps the badge band over its whole width.  With *full_wrap*
     the title takes every line its box's width asks for, whatever room the band
-    above it has; without it, the lines that fit the room every map has there,
-    title band or none (:func:`_frame_ceiling`)."""
+    above it has; without it, the most lines that fit there under any title
+    band (:func:`_frame_ceiling`)."""
     if not section.is_drawn_box:
         return (
             section.bbox_x,

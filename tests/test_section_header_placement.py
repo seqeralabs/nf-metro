@@ -736,11 +736,9 @@ def test_wrapped_title_centres_on_its_badge_like_a_one_line_title() -> None:
     )
 
 
-def _two_boxes_with_nothing_above(
-    map_top: float, title: str
-) -> dict[str, section_header.SectionHeaderPlacement]:
-    """The headers of a topmost box at ``map_top`` and of a box 45 px lower
-    beside it, both titled too wide for their box."""
+def _two_box_graph(map_top: float, title: str) -> MetroGraph:
+    """A topmost box at ``map_top`` and a box 45 px lower beside it, both
+    titled too wide for their box."""
     graph = MetroGraph()
     graph.title = title
     name = "Alignment and deduplication of reads"
@@ -749,11 +747,19 @@ def _two_boxes_with_nothing_above(
     low = Section(id="low", name=name, number=2)
     low.bbox_x, low.bbox_y, low.bbox_w, low.bbox_h = 300.0, map_top + 45.0, 160.0, 60.0
     graph.sections.update(top=top, low=low)
+    return graph
+
+
+def _two_boxes_with_nothing_above(
+    map_top: float, title: str
+) -> dict[str, section_header.SectionHeaderPlacement]:
+    """The headers drawn on :func:`_two_box_graph`."""
+    graph = _two_box_graph(map_top, title)
     return {
         section.id: resolve_section_header_placement(
             graph, section, label_font_size=13.0, polylines=[]
         )
-        for section in (top, low)
+        for section in graph.sections.values()
     }
 
 
@@ -777,3 +783,18 @@ def test_a_title_with_no_box_above_wraps_into_the_maps_own_frame(
         round(p.keepout[1], 6)
         for p in _two_boxes_with_nothing_above(0.0, title).values()
     ]
+
+
+def test_the_layout_keeps_every_line_a_header_draws_with_or_without_a_title() -> None:
+    """The room the layout keeps above a box holds the header drawn there, and
+    a map title does not change that room."""
+    kept: dict[str, list[float]] = {}
+    for title in ("A map", ""):
+        graph = _two_box_graph(0.0, title)
+        drawn = _two_boxes_with_nothing_above(0.0, title)
+        for section in graph.sections.values():
+            extent = section_header.upward_header_extent(graph, section, 13.0, True)
+            assert extent is not None
+            assert section.bbox_y - drawn[section.id].keepout[1] <= extent[2]
+            kept.setdefault(section.id, []).append(extent[2])
+    assert all(titled == untitled for titled, untitled in kept.values())
