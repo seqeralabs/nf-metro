@@ -1721,7 +1721,7 @@ def header_of(boxes: Mapping[str, Box], section_id: str) -> HeaderBox | None:
     """*section_id*'s header box among *boxes*, if they hold one."""
     header = boxes.get(header_box_id(section_id))
     if header is not None and not isinstance(header, HeaderBox):
-        raise TypeError(f"the header box of {section_id} states no side")
+        raise RecordError(f"the header box of {section_id} states no side")
     return header
 
 

@@ -744,13 +744,12 @@ def _post_emission_seated_snapshot(
 def _corridor_lane_region(
     ctx: _RoutingCtx, route: RoutedPath, rank: int, axis: int
 ) -> tuple[float | None, float | None] | None:
-    """The corridor extent segment *rank* of *route* is drawn in, as the
-    corridor hold reads it (:func:`_segment_corridor_band`), widened to hold
-    the segment's input coordinate.
+    """The corridor extent segment *rank* of *route* is drawn in
+    (:func:`_segment_corridor_band`), widened to hold the segment's input
+    coordinate, which can stand outside its band.
 
-    The hold can leave a lane outside its band, and the solve must not ask for
-    a seat the hold cannot draw.  An unbounded side is ``None``; an inverted
-    band bounds nothing, since the hold then moves nothing.
+    An unbounded side is ``None``; an inverted band bounds nothing, since no
+    coordinate stands inside it.
     """
     coordinate = route.points[rank][axis]
     band = _segment_corridor_band(ctx, route, rank, axis, coordinate)
@@ -1128,9 +1127,8 @@ def _corridor_hold_shift(
 ) -> float:
     """How far a ladder must travel to stand inside its members' corridors.
 
-    The general corridor hold runs over this population moments earlier and
-    declines a planned turn (:func:`planner_owns_segment`), so the ladder's
-    origin is the only point at which the clearance can be applied.
+    A planned turn stands where its ladder's origin puts it, so the origin is
+    the only point at which the clearance can be applied.
 
     The ladder travels rigidly, so one shift has to satisfy every member.
     Where none does, the corridors it crosses are sized for fewer lanes than
