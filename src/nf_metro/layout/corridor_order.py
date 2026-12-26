@@ -20,7 +20,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import reduce
-from itertools import combinations, product
+from itertools import combinations, permutations, product
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 
@@ -107,6 +107,9 @@ class CorridorCrossing:
     key: CorridorKey
     lines: tuple[str, ...]
     corner: LegEnd | None
+    corners: frozenset[LegEnd] = frozenset()
+    """Every leg end that makes the turn the crossing lies at, *corner* the
+    first declared of them."""
 
 
 @dataclass(frozen=True)
@@ -823,6 +826,44 @@ class Vote(NamedTuple):
     runs: frozenset[tuple[EdgeKey, int]] = frozenset()
     """Every run, by connection and index, that makes the turn the vote is
     cast for: one stroke's turn is one vote however many runs make it."""
+    ends: frozenset[LegEnd] = frozenset()
+    """The leg end of every run that makes the turn; :attr:`end` is the
+    first declared of them."""
+
+
+class _Cast(NamedTuple):
+    """One pair of legs stating a vote: the vote as that pair reads it,
+    whether the turning run's own leg is of the pair (else a leg running on
+    past the turn reports it), and the pair's place in declaration order."""
+
+    vote: Vote
+    own: bool
+    declared: tuple[int, ...]
+
+
+_KINDS = (VoteKind.V1, VoteKind.V1S, VoteKind.V3, VoteKind.V3C, VoteKind.V3M)
+
+
+def _stated(casts: Sequence[_Cast]) -> Vote:
+    """The one vote the pairs of legs in *casts* state for one turn.
+
+    A turn's crossing lies at its corner, so it counts where the turning
+    run's own leg runs beside the lane it turns past; a leg running on past
+    the turn states it only where no own leg meets that lane.  Of several
+    such pairs the first declared names the co-occurrence and the end.  The
+    rank is the least of the connections making the turn; the turn lies
+    inside the passed lane's run, stands on a placed node, or is free of a
+    crossing, where any of those pairs says so."""
+    near = [c for c in casts if c.own] or casts
+    first = min(near, key=lambda c: c.declared).vote
+    return first._replace(
+        rank=min(c.vote.rank for c in casts),
+        kind=min((c.vote.kind for c in near), key=_KINDS.index),
+        placed=any(c.vote.placed for c in near),
+        counts=all(c.vote.counts for c in near),
+        runs=frozenset().union(*(c.vote.runs for c in casts)),
+        ends=frozenset(c.vote.end for c in casts),
+    )
 
 
 TurnTogether = Callable[[Entry, End, Entry, End], tuple[int, bool]]
@@ -959,6 +1000,9 @@ class _Rule:
         self.turn_together = turn_together
         self.junctions = junctions
         self.index = {(e.edge, e.ordinal): i for i, e in enumerate(entries)}
+        self.declared: dict[EdgeKey, int] = {}
+        for e in entries:
+            self.declared.setdefault(e.edge, len(self.declared))
         self.by_key_line: dict[tuple[CorridorKey, str], list[Entry]] = defaultdict(list)
         self.stopping: dict[tuple[EdgeKey, int], list[Entry]] = defaultdict(list)
         for e in entries:
@@ -1115,11 +1159,13 @@ class _Rule:
         item: Sequence[Item],
     ) -> dict[tuple[Any, ...], Vote]:
         """One vote per turn (:meth:`turner`) and lane it turns past, however
-        many of the lane's legs it co-occurs with."""
+        many of the lane's legs it co-occurs with: every pair of legs that
+        reads the turn casts it, and the pairs together state it
+        (:func:`_stated`), whatever order they are read in."""
         self.lane = [(it[1], it[2]) for it in item]
         apart = {it for it, e in zip(item, self.entries, strict=True) if e.detour}
         self.stroke = [(it[1], it[2] if it in apart else None) for it in item]
-        votes: dict[tuple[Any, ...], Vote] = {}
+        casts: dict[tuple[Any, ...], list[_Cast]] = defaultdict(list)
         for k, (x, y) in enumerate(cos):
             a, b = self.entries[x], self.entries[y]
             together: set[bool] = set()
@@ -1136,10 +1182,13 @@ class _Rule:
                         and ea.side == eb.side
                     ):
                         together.add(at_start)
-            cast = len(votes)
-            for xi, yi, pol in ((x, y, 1), (y, x, -1)):
-                self._turn_votes(votes, k, a, xi, yi, pol, linked, together)
-            self._void_level_meetings(votes, list(votes)[cast:])
+            turns = [
+                cast
+                for xi, yi, pol in ((x, y, 1), (y, x, -1))
+                for cast in self._turn_votes(k, a, xi, yi, pol, linked, together)
+            ]
+            for vk, cast in self._void_level_meetings(turns):
+                casts[vk].append(cast)
             for at_start, ea, eb in ((True, a.start, b.start), (False, a.end, b.end)):
                 if (k, x, at_start) in linked or at_start not in together:
                     continue
@@ -1153,34 +1202,54 @@ class _Rule:
                         self.lane[y],
                         ea.side == 0,
                     )
-                    votes.setdefault(
-                        vk,
-                        Vote(
-                            k,
-                            rel,
-                            at_start,
-                            self.rank_of(a.edge),
-                            a.end_ref(at_start),
-                            VoteKind.V1S if ea.side == 0 else VoteKind.V1,
-                            counts=counts,
-                        ),
+                    casts[vk].append(
+                        _Cast(
+                            Vote(
+                                k,
+                                rel,
+                                at_start,
+                                self.rank_of(a.edge),
+                                a.end_ref(at_start),
+                                VoteKind.V1S if ea.side == 0 else VoteKind.V1,
+                                counts=counts,
+                                runs=frozenset({(a.edge, a.run)}),
+                            ),
+                            True,
+                            self._declared(a, b),
+                        )
                     )
-        return votes
+        return {vk: _stated(found) for vk, found in casts.items()}
+
+    def _declared(self, *legs: Entry) -> tuple[int, ...]:
+        """The place of *legs* in declaration order, the first leading."""
+        return tuple(n for e in legs for n in (self.declared[e.edge], e.leg))
 
     @staticmethod
     def _void_level_meetings(
-        votes: dict[tuple[Any, ...], Vote], cast: Sequence[tuple[Any, ...]]
-    ) -> None:
-        """Two counter-travel legs that each end level with the other's end
-        cast opposite votes for one meeting: the node they meet at orders
-        them, not their lanes, so neither vote costs a crossing."""
+        turns: Sequence[tuple[tuple[Any, ...], _Cast]],
+    ) -> list[tuple[tuple[Any, ...], _Cast]]:
+        """*turns*, the votes one pair of legs casts, with those of a level
+        meeting voided.  Two counter-travel legs that each end level with the
+        other's end cast opposite votes for one meeting: the node they meet
+        at orders them, not their lanes, so neither vote costs a crossing."""
         level = [
-            vk for vk in cast if votes[vk].kind is VoteKind.V3C and votes[vk].counts
+            n
+            for n, (_vk, cast) in enumerate(turns)
+            if cast.vote.kind is VoteKind.V3C and cast.vote.counts
         ]
-        for p, q in combinations(level, 2):
-            if p[1] == q[1] and votes[p].relation == -votes[q].relation:
-                votes[p] = votes[p]._replace(counts=False)
-                votes[q] = votes[q]._replace(counts=False)
+        void = {
+            n
+            for p, q in combinations(level, 2)
+            if turns[p][0][1] == turns[q][0][1]
+            and turns[p][1].vote.relation == -turns[q][1].vote.relation
+            for n in (p, q)
+        }
+        return [
+            (vk, cast._replace(vote=cast.vote._replace(counts=False)))
+            if n in void
+            else (vk, cast)
+            for n, (vk, cast) in enumerate(turns)
+        ]
 
     def branch_ends(self, e: Entry) -> list[tuple[bool, End, Entry]]:
         """Where a sibling of *e*'s connection turns off the straight *e*
@@ -1211,7 +1280,6 @@ class _Rule:
 
     def _turn_votes(
         self,
-        votes: dict[tuple[Any, ...], Vote],
         k: int,
         a: Entry,
         xi: int,
@@ -1219,7 +1287,7 @@ class _Rule:
         pol: int,
         linked: AbstractSet[tuple[int, int, bool]],
         together: AbstractSet[bool],
-    ) -> None:
+    ) -> Iterator[tuple[tuple[Any, ...], _Cast]]:
         xe, ye = self.entries[xi], self.entries[yi]
         counter = xe.travel != ye.travel
         lo, hi = self.span(ye, run=True)
@@ -1254,20 +1322,18 @@ class _Rule:
                 if inside or within
                 else ("meet", a.strip, e.pos, *sorted((self.lane[xi], self.lane[yi])))
             )
-            vote = votes.setdefault(
-                vk,
-                Vote(
-                    k,
-                    e.side * pol * travel_right(a.key),
-                    at_start,
-                    self.rank_of(of.edge),
-                    of.end_ref(at_start),
-                    VoteKind.V3 if inside else VoteKind.V3C if within else VoteKind.V3M,
-                    counter and e.node is not None,
-                    not free,
-                ),
+            vote = Vote(
+                k,
+                e.side * pol * travel_right(a.key),
+                at_start,
+                self.rank_of(of.edge),
+                of.end_ref(at_start),
+                VoteKind.V3 if inside else VoteKind.V3C if within else VoteKind.V3M,
+                counter and e.node is not None,
+                not free,
+                frozenset({(of.edge, of.run)}),
             )
-            votes[vk] = vote._replace(runs=vote.runs | {(of.edge, of.run)})
+            yield vk, _Cast(vote, of is xe, self._declared(of, ye, xe))
 
     @staticmethod
     def decide(
@@ -1498,34 +1564,42 @@ def _crossings(
     entries = rule.entries
     out: list[CorridorCrossing] = []
 
-    def crossing(k: int, corner: LegEnd) -> CorridorCrossing:
+    def crossing(
+        k: int, corner: LegEnd, corners: Iterable[LegEnd] = ()
+    ) -> CorridorCrossing:
         a, b = entries[cos[k][0]], entries[cos[k][1]]
-        return CorridorCrossing(a.key, (a.line, b.line), corner)
+        return CorridorCrossing(
+            a.key, (a.line, b.line), corner, frozenset({corner, *corners})
+        )
+
+    def first(found: Iterable[tuple[int, LegEnd]]) -> tuple[int, LegEnd] | None:
+        """Of co-occurrences with a corner each, the first declared corner's."""
+        return min(
+            found,
+            key=lambda at: (rule.declared[at[1].edge], at[1].leg, not at[1].at_start),
+            default=None,
+        )
 
     for vote in votes.values():
         if vote.counts and relation(vote.co) not in (0, vote.relation):
-            out.append(crossing(vote.co, vote.end))
-    seen: set[tuple[int, int]] = set()
+            out.append(crossing(vote.co, vote.end, vote.ends))
+    links: dict[tuple[int, int], list[tuple[int, LegEnd]]] = defaultdict(list)
     for k1, k2, corner in chains.links:
-        pair = (min(k1, k2), max(k1, k2))
+        links[(min(k1, k2), max(k1, k2))].append((k1, corner))
+    for (k1, k2), found in links.items():
         r1, r2 = relation(k1), relation(k2)
-        if pair not in seen and r1 and r2 and r1 != r2:
-            seen.add(pair)
-            out.append(crossing(k1, corner))
+        if r1 and r2 and r1 != r2 and (at := first(found)) is not None:
+            out.append(crossing(*at))
     for parts in lane_splits(cos, chains):
         signs = [{relation(k) for k in part} - {0} for part in parts]
-        found = next(
-            (
-                end
-                for i, j in combinations(range(len(parts)), 2)
-                if signs[i] | signs[j] == {1, -1}
-                and not signs[i] & signs[j]
-                and (end := _shared_end(entries, cos, parts[i], parts[j])) is not None
-            ),
-            None,
+        at = first(
+            end
+            for i, j in permutations(range(len(parts)), 2)
+            if signs[i] | signs[j] == {1, -1} and not signs[i] & signs[j]
+            for end in _shared_ends(entries, cos, parts[i], parts[j])
         )
-        if found is not None:
-            out.append(crossing(parts[0][0], found))
+        if at is not None:
+            out.append(crossing(*at))
     return out
 
 
@@ -1542,25 +1616,24 @@ def lane_splits(
     return [list(parts.values()) for parts in by_chain.values() if len(parts) > 1]
 
 
-def _shared_end(
+def _shared_ends(
     entries: Sequence[Entry],
     cos: Sequence[tuple[int, int]],
     p: Sequence[int],
     q: Sequence[int],
-) -> LegEnd | None:
+) -> Iterator[tuple[int, LegEnd]]:
     """Where the lanes of two parts of one chain part or join: on one side
     of the pair, distinct connections of one line leaving or reaching one
-    node."""
+    node.  Each as the co-occurrence of *p* and its leg's end there."""
     for side in (0, 1):
         for k in p:
             e = entries[cos[k][side]]
             for m in q:
                 f = entries[cos[m][side]]
                 if e.edge != f.edge and e.edge[0] == f.edge[0]:
-                    return e.end_ref(True)
-                if e.edge != f.edge and e.edge[1] == f.edge[1]:
-                    return e.end_ref(False)
-    return None
+                    yield k, e.end_ref(True)
+                elif e.edge != f.edge and e.edge[1] == f.edge[1]:
+                    yield k, e.end_ref(False)
 
 
 def decide_orders(

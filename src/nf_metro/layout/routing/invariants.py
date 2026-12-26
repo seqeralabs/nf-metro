@@ -7148,17 +7148,18 @@ def turnoff_held_depths(
       trunk round the same turns, so their order there is the node's, or the
       line comes onto the trunk from the side it does not turn off to, under
       a member already running there;
-    - the corridor record states that crossing, of that pair, at that
-      connection's leaving end.
+    - the corridor record states that crossing, of that pair, at a turn
+      that connection's leaving end makes.
 
     Anything else leaves the depth owed to the bundle."""
     record = getattr(getattr(graph, "_corridor_plan", None), "record", None)
     if record is None or len(trunks) < 2:
         return set()
     recorded = {
-        (tuple(crossing.corner.edge), frozenset(crossing.lines))
+        (tuple(corner.edge), frozenset(crossing.lines))
         for crossing in record.crossings
-        if crossing.corner is not None and not crossing.corner.at_start
+        for corner in crossing.corners
+        if not corner.at_start
     }
     depths = sorted(trunk.y for trunk in trunks.values())
     sign = next(iter(trunks.values())).sign_x

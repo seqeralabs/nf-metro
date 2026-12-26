@@ -13,6 +13,7 @@ Rule elements no clean curated map decides alone are witnessed on data.
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 import sys
 from collections import Counter
@@ -28,6 +29,7 @@ from test_corridor_order import ROOT, record_rows, record_seats
 from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
 
 import nf_metro.layout.corridor_order as order_module
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.corridor_membership import (
     Box,
     CorridorKey,
@@ -56,6 +58,7 @@ from nf_metro.layout.corridor_order import (
 )
 from nf_metro.layout.corridor_order import End as OrderEnd
 from nf_metro.layout.routing.common import Direction
+from nf_metro.render.svg import build_render_plan
 
 EXAMPLES = ROOT / "examples"
 TOPOLOGIES = EXAMPLES / "topologies"
@@ -81,7 +84,6 @@ WITNESSES = {
     "V3": [
         TOPOLOGIES / "stacked_right_ports_coincident.mmd",
         EXAMPLES / "longread_variant_calling.mmd",
-        TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
         FIXTURES / "opposing_entry_partial_port_line.mmd",
         FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
     ],
@@ -99,7 +101,7 @@ WITNESSES = {
     ],
     "Toff": [TOPOLOGIES / "opposing_bypass_corridor.mmd"],
     "T2": [TOPOLOGIES / "convergence_fold_diamond.mmd"],
-    "T4": [FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"],
+    "T4": [FIXTURES / "regressions" / "cohort_junction_fed_gap_boundary.mmd"],
     "chain-carry": [FIXTURES / "regressions" / "entry_trunk_row_bow.mmd"],
     "block-side": [TOPOLOGIES / "merge_offrow_continuation.mmd"],
     "items-overlap": [
@@ -112,7 +114,25 @@ WITNESSES = {
 """Per mutant, maps whose record it changes: the gate's per-orientation map
 witnesses for V1 (LR, TB, BT flows and band orders)."""
 
-MAP_WITNESSES = sorted({p for paths in WITNESSES.values() for p in paths})
+READING_ORDER_MAPS = (
+    EXAMPLES / "genomeassembly.mmd",
+    EXAMPLES / "genomeassembly_staggered.mmd",
+    TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
+    TOPOLOGIES / "around_section_below.mmd",
+    TOPOLOGIES / "around_below_ep_col_gt0.mmd",
+    FIXTURES / "target_entry_runway_bypass.mmd",
+    FIXTURES / "genomeassembly_organellar.mmd",
+    FIXTURES / "group_band_over_row_corridor.mmd",
+    FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd",
+    FIXTURES / "regressions" / "approach_order_feeders_not_interleaved.mmd",
+)
+MAP_WITNESSES = sorted(
+    {p for paths in WITNESSES.values() for p in paths}
+    | {
+        TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
+        FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd",
+    }
+)
 
 
 def _inputs(path: Path) -> OrderInputs:
@@ -611,3 +631,53 @@ def test_the_position_model_orders_bands_and_gaps() -> None:
     assert compare((3, 4.0, None), (3, None, 1)) is None
     with MUTANTS["position-undecidable"]():
         assert order_module.compare((3, 4.0, None), (3, None, 1)) is not None
+
+
+def _decided(orders: CorridorOrders) -> tuple[Any, ...]:
+    return (
+        {
+            key: [(item.line, frozenset(item.entries)) for item in items]
+            for key, items in orders.orders.items()
+        },
+        dict(orders.low_travel),
+        Counter(orders.crossings),
+    )
+
+
+@pytest.mark.parametrize("path", READING_ORDER_MAPS, ids=lambda p: p.stem)
+def test_no_decision_follows_the_order_leg_pairs_are_read_in(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every order decision a render of the map takes, taken again with the
+    pairs of legs that lie beside each other read in four other orders,
+    gives the same orders, low sides and crossings, each at the same corner
+    with the same leg ends."""
+    decide = order_module.decide_orders
+    pairs = _Rule.cooccurrences
+    seed: list[int] = []
+
+    def shuffled(self: _Rule, item: Any) -> list[tuple[int, int]]:
+        found = pairs(self, item)
+        if seed:
+            random.Random(seed[0]).shuffle(found)
+        return found
+
+    calls = 0
+
+    def checked(*args: Any, **kwargs: Any) -> CorridorOrders:
+        nonlocal calls
+        calls += 1
+        stated = decide(*args, **kwargs)
+        for n in range(4):
+            seed[:] = [n]
+            try:
+                assert _decided(decide(*args, **kwargs)) == _decided(stated)
+            finally:
+                seed.clear()
+        return stated
+
+    monkeypatch.setattr(_Rule, "cooccurrences", shuffled)
+    monkeypatch.setattr(order_module, "decide_orders", checked)
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    build_render_plan(graph, resolve_theme(graph))
+    assert calls
