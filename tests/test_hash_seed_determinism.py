@@ -94,22 +94,23 @@ def test_regressions_and_representative_corpus_are_hash_seed_deterministic(
 
 
 EXPECTED_DEFECT_CLASSES = {
-    # seed_15: l0 and l2 share one channel, and __junction_s7__exit_left's l2
-    # branch pivots off the fork corner its siblings share.
+    # seed_15: l0 and l1 swap sides at the corner out of s8__exit_left, and
+    # __junction_s7__exit_left's l2 branch pivots off the fork corner its
+    # siblings share.
     "seed_15.mmd": (
-        "collinear distinct lines",
+        "bundle order (line crosses its bundle-mate)",
         "merge fan-out branches split off one fork corner",
     ),
-    # seed_41 aborts in the convergence plan (a merge approach emitted with the
-    # opposite handedness to the one planned), before any routing guard runs.
-    "seed_41.mmd": (),
+    # seed_41: __junction_s4__exit_left's l0 branch pivots off the fork corner
+    # its siblings share.
+    "seed_41.mmd": ("merge fan-out branches split off one fork corner",),
     # seed_77: a peel-off bundle braids into its port.
     "seed_77.mmd": ("peel-off bundle braids into port",),
 }
 
 EXPECTED_EXCEPTION_SHA256 = {
-    "seed_15.mmd": "7d39af2b9973cef08b9bfef9a755f1fc793966ca12d25ed89dd093bbb48500aa",
-    "seed_41.mmd": "254ae728c4f627cb417b8870870a91e343a141e202496e1ffca5ba32bcf67ad0",
+    "seed_15.mmd": "5145709320afac7ec584fcb1ee4e0960ff3fc0a7f96b83ea519ec334cd057044",
+    "seed_41.mmd": "b6183d5344f193c2fcca4198dac50e0b3293746b1871d665bd0bf64851cee754",
     "seed_77.mmd": "d8c5ad027f2d1ac2eedc1a6cb00ecdf8adbc34aaaf6404cd32aaa71af7921b59",
 }
 
