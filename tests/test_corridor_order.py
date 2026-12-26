@@ -163,8 +163,8 @@ def test_the_record_orders_every_pair_as_drawn(path: Path) -> None:
 
 
 def test_the_record_reads_no_drawn_geometry() -> None:
-    """The record reads stated inputs only: no box extent, gap leg, route or
-    polyline is named in it."""
+    """The record reads stated inputs only: no box extent, route or polyline is
+    named in it."""
     source = ROOT / "src" / "nf_metro" / "layout" / "corridor_order.py"
     names: set[str] = set()
     for node in ast.walk(ast.parse(source.read_text())):
@@ -181,7 +181,7 @@ def test_the_record_reads_no_drawn_geometry() -> None:
         for name in names
         if name.startswith(("bbox_", "route"))
         or "polyline" in name.lower()
-        or name in {"gap_legs", "GapLeg", "routes", "points", "waypoints"}
+        or name in {"routes", "points", "waypoints"}
     }
     assert not banned
 

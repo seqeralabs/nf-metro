@@ -1832,9 +1832,7 @@ through the record's draw accessors (`planned_offsets` in
   the far-left U-turn wrap, the RIGHT entry loop, the row-level bottom-row
   climb), the perpendicular-entry crossing
   (`_planned_entry_crossing` in `routing/perp.py`), the seam turn facts of
-  `_InterFacts`, the gap counter-runners (`gap_counter_runners`) that
-  `routing/inter_section_handlers.py` and `routing/exit_turns.py` read, the
-  draw sign and run port `routing/normalize.py` reads, the record
+  `_InterFacts`, the draw sign and run port `routing/normalize.py` reads, the record
   `routing/member_geometry.py` reads, the recorded crossing pairs
   `routing/corridor_cohort_integration.py` reads, and the invariants
   `check_exit_inherits_entry_bundle_order`, `check_merge_port_approach_side`
