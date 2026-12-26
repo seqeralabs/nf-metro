@@ -129,6 +129,7 @@ READING_ORDER_MAPS = (
 MAP_WITNESSES = sorted(
     {p for paths in WITNESSES.values() for p in paths}
     | {
+        EXAMPLES / "genomeassembly.mmd",
         TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
         FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd",
     }

@@ -1195,6 +1195,7 @@ class _Rule:
                 rel, counts = self.turn_together(a, ea, b, eb)
                 if rel:
                     vk = (
+                        "together",
                         self.turner(a),
                         ea.pos,
                         a.strip,
@@ -2732,12 +2733,14 @@ class _Seating:
         for root, es in members.items():
             by_line[(es[0].line, es[0].key.axis)].append(root)
         turned = {
-            (a, b): side
+            (a, b): next(iter(sides))
             for mates in by_line.values()
             for a, b in combinations(mates, 2)
-            for x in members[a]
-            for y in members[b]
-            if (side := self.turned_off(x, y))
+            if len(
+                sides := {self.turned_off(x, y) for x in members[a] for y in members[b]}
+                - {0}
+            )
+            == 1
         }
         return Rigid(
             lane,
@@ -2827,11 +2830,12 @@ class _Seating:
         for i in range(len(legs)):
             lanes[sets.find(i)].append(i)
         right = travel_right(legs[0].key)
+        left_end = 0 if right > 0 else 1
         return [
             [legs[i] for i in idx]
             for idx in sorted(
                 lanes.values(),
-                key=lambda idx: reduce(_cap, (spans[i] for i in idx))[0] * right,
+                key=lambda idx: reduce(_cap, (spans[i] for i in idx))[left_end] * right,
             )
         ]
 

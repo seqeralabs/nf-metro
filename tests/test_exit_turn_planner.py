@@ -1796,7 +1796,7 @@ def test_a_gap_seated_axis_uses_the_allocated_coordinate() -> None:
         line_id: _record_seats(graph, offsets, route)[2]
         for line_id, route in around_stack.items()
     }
-    assert climb == {"alpha": 214.0, "beta": 210.0, "gamma": 206.0}
+    assert climb == {"alpha": 278.0, "beta": 274.0, "gamma": 270.0}
 
 
 def test_planned_turn_owns_the_channel_seat() -> None:
