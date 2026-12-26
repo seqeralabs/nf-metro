@@ -152,8 +152,9 @@ def _per_cooccurrence_weight() -> Mutant:
 MUTANTS: dict[str, Mutant] = {
     **{kind.value: flipped_votes(kind) for kind in VoteKind},
     "T1": without_tier(0),
-    "T2": without_tier(2),
-    "T3": without_tier(3),
+    "Toff": without_tier(2),
+    "T2": without_tier(3),
+    "T3": without_tier(4),
     "T4": _reversed_priority(),
     "chain-carry": _unlinked(),
     "block-side": _other_block_low(),

@@ -837,6 +837,17 @@ def _together_votes(votes: Sequence[Vote]) -> int:
     return sum(v.relation for v in votes if v.kind in (VoteKind.V1, VoteKind.V1S))
 
 
+def _turn_off_votes(votes: Sequence[Vote]) -> int:
+    """The turn-off votes of each run that also joins inside the other
+    line's run: it crosses that line once at either turn, and lying on the
+    side it leaves by keeps no lane empty between the lines that go on."""
+    inside = [v for v in votes if v.kind is VoteKind.V3]
+    joined = {(v.end.edge, v.end.leg) for v in inside if v.join}
+    return sum(
+        v.relation for v in inside if not v.join and (v.end.edge, v.end.leg) in joined
+    )
+
+
 def _join_votes(votes: Sequence[Vote]) -> int:
     return sum(v.relation for v in votes if v.join)
 
@@ -853,6 +864,7 @@ def _placed_votes(votes: Sequence[Vote]) -> int:
 TIERS: tuple[Callable[[Sequence[Vote]], int], ...] = (
     _all_votes,
     _together_votes,
+    _turn_off_votes,
     _join_votes,
     _first_section_votes,
     _placed_votes,
@@ -1589,7 +1601,9 @@ def decide_orders(
       (:func:`on_crossed_straight_of`);
     - a chain takes the relation violating the fewest votes; on a tie, the
       first of the later :data:`TIERS` that is not level: the votes of lines
-      turning together, the join-end votes, the votes of the line whose source
+      turning together, the turn-off votes of a run that joins and leaves
+      inside the other line's run, the join-end votes, the votes of the line
+      whose source
       section ranks first in the section DAG, and the votes cast at a placed
       node.  A tie left after those orders its items by line declaration
       order;

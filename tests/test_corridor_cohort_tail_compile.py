@@ -503,10 +503,10 @@ RIBOSEQ_TOP_CORRIDOR_EDGES = (
 @pytest.mark.parametrize(
     ("relative_path", "coordinates"),
     (
-        ("examples/riboseq_metro.mmd", (333.8, 329.8, 337.8)),
+        ("examples/riboseq_metro.mmd", (337.8, 329.8, 333.8)),
         (
             "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
-            (333.8, 329.8, 337.8),
+            (337.8, 329.8, 333.8),
         ),
     ),
 )
@@ -518,11 +518,12 @@ def test_unowned_lane_pair_seats_on_the_side_its_end_turns_take(
     """Three lines drop from the right into one row corridor, run left, and drop
     again.  ``rnaseq`` turns down at an end inside ``riboseq``'s run and
     ``riboseq`` turns up at an end inside ``rnaseq``'s, so ``rnaseq`` seats
-    below ``riboseq`` whatever their connector ranks say.  ``annotation``'s run
-    spans both lanes' ends, which turn opposite ways, so no seat avoids a
-    crossing; seated one pitch outside the pair, it crosses each of them only
-    where that line turns off.  The compile holds every lane where the render
-    draws it."""
+    below ``riboseq`` whatever their connector ranks say.  ``rnaseq`` joins and
+    leaves inside ``annotation``'s run, from above and downward, so the two
+    cross once whichever is lower; ``rnaseq`` seats below ``annotation``, on
+    the side it leaves by, and ``riboseq`` and ``annotation`` run on to the
+    left margin one pitch apart.  The compile holds every lane where the
+    render draws it."""
     compiled = _capture_compiled_targets(monkeypatch)
     _graph, observed, plans = _tail_render(relative_path, monkeypatch)
     for plan in plans:

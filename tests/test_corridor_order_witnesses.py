@@ -97,6 +97,7 @@ WITNESSES = {
         TOPOLOGIES / "member_channel_runway_candidate_outside_band.mmd",
         TOPOLOGIES / "exit_run_three_drop_columns.mmd",
     ],
+    "Toff": [TOPOLOGIES / "opposing_bypass_corridor.mmd"],
     "T2": [TOPOLOGIES / "convergence_fold_diamond.mmd"],
     "T4": [FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"],
     "chain-carry": [FIXTURES / "regressions" / "entry_trunk_row_bow.mmd"],
@@ -457,15 +458,16 @@ def test_a_turned_header_is_read_on_the_side_it_stands(turn: _Turn) -> None:
 # ---- data witnesses: the tiers, items, cycle break and position model
 
 
-def _vote(k: int, rel: int, join: bool, rank: int) -> Vote:
-    return Vote(k, rel, join, rank, LegEnd(("s", "t", "a"), 0, True), VoteKind.V3)
+def _vote(k: int, rel: int, join: bool, rank: int, leg: int = 0) -> Vote:
+    return Vote(k, rel, join, rank, LegEnd(("s", "t", "a"), leg, True), VoteKind.V3)
 
 
 @pytest.mark.parametrize(
     ("votes", "decision", "mutant"),
     [
-        pytest.param([_vote(0, 1, False, 0)] * 2 + [_vote(0, -1, True, 0)], 1, "T1"),
-        pytest.param([_vote(0, 1, False, 0), _vote(0, -1, True, 1)], -1, "T2"),
+        pytest.param([_vote(0, 1, False, 0, 1)] * 2 + [_vote(0, -1, True, 0)], 1, "T1"),
+        pytest.param([_vote(0, 1, False, 0), _vote(0, -1, True, 1)], 1, "Toff"),
+        pytest.param([_vote(0, 1, False, 0, 1), _vote(0, -1, True, 1)], -1, "T2"),
         pytest.param([_vote(0, 1, False, 1), _vote(0, -1, False, 0)], -1, "T3"),
     ],
 )

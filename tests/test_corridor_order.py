@@ -32,6 +32,10 @@ from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
     CorridorOrders,
+    LegEnd,
+    Vote,
+    VoteKind,
+    _Rule,
     _Seating,
     corridor_seats,
     travel_right,
@@ -186,6 +190,42 @@ def test_the_record_reads_no_drawn_geometry() -> None:
         or name in {"routes", "points", "waypoints"}
     }
     assert not banned
+
+
+def _inside_turn(relation: int, join: bool, leg: int) -> Vote:
+    end = LegEnd(("a", "b", "line"), leg, join)
+    return Vote(0, relation, join, 0, end, VoteKind.V3)
+
+
+def test_a_run_joining_and_leaving_inside_another_lies_on_its_leaving_side() -> None:
+    """A run whose two turns both lie inside another line's run, toward
+    opposite sides, takes the side it turns off to; a join and a turn-off of
+    two different runs keep the joining side."""
+    one_run = {"join": _inside_turn(-1, True, 2), "off": _inside_turn(1, False, 2)}
+    two_runs = {"join": _inside_turn(-1, True, 2), "off": _inside_turn(1, False, 4)}
+
+    assert _Rule.decide([0], one_run)[0] == {0: 1}
+    assert _Rule.decide([0], two_runs)[0] == {0: -1}
+
+
+def test_a_line_leaving_a_shared_run_early_leaves_no_empty_lane() -> None:
+    """``rnaseq`` joins the row gap's leftward run beside ``annotation`` and
+    turns down off it long before ``riboseq`` and ``annotation`` reach the
+    left margin: those two run one pitch apart, with ``rnaseq`` below."""
+    path = Path("tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd")
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    level = {}
+    for route, points in zip(plan.routes, plan.route_polylines, strict=True):
+        if len(points) == 6 and route.edge.target in {
+            "te__entry_left",
+            "orf_calling__entry_left",
+            "psite_id__entry_left",
+        }:
+            level[route.line_id] = points[2][1]
+
+    assert level["annotation"] - level["riboseq"] == pytest.approx(OFFSET_STEP)
+    assert level["rnaseq"] - level["annotation"] == pytest.approx(OFFSET_STEP)
 
 
 def test_two_walled_blocks_stand_in_the_order_that_leaves_them_room() -> None:
