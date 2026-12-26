@@ -820,6 +820,9 @@ class Vote(NamedTuple):
     counts: bool = True
     """Costs a crossing where it is not met; a vote that does not only
     says where a crossing would sit."""
+    runs: frozenset[tuple[EdgeKey, int]] = frozenset()
+    """Every run, by connection and index, that makes the turn the vote is
+    cast for: one stroke's turn is one vote however many runs make it."""
 
 
 TurnTogether = Callable[[Entry, End, Entry, End], tuple[int, bool]]
@@ -842,10 +845,8 @@ def _turn_off_votes(votes: Sequence[Vote]) -> int:
     line's run: it crosses that line once at either turn, and lying on the
     side it leaves by keeps no lane empty between the lines that go on."""
     inside = [v for v in votes if v.kind is VoteKind.V3]
-    joined = {(v.end.edge, v.end.leg) for v in inside if v.join}
-    return sum(
-        v.relation for v in inside if not v.join and (v.end.edge, v.end.leg) in joined
-    )
+    joined = {run for v in inside if v.join for run in v.runs}
+    return sum(v.relation for v in inside if not v.join and v.runs & joined)
 
 
 def _join_votes(votes: Sequence[Vote]) -> int:
@@ -1253,7 +1254,7 @@ class _Rule:
                 if inside or within
                 else ("meet", a.strip, e.pos, *sorted((self.lane[xi], self.lane[yi])))
             )
-            votes.setdefault(
+            vote = votes.setdefault(
                 vk,
                 Vote(
                     k,
@@ -1266,6 +1267,7 @@ class _Rule:
                     not free,
                 ),
             )
+            votes[vk] = vote._replace(runs=vote.runs | {(of.edge, of.run)})
 
     @staticmethod
     def decide(

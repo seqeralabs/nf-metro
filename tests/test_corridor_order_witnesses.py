@@ -459,7 +459,9 @@ def test_a_turned_header_is_read_on_the_side_it_stands(turn: _Turn) -> None:
 
 
 def _vote(k: int, rel: int, join: bool, rank: int, leg: int = 0) -> Vote:
-    return Vote(k, rel, join, rank, LegEnd(("s", "t", "a"), leg, True), VoteKind.V3)
+    edge = ("s", "t", "a")
+    end = LegEnd(edge, leg, True)
+    return Vote(k, rel, join, rank, end, VoteKind.V3, runs=frozenset({(edge, leg)}))
 
 
 @pytest.mark.parametrize(

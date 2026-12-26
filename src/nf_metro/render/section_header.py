@@ -754,8 +754,8 @@ def _next_cell_mate_left(graph: MetroGraph, section: Section) -> float:
 
     The gap between cell-mates is fixed when they are packed and carries their
     runs, so the layout keeps no room there for a title wider than its box.  A
-    drawn title may still stand over it, clear of the lines drawn, up to the
-    neighbour."""
+    drawn title may stand over it, clear of the lines drawn, up to
+    ``SECTION_HEADER_SIDE_GAP`` short of the neighbour."""
     mates = graph.cell_packs.get((section.grid_col, section.grid_row), ())
     return min(
         (
@@ -816,7 +816,7 @@ def resolve_section_header_placement(
     side_length = _header_length(section.name, label_font_size, badge_r)
     block = _upward_block(graph, section, label_font_size, badges)
     above = _above(x0, y0, block)
-    stands_above = above.keepout[2] <= _next_cell_mate_left(graph, section)
+    stands_above = above.keepout[2] + gap <= _next_cell_mate_left(graph, section)
     if stands_above and (polylines is None or _placement_clear(above, polylines)):
         return above
     if polylines is None:

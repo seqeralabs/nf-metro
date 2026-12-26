@@ -5,7 +5,8 @@ segment re-form.  The compile sizes them with the freeze's own corner rules,
 run on copies at the patched points: a moved corner nests concentrically with
 the corners it turns beside, an unpatched mate in the same corner cohort is
 re-sized with it, and a compile that moves no corner leaves every corner as it
-found it.
+found it.  The corridor record seats every run a render draws, so each map here
+is also compiled with those runs free to move: that compile is never drawn.
 """
 
 from __future__ import annotations

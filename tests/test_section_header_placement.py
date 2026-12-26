@@ -37,6 +37,7 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph, Section
 from nf_metro.render.constants import (
     SECTION_HEADER_ROUTE_PAD,
+    SECTION_HEADER_SIDE_GAP,
     SECTION_NUM_CIRCLE_R_LARGE,
 )
 from nf_metro.render.section_header import (
@@ -408,14 +409,7 @@ def test_a_title_wider_than_its_box_beside_a_cell_mate_is_given_no_room_above() 
     assert over >= owed[2] - SECTION_HEADER_PROTRUSION - two_lanes
 
 
-@pytest.mark.parametrize(
-    ("mate_x", "mode"), [(160.0, "above"), (110.0, "below")], ids=["clear", "reached"]
-)
-def test_a_title_stands_over_the_gap_to_a_cell_mate_it_does_not_reach(
-    mate_x: float, mode: str
-) -> None:
-    """A title wider than its box, with no line over the gap beside it, stands
-    above its box unless it would run into the section packed next to it."""
+def _title_beside_a_cell_mate(mate_x: float) -> section_header.SectionHeaderPlacement:
     graph = MetroGraph(title="A map")
     for number, (section_id, x) in enumerate((("a", 0.0), ("b", mate_x)), start=1):
         section = Section(id=section_id, name="Read trimming", number=number)
@@ -424,13 +418,22 @@ def test_a_title_stands_over_the_gap_to_a_cell_mate_it_does_not_reach(
         section.grid_col, section.grid_row = 0, 0
         graph.sections[section_id] = section
     graph.cell_packs[0, 0] = ["a", "b"]
-    placement = resolve_section_header_placement(
+    return resolve_section_header_placement(
         graph, graph.sections["a"], label_font_size=13.0, polylines=[]
     )
-    right = graph.sections["a"].bbox_x + graph.sections["a"].bbox_w
-    if mode == "above":
-        assert right < placement.keepout[2] < mate_x
-    assert placement.mode == mode
+
+
+def test_a_title_stands_over_the_gap_to_a_cell_mate_it_keeps_clear_of() -> None:
+    """A title wider than its box, with no line over the gap beside it, stands
+    above its box unless it would come within ``SECTION_HEADER_SIDE_GAP`` of
+    the section packed next to it."""
+    far = _title_beside_a_cell_mate(1000.0)
+    nearest = far.keepout[2] + SECTION_HEADER_SIDE_GAP
+
+    assert far.mode == "above"
+    assert far.keepout[2] > 100.0
+    assert _title_beside_a_cell_mate(nearest).mode == "above"
+    assert _title_beside_a_cell_mate(nearest - 0.5).mode == "below"
 
 
 def test_a_roomy_band_slot_keeps_the_caption_above_its_box() -> None:

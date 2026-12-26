@@ -192,20 +192,55 @@ def test_the_record_reads_no_drawn_geometry() -> None:
     assert not banned
 
 
-def _inside_turn(relation: int, join: bool, leg: int) -> Vote:
-    end = LegEnd(("a", "b", "line"), leg, join)
-    return Vote(0, relation, join, 0, end, VoteKind.V3)
+def _inside_turn(relation: int, join: bool, *runs: int) -> Vote:
+    edge = ("a", "b", "line")
+    return Vote(
+        0,
+        relation,
+        join,
+        0,
+        LegEnd(edge, runs[0], join),
+        VoteKind.V3,
+        runs=frozenset((edge, run) for run in runs),
+    )
 
 
 def test_a_run_joining_and_leaving_inside_another_lies_on_its_leaving_side() -> None:
     """A run whose two turns both lie inside another line's run, toward
     opposite sides, takes the side it turns off to; a join and a turn-off of
-    two different runs keep the joining side."""
-    one_run = {"join": _inside_turn(-1, True, 2), "off": _inside_turn(1, False, 2)}
-    two_runs = {"join": _inside_turn(-1, True, 2), "off": _inside_turn(1, False, 4)}
+    two different runs keep the joining side.  Several runs making one turn
+    all count as making it, whichever is met first."""
+    off = _inside_turn(1, False, 2)
 
-    assert _Rule.decide([0], one_run)[0] == {0: 1}
-    assert _Rule.decide([0], two_runs)[0] == {0: -1}
+    for joining, side in (((2,), 1), ((4,), -1), ((2, 4), 1), ((4, 2), 1)):
+        votes = {"join": _inside_turn(-1, True, *joining), "off": off}
+        assert _Rule.decide([0], votes)[0] == {0: side}
+
+
+def test_a_turn_several_runs_make_is_one_vote_naming_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On this map two connections of one line join another line's run at one
+    turn, and only one of them leaves it again inside that run."""
+    path = Path("tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd")
+    decide = _Rule.decide
+    shared: list[tuple[Vote, Vote]] = []
+
+    def record(roots, votes):
+        inside = [v for v in votes.values() if v.kind is VoteKind.V3]
+        shared.extend(
+            (join, off)
+            for join in inside
+            for off in inside
+            if join.join and not off.join and roots[join.co] == roots[off.co]
+            if len(join.runs) > 1 and join.runs & off.runs
+        )
+        return decide(roots, votes)
+
+    monkeypatch.setattr(_Rule, "decide", staticmethod(record))
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    build_render_plan(graph, resolve_theme(graph))
+    assert any(join.runs - off.runs for join, off in shared)
 
 
 def test_a_line_leaving_a_shared_run_early_leaves_no_empty_lane() -> None:
