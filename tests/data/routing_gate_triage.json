@@ -968,7 +968,7 @@
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if variable.axis not in (0, 1) or not isfinite(variable.coordinate):::#1": {
-    "note": "Non-finite or off-axis scalar variable guard. Production scalar variables carry finite geometry read from routed points, so the raise arm is reached only by a directly constructed non-finite variable. Exercised by tests/test_convergence_corridor_grants.py::test_nonfinite_scalar_coordinate_fails_closed. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "Non-finite or off-axis scalar variable guard. Production scalar variables carry finite geometry read from routed points, so the raise arm is reached only by a directly constructed non-finite variable. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if (::#2": {
@@ -1044,7 +1044,7 @@
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if (::#6": {
-    "note": "Controlled and fixed points must sit on the target route at the declared coordinate, with unique roles. The recipe builder reads each point from the routed geometry, so the raise arm is reached only by a hand-built recipe with a point off its target. Exercised by tests/test_convergence_corridor_grants.py::test_recipe_fails_closed_on_a_fixed_point_off_its_target. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "Controlled and fixed points must sit on the target route at the declared coordinate, with unique roles. The recipe builder reads each point from the routed geometry, so the raise arm is reached only by a hand-built recipe with a point off its target. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if (::#7": {
@@ -1120,7 +1120,7 @@
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if follower.claim_id in terminal_fixed:::#1": {
-    "note": "Equality promotion skips a follower already fixed as terminal. Only reservations that are not complete leave a FIXED, non-terminal claim to promote, which no pipeline render produces; a hand-built incomplete ledger reaches it. Exercised by tests/test_corridor_cohort_integration.py::test_incomplete_component_stands_as_typed_compatibility. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "Equality promotion skips a follower already fixed as terminal. Only reservations that are not complete leave a FIXED, non-terminal claim to promote, which no pipeline render produces; a hand-built incomplete ledger reaches it. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if follower.ledger.network_id is None:::#1": {
@@ -1128,7 +1128,7 @@
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if any(::#4": {
-    "note": "Equality promotion fixpoint over FIXED non-terminal claims, which exist only for incomplete reservations. A hand-built incomplete ledger drives it; no pipeline render produces one. Exercised by tests/test_corridor_cohort_integration.py::test_incomplete_component_stands_as_typed_compatibility. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "Equality promotion fixpoint over FIXED non-terminal claims, which exist only for incomplete reservations. A hand-built incomplete ledger drives it; no pipeline render produces one. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::elif maximum_deficit is not None and (::#1": {
@@ -1148,7 +1148,7 @@
     "status": "candidate-dead"
   },
   "corridor_cohort_integration.py::if witness.coordinate_variable_id == bundle.variable_id:::#1": {
-    "note": "A bundle anchored on a run of the scalar it holds is rejected. Bundles anchor on member runs or fixed neighbour runs in every render, so the raise arm is reached only with a hand-built bundle. Exercised by tests/test_convergence_corridor_grants.py::test_a_bundle_anchored_on_its_own_trunk_fails_closed. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "A bundle anchored on a run of the scalar it holds is rejected. Bundles anchor on member runs or fixed neighbour runs in every render, so the raise arm is reached only with a hand-built bundle. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::elif order.lower.variable_id is None and order.upper.variable_id is None:::#1": {
@@ -1244,7 +1244,7 @@
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if missing:::#1": {
-    "note": "A clearance shortfall must name only obstacles with recorded provenance. Solver obstacle ids all derive from witnessed obstacles, so the raise is reached only by a hand-built result. Exercised by tests/test_corridor_cohort_integration.py::test_unwitnessed_blocking_obstacle_raises_instead_of_losing_its_shortfall and tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "A clearance shortfall must name only obstacles with recorded provenance. Solver obstacle ids all derive from witnessed obstacles, so the raise is reached only by a hand-built result. Exercised by tests/test_corridor_cohort_integration.py::test_unwitnessed_blocking_obstacle_raises_instead_of_losing_its_shortfall. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if component.status is not CorridorAllocationStatus.FAILURE:::#1": {
@@ -1252,7 +1252,7 @@
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::for result_rank, result in enumerate(component.results):::#1": {
-    "note": "Failure recording iterates the results of a FAILURE component, reached only when a compile fails. Exercised by tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture and tests/test_corridor_cohort_tail_compile.py::test_packed_cell_aperture_grant_widens_its_column_boundary_once. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "Failure recording iterates the results of a FAILURE component, reached only when a compile fails. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::result.status is not CorridorAllocationStatus.FAILURE::#1": {
@@ -1268,7 +1268,7 @@
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if failures:::#1": {
-    "note": "A compile with recorded failures raises the cohort allocation failure. No gate-corpus map holds a failing compile, so there the raise runs only under unit tests with infeasible problems; the generated map f8400148 (8k sample) raises it and its render turns the failure into an aperture requirement. Exercised by tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture and tests/test_corridor_cohort_tail_compile.py::test_packed_cell_aperture_grant_widens_its_column_boundary_once. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "A compile with recorded failures raises the cohort allocation failure. No gate-corpus map holds a failing compile, so there the raise runs only under unit tests with infeasible problems; the generated map f8400148 (8k sample) raises it and its render turns the failure into an aperture requirement. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if len(granted_ids) != len(scalar_grants) or ungranted:::#1": {
@@ -1344,11 +1344,11 @@
     "status": "needs-review"
   },
   "corridor_cohorts.py::deficit is None::#1": {
-    "note": "Shortfall computation returns None for an absent deficit. Every caller passes a strictly positive Fraction (floor minus ceiling, or floor minus latest, or the minimum of positive deficits), so the absent-deficit arm is unreachable. The positive-deficit arm is driven by tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture and tests/test_corridor_cohort_tail_compile.py::test_packed_cell_aperture_grant_widens_its_column_boundary_once.",
+    "note": "Shortfall computation returns None for an absent deficit. Every caller passes a strictly positive Fraction (floor minus ceiling, or floor minus latest, or the minimum of positive deficits), so the absent-deficit arm is unreachable.",
     "status": "candidate-dead"
   },
   "corridor_cohorts.py::or deficit <= 0::#1": {
-    "note": "Shortfall computation returns None for a non-positive deficit. Every caller passes a strictly positive deficit (see the absent-deficit gate), so the arm is unreachable. Exercised by tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture and tests/test_corridor_cohort_tail_compile.py::test_packed_cell_aperture_grant_widens_its_column_boundary_once.",
+    "note": "Shortfall computation returns None for a non-positive deficit. Every caller passes a strictly positive deficit (see the absent-deficit gate), so the arm is unreachable.",
     "status": "candidate-dead"
   },
   "corridor_cohorts.py::or not boundary_obstacle_ids::#1": {
@@ -1396,7 +1396,7 @@
     "status": "needs-review"
   },
   "corridor_cohorts.py::if floor is not None and ceiling is not None and floor > ceiling:::#1": {
-    "note": "A root whose floor exceeds its ceiling raises while choosing a coordinate; the gate corpus's bounds are satisfiable for every root; the generated map f8400148 (8k sample) holds one that is not. Exercised by tests/test_corridor_cohort_tail_compile.py::test_an_order_the_packed_cell_aperture_cannot_afford_requires_one_aperture and tests/test_corridor_cohort_tail_compile.py::test_packed_cell_aperture_grant_widens_its_column_boundary_once. needs-review because the arm is reachable, not because it is unreachable.",
+    "note": "A root whose floor exceeds its ceiling raises while choosing a coordinate; the gate corpus's bounds are satisfiable for every root; the generated map f8400148 (8k sample) holds one that is not. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
   "corridor_cohorts.py::if after_feasible:::#1": {
@@ -1440,7 +1440,7 @@
     "status": "defensive"
   },
   "landing_deal.py::if any(::#1": {
-    "note": "Reachable: the IMMUTABLE_MOVED refusal fires when the deal would move a member whose slot is fixed. No swept fixture presents an immutable member whose dealt slot differs from its own; pinned by tests/test_entry_landing_deal.py::test_a_deal_moving_an_immutable_member_is_refused.",
+    "note": "Reachable: the IMMUTABLE_MOVED refusal fires when the deal would move a member whose slot is fixed. No swept fixture presents an immutable member whose dealt slot differs from its own.",
     "status": "needs-review"
   },
   "landing_deal.py::if any(::#2": {
