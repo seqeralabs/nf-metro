@@ -1302,9 +1302,13 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _L, _R): (
             _WRAP_LEFT_TO_RIGHT
         ),
-        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _R, _R): (
-            _OVER_RIGHT_TO_RIGHT
-        ),
+        **{
+            (family, _C.GAP_ABOVE, None, _R, _R): _OVER_RIGHT_TO_RIGHT
+            for family in (
+                _F.BYPASS_RIGHT_ENTRY_CROSS_ROW,
+                _F.RIGHT_ENTRY_CROSS_ROW_WRAP,
+            )
+        },
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.DROP_IN, None, _R, _R): "y#S x>S y#T",
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.LEFT_EXIT_STEP, None, _L, _R): (
             "y#S x>T y#T"
