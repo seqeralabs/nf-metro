@@ -5,9 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
+    CURVE_RADIUS,
     EDGE_TO_BUNDLE_CLEARANCE,
 )
 from nf_metro.layout.corridor_membership import MARGIN
@@ -104,3 +107,109 @@ def test_one_lines_two_strokes_travelling_one_way_stand_clear_of_a_split() -> No
         assert unshared == BUNDLE_TO_BUNDLE_CLEARANCE
     seating = SimpleNamespace(radius=15.0)
     assert _Seating.gap(seating, low, line, high, line) == 30.0  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("path", "ender", "starter", "corner"),
+    [
+        (
+            "examples/topologies/member_channel_runway_candidate_outside_band.mmd",
+            ("__junction_sec1__exit_right", "__merge_sec3__entry_left__l1", "l1"),
+            ("__junction_sec2__exit_right", "sec4__entry_left", "l0"),
+            0.0,
+        ),
+        (
+            "examples/topologies/disjoint_sameline_trunks.mmd",
+            ("__junction_secA__exit_right", "secD__entry_left", "c"),
+            ("secC__exit_right", "secE__entry_left", "b"),
+            CURVE_RADIUS,
+        ),
+    ],
+)
+def test_two_lines_turning_at_one_gap_point_owe_a_radius_where_their_corners_face(
+    path: str,
+    ender: tuple[str, str, str],
+    starter: tuple[str, str, str],
+    corner: float,
+) -> None:
+    """One line's run under a row ends climbing through a column gap where
+    another line's run starts off a descent through that gap.  Where the climb
+    stands on the side its run came from, the two corners face away and the
+    runs stand B apart; where it stands past the descent, the corners face
+    each other and the runs keep a corner radius more."""
+    file = ROOT / path
+    graph = prepare_graph(file.read_text(), source_dir=str(file.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    drawn = {
+        (r.edge.source, r.edge.target, r.line_id): points
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+    }
+    end, start = drawn[ender], drawn[starter]
+    climb, descent = end[3][0], start[1][0]
+    travel = 1 if end[3][0] > end[2][0] else -1
+    assert ((descent - climb) * travel > 0) == (corner == 0.0)
+    assert abs(end[2][1] - start[2][1]) == pytest.approx(
+        BUNDLE_TO_BUNDLE_CLEARANCE + corner
+    )
+
+
+def _turning(below: tuple[int, int] | None) -> SimpleNamespace:
+    """A stand-in seating in which run ``x`` ends climbing at the gap point
+    where run ``y`` comes off a descent, the climb and the descent in one
+    strip of the gap, and the strip's travel side puts the climb low.  The
+    stage's order statements put block *below[0]* below block *below[1]*,
+    where 0 holds the climb and 1 the descent, or state nothing."""
+    strip = ("x", ("left",), ("right",))
+    up, down = SimpleNamespace(), SimpleNamespace()
+    climb = SimpleNamespace(strip=strip, travel=-1, key=SimpleNamespace(travel=up))
+    descent = SimpleNamespace(strip=strip, travel=1, key=SimpleNamespace(travel=down))
+    point = (1, 500.0, None)
+    x = SimpleNamespace(
+        edge=("a", "b", "l1"),
+        run=0,
+        travel=1,
+        strip=("y", ("left",), ()),
+        run_end=SimpleNamespace(pos=point),
+    )
+    y = SimpleNamespace(
+        edge=("c", "d", "l0"),
+        run=1,
+        strip=("y", ("right",), ()),
+        run_start=SimpleNamespace(pos=point),
+    )
+    seating = SimpleNamespace(
+        run_entries={(x.edge, 1): [climb], (y.edge, 0): [descent]},
+        orders=SimpleNamespace(low_travel={strip: up}),
+        stated=([[climb], [descent]], lambda i, j: (i, j) == below),
+        radius=CURVE_RADIUS,
+        crosses_corner=lambda a, b: False,
+        passes_corner=lambda a, b: False,
+        beside=lambda a, b: False,
+        turn_at_meeting=lambda a, b: -1 if a == [x] else 0,
+        x=x,
+        y=y,
+    )
+    seating.stated_low = lambda a, b: _Seating.stated_low(seating, a, b)  # type: ignore[arg-type]
+    seating.turns_face_away = lambda a, b: _Seating.turns_face_away(seating, a, b)  # type: ignore[arg-type]
+    return seating
+
+
+@pytest.mark.parametrize(
+    ("below", "owed"),
+    [
+        ((0, 1), BUNDLE_TO_BUNDLE_CLEARANCE),
+        ((1, 0), BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
+        (None, BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
+    ],
+)
+def test_turns_at_one_gap_point_face_away_only_where_the_stage_orders_them_so(
+    below: tuple[int, int] | None, owed: float
+) -> None:
+    """The run that ends climbing travels toward high, so its corner faces
+    away from the descent's only where the climb lies below the descent.
+    That holds where the stage's order statements put it there, not where
+    the strip's travel side alone would: with no statement between the two
+    the radius is owed."""
+    seating = _turning(below)
+    gap = _Seating.corner_gap(seating, [seating.x], [seating.y])  # type: ignore[arg-type]
+    assert gap == owed

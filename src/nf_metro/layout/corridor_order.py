@@ -2735,6 +2735,10 @@ class _Seating:
         self.block_place: dict[int, int] = {}
         self.lane_root: dict[LaneRef, int] = {}
         self.lane_members: Mapping[int, list[Entry]] = {}
+        self.stated: tuple[Sequence[Sequence[Entry]], Callable[[int, int], bool]] = (
+            (),
+            lambda _a, _b: False,
+        )
 
     def pin(self, e: Entry) -> str | None:
         """The node *e*'s run is pinned to, where it leaves or reaches it
@@ -3670,6 +3674,7 @@ class _Seating:
             sets.union(i, j)
             high = j if low == i else i
             before[low].add(high)
+        self.stated = (members, below)
         comps: dict[int, list[int]] = defaultdict(list)
         for i in range(n):
             comps[sets.find(i)].append(i)
@@ -4161,11 +4166,56 @@ class _Seating:
             return BUNDLE_TO_BUNDLE_CLEARANCE + self.radius
         if not self.beside(a, b) and (
             any(x.strip == y.strip and entries_meet(x, y) for x in a for y in b)
-            or self.turn_at_meeting(a, b)
-            or self.turn_at_meeting(b, a)
+            or (self.turn_at_meeting(a, b) and not self.turns_face_away(a, b))
+            or (self.turn_at_meeting(b, a) and not self.turns_face_away(b, a))
         ):
             return BUNDLE_TO_BUNDLE_CLEARANCE + self.radius
         return BUNDLE_TO_BUNDLE_CLEARANCE
+
+    def turns_face_away(
+        self, enders: Sequence[Entry], starters: Sequence[Entry]
+    ) -> bool:
+        """Whether every place a run of *enders* turns where a run of
+        *starters* starts (:meth:`turn_at_meeting`) has the two turns facing
+        away: the strip they turn through holds the two travels, and the
+        stage's order statements put the ender's lane on the side it came
+        from there (:meth:`stated_low`), so neither run reaches past the
+        other's turn."""
+        found = False
+        for x in enders:
+            onward = self.run_entries.get((x.edge, x.run + 1), ())
+            for y in starters:
+                off = self.run_entries.get((y.edge, y.run - 1), ())
+                for ex in onward:
+                    for ey in off:
+                        if ex.strip != ey.strip or x.edge == y.edge:
+                            continue
+                        if compare(x.run_end.pos, y.run_start.pos) != 0:
+                            continue
+                        low = self.stated_low(ex, ey)
+                        if low is None or ex.travel == ey.travel:
+                            return False
+                        if low != (x.travel > 0):
+                            return False
+                        found = True
+        return found
+
+    def stated_low(self, a: Entry, b: Entry) -> bool | None:
+        """Whether the block holding *a* lies below the one holding *b* by a
+        chain of the stage's order statements between the two; ``None``
+        where no chain orders them."""
+        members, below = self.stated
+        i, j = (
+            next((k for k, held in enumerate(members) if e in held), None)
+            for e in (a, b)
+        )
+        if i is None or j is None or i == j:
+            return None
+        if below(i, j):
+            return True
+        if below(j, i):
+            return False
+        return None
 
     def runway_binds(self, joiner: Entry, leaver: Entry, leave_minus_join: int) -> bool:
         """Whether *joiner*'s run ends on a straight *leaver*'s run starts
