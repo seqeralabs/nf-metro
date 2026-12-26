@@ -14,7 +14,7 @@ import pytest
 from layout_validator import _segments_cross
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE
+from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE, SAME_COORD_TOLERANCE
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
@@ -295,6 +295,37 @@ def test_a_bundle_short_of_room_until_its_gap_widens_stays_one_bundle(
             for p, q in zip(a, a[1:])
             for r, s in zip(b, b[1:])
         )
+
+
+@pytest.mark.parametrize("section_x_gap", [0.0, 10.0])
+def test_a_lane_on_two_strips_that_lie_apart_keeps_out_of_the_hole_between(
+    section_x_gap: float,
+) -> None:
+    """Red and green leave Index_Align_Summarise as a pair: red climbs over
+    the top to Bin 2 and green drops to Polish.  Green's descent stands both
+    in the gap past Index and left of Polish, and those two stretches lie
+    apart, so the hole between them says nothing about where green lies
+    against red: green drops first and red climbs centred between Index and
+    Bin 2."""
+    file = ROOT / "tests/data/canvas_placement/f8500517.mmd"
+    graph = prepare_graph(
+        file.read_text(),
+        source_dir=str(file.parent),
+        layout_options={"section_x_gap": section_x_gap},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    drawn = {
+        (r.edge.source, r.edge.target, r.line_id): points
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+    }
+    index, bin_2 = plan.graph.sections["sec1"], plan.graph.sections["sec2"]
+    climb = drawn[("__junction_sec1__exit_right", "sec2__entry_right", "l0")][1][0]
+    drop = drawn[("__junction_sec1__exit_right", "__merge_sec3__entry_left__l1", "l1")][
+        1
+    ][0]
+    assert drop < climb
+    beside_index = climb - (index.bbox_x + index.bbox_w)
+    assert abs(beside_index - (bin_2.bbox_x - climb)) <= SAME_COORD_TOLERANCE
 
 
 @pytest.mark.parametrize(

@@ -955,7 +955,7 @@ _FORCED = 1e9
 class Rigid:
     """What the seat holds fixed before any order: each item's lane (items
     of one lane take one place across their keys) and each lane's stretch
-    across its strips as its seat reads it (:meth:`_Seating.lies`), a pinned
+    across its strips as its seat reads it (:meth:`_Seating.lane_span`), a pinned
     lane's being its pin."""
 
     lane: Mapping[Item, Any] = field(default_factory=dict)
@@ -3178,7 +3178,7 @@ class _Seating:
         joined from the strongest down, equal ones in the declared order of
         the two lanes' first connections.  A join is made only where the
         joined set holds no line twice side by side, no lane that crosses
-        another at a corner, stretches that meet (:meth:`lies`) and, where a
+        another at a corner, stretches that meet (:meth:`lane_span`) and, where a
         lane stands between walls no widening moves, one seat: one place of
         its first lane puts every lane, each at its own pitch offset, inside
         the stretch its walls, port cuts and rides leave it.  Neither the
@@ -3323,7 +3323,7 @@ class _Seating:
     ) -> bool:
         """Whether lanes *a* and *b* may lie at lane pitch in one block: they
         run beside each other and share a port, they are not one line twice,
-        their usable stretches meet (:meth:`lies`) and, where either stands
+        their usable stretches meet (:meth:`lane_span`) and, where either stands
         between walls no widening moves, leave the two a seat a pitch apart,
         neither crosses the other at a corner nor is led out of its way
         (:meth:`led_out`), and they are bundle mates on
@@ -4025,17 +4025,19 @@ class _Seating:
         parts (:meth:`parted`): it stands between walls no widening moves."""
         return any(not self.parted(e.strip) for e in members)
 
-    def lies(self, members: Sequence[Entry], span: Interval) -> Interval:
-        """A lane's usable stretch *span* as its seat reads it.  Between
-        walls no widening moves (:meth:`walled`) it is the room the lane
-        has.  Elsewhere the corridor stage widens a gap short of room, so
-        the stretch says only where the lane lies, even where it is empty."""
-        return span if self.walled(members) else _placed(span)
-
     def lane_span(self, members: Sequence[Entry]) -> Interval:
         """The usable stretch the lane of *members* shares, as its seat reads
-        it (:meth:`lies`)."""
-        return self.lies(members, reduce(_cap, (self.interval(e) for e in members)))
+        it.  Between walls no widening moves (:meth:`walled`) it is the room
+        the lane has.  Elsewhere the corridor stage widens a gap short of
+        room, so a stretch empty within one strip says only where the lane
+        lies there.  Two strips whose stretches lie apart are short of room
+        in neither gap, so across them the lane's stretch stays empty."""
+        if self.walled(members):
+            return reduce(_cap, (self.interval(e) for e in members))
+        by_strip: dict[Strip, list[Interval]] = defaultdict(list)
+        for e in members:
+            by_strip[e.strip].append(self.interval(e))
+        return reduce(_cap, (_placed(reduce(_cap, s)) for s in by_strip.values()))
 
     def low_by_room(
         self,
