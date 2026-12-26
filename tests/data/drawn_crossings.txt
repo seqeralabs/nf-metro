@@ -274,7 +274,7 @@ examples/topologies/packed_cell_cellmate_bypass_no_handoff.mmd 1
 examples/topologies/packed_cell_consumer_drop_in.mmd 0
 examples/topologies/packed_cell_left_entry_blocked_top_corridor.mmd 0
 examples/topologies/packed_cell_left_entry_under_neighbour.mmd 1
-examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd 13
+examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd 11
 examples/topologies/packed_multiline_serpentine_grid.mmd 41
 examples/topologies/paired_input_fan_branch_tree.mmd 4
 examples/topologies/parallel_independent.mmd 0

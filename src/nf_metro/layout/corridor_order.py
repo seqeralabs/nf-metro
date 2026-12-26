@@ -422,7 +422,8 @@ def fold_jogs(
     runs of one axis, travel and grid position either side of it: the
     position model places a run by grid position, so they are one run.
     A jog folds only where the two runs' usable stretches between the placed
-    *boxes* meet, so one lateral can hold both."""
+    *boxes* meet, so one lateral can hold both, and never where the route
+    leaves a shared track at it (:attr:`RunLegs.leaves`)."""
     out: list[RunLegs] = []
     runs = turn_walls(_keep_level(e, runs, boxes, coordinates), boxes)
     i = 0
@@ -432,6 +433,7 @@ def fold_jogs(
             jog, after = runs[i + 1], runs[i + 2]
             if not (
                 jog.axis != run.axis
+                and not jog.leaves
                 and jog.start == jog.end
                 and jog.start[0] == "gap"
                 and (after.axis, after.lateral, after.sign)

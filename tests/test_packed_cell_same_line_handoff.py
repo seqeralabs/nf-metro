@@ -57,14 +57,14 @@ def test_far_packed_cell_branch_reuses_near_sibling_corridor() -> None:
     ]
     qc_section = graph.sections["qc"]
 
-    assert [c for p in annotation[:2] for c in p] == pytest.approx(
-        [c for p in qc[:2] for c in p]
+    assert [c for p in annotation[:3] for c in p] == pytest.approx(
+        [c for p in qc[:3] for c in p]
     )
-    assert annotation[2][0] == pytest.approx(qc[2][0])
-    assert annotation[2][1] > qc[2][1]
+    assert annotation[3][1] == pytest.approx(qc[3][1])
     gap_left, gap_right = column_gap_edges(graph, 1, 2, row=0)
-    assert gap_left <= qc[3][0] <= gap_right
-    assert annotation[3][0] < graph.sections["annot"].bbox_x
+    assert gap_left <= min(qc[3][0], annotation[3][0])
+    assert max(qc[3][0], annotation[3][0]) <= gap_right
+    assert annotation[4][1] > annotation[3][1]
     assert min(y for _x, y in annotation) >= (
         graph.stations["annot__entry_left"].y - 0.1
     )
@@ -144,7 +144,10 @@ def test_lower_row_closes_only_to_its_overlapping_upper_sections() -> None:
         for (_source, target, _line), points in routes.items()
         if target in graph.ports
         for a, b in zip(points, points[1:])
-        if a[1] == pytest.approx(b[1]) and bottom < a[1] < top
+        if a[1] == pytest.approx(b[1])
+        and bottom < a[1] < top
+        and min(a[0], b[0]) < qc.bbox_x + qc.bbox_w
+        and max(a[0], b[0]) > qc.bbox_x
     ]
 
     assert min(levels) - bottom == pytest.approx(bypass_clearance())

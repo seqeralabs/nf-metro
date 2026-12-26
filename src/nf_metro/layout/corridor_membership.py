@@ -459,14 +459,37 @@ class _Runs:
         self.e = e
 
     def section(self, who: str) -> str:
+        if who == "M":
+            mate = self.carrier()
+            assert mate is not None
+            return mate
         return self.e.src.section if who == "S" else self.e.tgt.section
+
+    def carrier(self) -> str | None:
+        """The pack mate nearest before the target that takes the route's own
+        line in on the target's side (``M``): the route's line runs to it
+        first."""
+        pack = self.grid.cells[self.e.tgt.section].pack
+        if pack is None:
+            return None
+        before = [
+            (cell.pack[2], sid)
+            for sid, cell in self.grid.cells.items()
+            if cell.pack is not None
+            and cell.pack[:2] == pack[:2]
+            and cell.pack[2] < pack[2]
+            and (sid, self.e.tgt.side, self.e.edge[2]) in self.e.entered
+        ]
+        return max(before)[1] if before else None
 
     def at(self, token: str) -> Run:
         """``<axis><rel><who>``: rel ``<`` the gap before, ``>`` the gap after,
         ``_`` the gap after the first band, ``)`` (``(``) the gap before the
         next section after (before) it along that axis, ``#`` the own band of
         section ``S`` or ``T``, on the run's lateral axis.  ``<first>|<rest>`` stands
-        at *first* across the source's along span and at *rest* elsewhere."""
+        at *first* across the source's along span and at *rest* elsewhere.
+        ``M`` names the carrier (:meth:`carrier`), and the run stated from it
+        is where the route leaves that branch's track (:meth:`leaving`)."""
         if "|" in token:
             first, rest = token.split("|")
             lo, hi = self.grid.along(self.e.src.section, token[0])
@@ -677,6 +700,15 @@ class _Runs:
             if token[0] != "="
         ]
 
+    def leaving(self, text: str) -> frozenset[Run]:
+        """The runs *text* names from the carrier (``M``): where the route
+        leaves the track it shares with the branch into it."""
+        return frozenset(
+            self.at(token)
+            for token in text.split()
+            if token[0] != "=" and token[2:].rstrip("^v*") == "M"
+        )
+
     def travels(self, text: str) -> list[int | None]:
         own = {"x": self.e.sign_y, "y": self.e.sign_x}
         out = [
@@ -765,6 +797,10 @@ class RunLegs:
     walls: tuple[tuple[str, int], ...] = ()
     """The sections of :attr:`across` the run stands clear of, each with its
     side: the seat settles them on the placed boxes."""
+    leaves: bool = False
+    """The run is a jog in one gap where its route leaves a track it shares
+    with another branch of its line: the runs either side of it are two
+    runs wherever the placed boxes would let one lateral hold both."""
 
 
 def _spanned(
@@ -879,10 +915,12 @@ def run_legs(
     travels: list[int | None],
     end: Position | None = None,
     passing: AbstractSet[int] = frozenset(),
+    leaving: AbstractSet[Run] = frozenset(),
 ) -> tuple[RunLegs, ...]:
     """Each run's legs, merged where neighbouring bands share one facing
     pair; the last run stops at *end* where given, else at the target's
-    port."""
+    port.  A jog among *leaving* is where the route leaves a shared track
+    (:attr:`RunLegs.leaves`)."""
     out: list[RunLegs] = []
     for i, (axis, pos) in enumerate(runs):
         p0 = runs[i - 1][1] if i > 0 else _end_position(grid, e.src, axis)
@@ -895,11 +933,15 @@ def run_legs(
         sign = travels[i] or (
             (1 if step > 0 else -1) if step else (e.sign_y if axis == "x" else e.sign_x)
         )
-        if not bands and p0 == p1 and p0[0] == "gap" and 0 < i < len(runs) - 1:
+        jog = not bands and p0 == p1 and p0[0] == "gap" and 0 < i < len(runs) - 1
+        leaves = jog and (axis, pos) in leaving
+        if jog:
             # A jog in one gap joins two runs that grid position alone puts
             # on one lateral; where placed boxes keep them apart it passes
             # the two bands beside the gap (fold_jogs drops it otherwise).
-            bands = [p0[1] - 1, p0[1]][:: 1 if sign > 0 else -1]
+            # A jog off a shared track passes only the band it leaves: that
+            # track stands against the band's sections.
+            bands = [p0[1] - 1, p0[1]][:: 1 if sign > 0 else -1][: 1 if leaves else 2]
         if axis == "x":
             travel = Direction.D if sign > 0 else Direction.U
         else:
@@ -946,6 +988,7 @@ def run_legs(
                 _rests(grid, axis, pos, legs),
                 passing=i in passing,
                 walls=tuple(walls),
+                leaves=leaves,
             )
         )
     for i, (a, b) in enumerate(pairwise(tuple(out))):
@@ -1148,6 +1191,17 @@ def _packed_drop(lead: str, tail: str) -> _Pattern:
         return f"y#S {lead} {tail}"
 
     return pattern
+
+
+def _hand_over(r: _Runs) -> str:
+    """A hand-over into a packed row rides the track of its line's branch into
+    the pack mate before its target (:meth:`_Runs.carrier`) as far as the gap
+    where that branch turns in, leaves it there (:attr:`RunLegs.leaves`) and
+    passes under the mate.  With no such mate it is the plain drop under its
+    row."""
+    if r.carrier() is None:
+        return "y#S x>S y>S x<T y#T"
+    return "y#S x>S y>S x<Mv y>S x<T y#T"
 
 
 def _own_track_u(r: _Runs) -> str:
@@ -1375,9 +1429,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE, None, _R, _T): "y#S x#T",
         (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP, None, _R, _L): "y#S x>S y~T x<T y#T",
         (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP, None, _L, _L): _outermost_drop,
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): (
-            "y#S x>S y>S x<T y#T"
-        ),
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): _hand_over,
         (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, _V.OWN_TRACK, _T, _T): "x#S y<S x#T",
         (_F.TOP_ENTRY_L_SHAPE, _C.RISER_LEFT, None, _R, _T): "y#S x<T y<T x#T",
         **{
@@ -1589,7 +1641,7 @@ def edge_runs(grid: Grid, e: EdgeInput) -> tuple[RunLegs, ...]:
         # The one run between two port levels travels by the ports' own
         # difference, which their bands need not follow.
         travels[1] = (e.sign_y if stated[1][0] == "x" else e.sign_x) or None
-    return run_legs(grid, e, stated, travels, end, passing)
+    return run_legs(grid, e, stated, travels, end, passing, runs.leaving(text))
 
 
 def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...]:
