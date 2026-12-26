@@ -3917,15 +3917,23 @@ class _Seating:
         high: SeatBlock,
         high_members: Sequence[Entry],
     ) -> float:
-        """B between two neighbouring blocks, or more where one line runs both
-        ways in them: its return leg clears the turn it came out of
+        """B between two neighbouring blocks, or more where one line runs in
+        both.  Travelling the same way, its two strokes hold their corners (2
+        x the curve radius) and stand further apart than the clearance within
+        which one line's two strokes read as a split
+        (:func:`~nf_metro.layout.routing.invariants.check_no_same_line_parallel_descents`).
+        Travelling both ways, its return leg clears the turn it came out of
         (:func:`~nf_metro.layout.geometry.cotravelling_lane_clearance`), and
         where a leg in one joins a straight its leg in the other leaves after
         it their corners need 2 x the curve radius."""
         need = BUNDLE_TO_BUNDLE_CLEARANCE
         if low.right == high.right:
             if {e.line for e in low_members} & {e.line for e in high_members}:
-                need = max(need, 2 * self.radius)
+                need = max(
+                    need,
+                    2 * self.radius,
+                    EDGE_TO_BUNDLE_CLEARANCE + SAME_COORD_TOLERANCE,
+                )
             return need
         offset = {
             ref: block.offset_steps(lane) * self.pitch

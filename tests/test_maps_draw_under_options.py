@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
@@ -202,6 +203,40 @@ def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) ->
         ("__junction_filtering__exit_right", "benchmarking__entry_right", "test")
     ]
     assert points[-2][0] > target.bbox_x + target.bbox_w
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"stroke_scale": 0.3},
+        {"stroke_scale": 0.4},
+        {"stroke_scale": 0.5},
+        {"stroke_scale": 0.6},
+        {"stroke_scale": 0.7},
+        {
+            "x_spacing": 60.0,
+            "stroke_scale": 0.6,
+            "track_gap": 3.0,
+            "compact_offsets": False,
+        },
+    ],
+)
+def test_one_lines_two_strokes_in_a_gap_read_as_two_corridors(
+    options: dict[str, object],
+) -> None:
+    """``a`` reaches Target's left entry from Source and from Tall Section,
+    both down the margin left of Target; however thin the strokes, the two
+    uprights stand further apart than the clearance a split is read within."""
+    _graph, drawn = _drawn(
+        "examples/topologies/corridor_narrow_gap_fallback.mmd", **options
+    )
+    routes = [
+        drawn[(source, "target__entry_left", "a")]
+        for source in ("source__exit_right", "tall__exit_right")
+    ]
+    uprights = [points[-2][0] for points in routes]
+    assert all(x < points[-1][0] for x, points in zip(uprights, routes))
+    assert abs(uprights[0] - uprights[1]) > EDGE_TO_BUNDLE_CLEARANCE
 
 
 @pytest.mark.parametrize(
