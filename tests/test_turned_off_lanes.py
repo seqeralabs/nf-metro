@@ -104,18 +104,73 @@ def test_a_run_shares_a_track_only_short_of_its_own_next_run(next_run, one) -> N
     assert seating.one_stroke((t, 2), (u, 2)) is one
 
 
-@pytest.mark.parametrize("name", FORKS)
-def test_a_forks_arms_draw_every_run_they_record(name) -> None:
+@pytest.mark.parametrize(
+    ("sign", "onward", "side"), [(1, 1, 1), (1, -1, 0), (-1, 1, 1), (-1, -1, 1)]
+)
+def test_arms_on_one_lead_part_at_the_nearer_turn_the_record_states(
+    sign, onward, side
+) -> None:
+    """One arm turns in the gap past the port, its sibling in the band past
+    that gap; the open stretch the first may use holds the second's level.
+    The first turns with its sibling only where it goes the same way and then
+    on past it."""
+    gap = _arm(OUT, ("y", 1, sign), ("x", 3, onward))
+    band = [*_arm(OUT), SimpleNamespace(axis="y", lateral=("band", 0), sign=1)]
+    spans = {("u", 1): (120, 120), ("t", 1): (float("-inf"), 200)}
+    assert _side({"t": gap, "u": band}, ("u", 1), ("t", 1), spans) == side
+    assert _side({"t": gap, "u": band}, ("t", 1), ("u", 1), spans) == -side
+
+
+def _fork(name):
+    """The drawn sections of the fork map *name* and its arms' points by the
+    section they reach."""
     path = FIXTURES / f"{name}.mmd"
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     plan = build_render_plan(graph, resolve_theme(graph))
-    arms = [
-        points
+    arms = {
+        route.edge.target.split("__")[0]: points
         for route, points in zip(plan.routes, plan.route_polylines, strict=True)
         if route.edge.source.startswith("__junction")
-    ]
+    }
     assert len(arms) == 2
-    for points in arms:
+    return plan.graph.sections, arms
+
+
+@pytest.mark.parametrize(
+    ("name", "lower", "upper"),
+    [
+        ("fork_top_exit_to_left_entry_above_and_right_below", "u", "t"),
+        ("fork_top_exit_to_right_entry_below_and_left_entry_above_right", "t", "u"),
+        (
+            "fork_top_exit_to_bottom_entry_below_left_and_left_entry_above_right",
+            "t",
+            "u",
+        ),
+        (
+            "fork_top_exit_to_right_entry_below_left_and_right_entry_above_left",
+            "t",
+            "u",
+        ),
+    ],
+)
+def test_the_branch_to_the_lower_target_turns_in_the_gap_over_its_source(
+    name, lower, upper
+) -> None:
+    sections, arms = _fork(name)
+    turn = min(y for _x, y in arms[lower])
+    assert sections[upper].bbox_y + sections[upper].bbox_h < turn < sections["s"].bbox_y
+
+
+def test_a_branch_that_travels_on_past_its_siblings_turn_rides_to_it() -> None:
+    _sections, arms = _fork(
+        "fork_top_exit_to_top_entry_above_right_and_left_entry_above_right"
+    )
+    assert arms["t"][1] == arms["u"][1]
+
+
+@pytest.mark.parametrize("name", FORKS)
+def test_a_forks_arms_draw_every_run_they_record(name) -> None:
+    for points in _fork(name)[1].values():
         assert all(
             (x0 == x1) != (y0 == y1)
             for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False)

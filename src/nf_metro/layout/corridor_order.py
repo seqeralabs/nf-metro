@@ -273,6 +273,22 @@ def _join(
     return 0, None
 
 
+def lead_parts(a: Sequence[RunLegs], b: Sequence[RunLegs], k: int) -> int:
+    """The screen side of arm *a*'s run *k* that arm *b*'s lies on, where the
+    two arms share the lead before it and the record states the two runs at
+    two grid places, else 0: the lead splits at the nearer place.  An arm that
+    turns the way its sibling does and then travels on the way of the lead
+    turns with that sibling instead, since a run of its own beside the lead
+    would cross the sibling's."""
+    x, y = (_lateral_rank(arm[k].lateral) for arm in (a, b))
+    if x is None or y is None or x == y:
+        return 0
+    lead = a[k - 1].sign
+    near = a if (y - x) * lead > 0 else b
+    onward = k + 1 < len(near) and near[k + 1].sign == lead
+    return 0 if onward and a[k].sign == b[k].sign else _cmp(y, x)
+
+
 def strip_interval(strip: Strip, boxes: Mapping[str, Box]) -> Interval:
     """The free stretch of *strip* between its two boundaries' placed boxes;
     a margin side is open."""
@@ -2650,8 +2666,9 @@ class _Seating:
         between them: they are two runs of one connection, or runs of two
         arms that leave one port, or reach one, as one stroke
         (:meth:`one_stroke`), and part on the way.  A run with a length lies
-        between the two, so they are never one seat.  0 where the record
-        states no such turn."""
+        between the two, so they are never one seat.  Two arms that leave a
+        port on one lead may part at the turn off it (:func:`lead_parts`).  0
+        where the record states no such turn."""
         for end, step in ((0, 1), (1, -1)):
             if a.edge[end] != b.edge[end]:
                 continue
@@ -2663,6 +2680,9 @@ class _Seating:
             last = min(*at, *(len(arm) - 1 for arm in arms))
             for k in range(last + 1):
                 i, j = (k if step > 0 else len(arm) - 1 - k for arm in arms)
+                if step > 0 and 0 < k == at[0] == at[1]:
+                    if side := lead_parts(arms[0], arms[1], k):
+                        return side
                 if not self.one_stroke((a.edge, i), (b.edge, j)):
                     last = k - 1
                     break
@@ -3434,18 +3454,18 @@ class _Seating:
                         continue
                     low = i if ki.travel is low_travel else j
                 else:
-                    earlier = self.first_at_one_node(members[i], members[j])
-                    if earlier is not None:
-                        ties.append((i, j, earlier))
+                    is_low = self.low_at_one_node(members[i], members[j])
+                    if is_low is not None:
+                        ties.append((i, j, is_low))
                     continue
             sets.union(i, j)
             high = j if low == i else i
             before[low].add(high)
         jogs = self.jog_pairs(members, pinned, below, sets, before)
-        # A declaration tie speaks only for a pair the statements leave
-        # unordered: two blocks ordered through a third are not tied.
-        for i, j, earlier in ties:
-            low = i if below(i, j) or (earlier and not below(j, i)) else j
+        # A tie speaks only for a pair the statements leave unordered: two
+        # blocks ordered through a third are not tied.
+        for i, j, is_low in ties:
+            low = i if below(i, j) or (is_low and not below(j, i)) else j
             forks.add((i, j))
             sets.union(i, j)
             before[low].add(j if low == i else i)
@@ -3631,12 +3651,12 @@ class _Seating:
         width = (low.width_steps + high.width_steps + 1) * self.pitch
         return 2 * self.radius + width, tuple(sorted(offsets))
 
-    def first_at_one_node(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool | None:
+    def low_at_one_node(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool | None:
         """Where runs of opposite-travel blocks *a* and *b* leave one node
-        both ways along one strip, or reach one node from both, whether the
-        earlier declared of those connections is in *a*; ``None`` where no
-        two do.  Nothing in the record prefers either side there, so the
-        declaration order decides it."""
+        both ways along one strip, or reach one node from both, whether *a*
+        lies low; ``None`` where no two do.  It lies on the side the turns
+        between the two state (:meth:`turned_off`); where they state none,
+        the block of the earlier declared connection lies low."""
         best: tuple[int, bool] | None = None
         for x in a:
             for y in b:
@@ -3649,7 +3669,10 @@ class _Seating:
                         found = (self.declared[edge], mine)
                         if best is None or found < best:
                             best = found
-        return None if best is None else best[1]
+        if best is None:
+            return None
+        sides = {self.turned_off(x, y) for x, y in product(a, b)} - {0}
+        return sides == {1} if len(sides) == 1 else best[1]
 
     def own_seat(self, block: SeatBlock, members: Sequence[Entry]) -> float | None:
         """The middle of *block* at its own seat on the stage's boxes, or
