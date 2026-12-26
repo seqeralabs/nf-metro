@@ -229,12 +229,25 @@ def _lateral_rank(pos: Position) -> int | None:
     return None
 
 
+class _Join(NamedTuple):
+    """How a merge branch's last run meets a sibling's run.
+
+    *side* is the side it turns to there: that run's travel, or 0 straight
+    on.  *run* is the sibling's index and the index of the run it stops on,
+    or continues as straight on.  *lane* is the sibling run whose lane the
+    branch's last run holds, where one does."""
+
+    side: int = 0
+    run: tuple[int, int] | None = None
+    lane: tuple[int, int] | None = None
+
+
 def join_side(last: RunLegs, siblings: Iterable[Sequence[RunLegs]]) -> int:
     """The side a merge branch's *last* run turns to where it stops on the
     run of a sibling (a connection into the same merge junction) that
     passes its stop: that run's travel, or straight on where the sibling
     turns onto the branch's axis there."""
-    return _join(last, siblings)[0]
+    return _join(last, siblings).side
 
 
 def straight_join(
@@ -243,8 +256,8 @@ def straight_join(
     """Where a merge branch's *last* run joins straight on (:func:`join_side`
     0 at a sibling's turn): the sibling's index in *siblings* and the index of
     its run the branch continues as, which holds the branch's lane."""
-    side, joined = _join(last, siblings)
-    return joined if side == 0 else None
+    join = _join(last, siblings)
+    return join.run if join.side == 0 else None
 
 
 def side_join(
@@ -252,13 +265,21 @@ def side_join(
 ) -> tuple[int, int] | None:
     """Where a merge branch's *last* run stops on the side of a sibling's
     run: the sibling's index in *siblings* and that run's index."""
-    side, joined = _join(last, siblings)
-    return joined if side != 0 else None
+    join = _join(last, siblings)
+    return join.run if join.side != 0 else None
 
 
-def _join(
-    last: RunLegs, siblings: Iterable[Sequence[RunLegs]]
-) -> tuple[int, tuple[int, int] | None]:
+def lane_join(
+    last: RunLegs, siblings: Sequence[Sequence[RunLegs]]
+) -> tuple[int, int] | None:
+    """The sibling's index in *siblings* and the index of its run whose lane
+    a merge branch's *last* run holds: the run it continues as straight on,
+    or the run it meets head-on where both come into the turn a sibling's
+    run starts with from opposite sides; ``None`` where it holds none."""
+    return _join(last, siblings).lane
+
+
+def _join(last: RunLegs, siblings: Iterable[Sequence[RunLegs]]) -> _Join:
     at = _lateral_rank(last.lateral)
     for k, runs in enumerate(siblings):
         for j, run in enumerate(runs):
@@ -271,9 +292,15 @@ def _join(
                 continue
             turns = j + 1 < len(runs) and runs[j + 1].axis == last.axis
             if at == hi and turns:
-                return 0, (k, j + 1)
-            return run.sign, (k, j)
-    return 0, None
+                return _Join(0, (k, j + 1), (k, j + 1))
+            meets = (
+                at == lo
+                and j > 0
+                and runs[j - 1].axis == last.axis
+                and runs[j - 1].sign == -last.sign
+            )
+            return _Join(run.sign, (k, j), (k, j - 1) if meets else None)
+    return _Join()
 
 
 def lead_parts(a: Sequence[RunLegs], b: Sequence[RunLegs], k: int) -> int:
@@ -2717,7 +2744,7 @@ class _Seating:
         for members in self.run_entries.values():
             for a, b in zip(members, members[1:], strict=False):
                 sets.union(lane_of[(a.edge, a.leg)], lane_of[(b.edge, b.leg)])
-        for a, b in self.straight_joins():
+        for a, b in self.lane_joins():
             sets.union(lane_of[(a.edge, a.leg)], lane_of[(b.edge, b.leg)])
         return sets
 
@@ -3095,10 +3122,10 @@ class _Seating:
             tuple(self.groups(blocks)), self.pitch, self.radius, clearance
         )
 
-    def straight_joins(self) -> Iterator[tuple[Entry, Entry]]:
-        """A leg of each merge branch whose last run joins a sibling's run
-        straight on, with a leg of that run: one line into one junction
-        joins where the two first meet, so the two hold one lane."""
+    def lane_joins(self) -> Iterator[tuple[Entry, Entry]]:
+        """A leg of each merge branch whose last run holds a sibling's run's
+        lane (:func:`lane_join`), with a leg of that run: one line into one
+        junction joins where the two first meet, so the two hold one lane."""
         into: dict[tuple[str, str], list[EdgeKey]] = defaultdict(list)
         for edge in self.folded:
             into[(edge[1], edge[2])].append(edge)
@@ -3109,7 +3136,7 @@ class _Seating:
             if not mine:
                 continue
             others = [o for o in into[(edge[1], edge[2])] if o != edge]
-            joined = straight_join(runs[-1], [self.folded[o] for o in others])
+            joined = lane_join(runs[-1], [self.folded[o] for o in others])
             if joined is None:
                 continue
             theirs = self.run_entries.get((others[joined[0]], joined[1]))

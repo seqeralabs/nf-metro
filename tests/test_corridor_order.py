@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ from nf_metro.layout.constants import (
     CURVE_RADIUS,
     OFFSET_STEP,
 )
-from nf_metro.layout.corridor_membership import flat_legs
+from nf_metro.layout.corridor_membership import RunLegs, flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
     CorridorOrders,
@@ -38,6 +39,10 @@ from nf_metro.layout.corridor_order import (
     _Rule,
     _Seating,
     corridor_seats,
+    join_side,
+    lane_join,
+    side_join,
+    straight_join,
     travel_right,
 )
 from nf_metro.render.svg import build_render_plan
@@ -381,3 +386,33 @@ def test_port_mates_turn_back_as_one_bundle(name: str) -> None:
         assert abs(b[1] - a[1]) >= radii[1] + radii[2] - 1e-6
         turns.append(a[0])
     assert abs(turns[0] - turns[1]) == pytest.approx(OFFSET_STEP)
+
+
+def test_a_branch_meeting_its_trunk_head_on_holds_the_lane_it_meets() -> None:
+    """A merge branch climbs to the first turn of its sibling's trunk, where
+    the sibling descends into that turn from across the trunk: it turns onto
+    the trunk as a side join does and holds the lane of the descent it meets.
+    A branch that stops on the trunk's side, or comes into that turn the way
+    the descent does, holds no sibling's lane; one that rides on as the
+    trunk's next run holds that run's."""
+    trunk = [
+        RunLegs("y", ("band", 0), ("gap", 1), ("gap", 1), 1, ()),
+        RunLegs("x", ("gap", 1), ("band", 0), ("gap", 1), 1, ()),
+        RunLegs("y", ("gap", 1), ("gap", 1), ("gap", 2), 1, ()),
+        RunLegs("x", ("gap", 2), ("gap", 1), ("band", 0), -1, ()),
+    ]
+    head_on = RunLegs("x", ("gap", 1), ("band", 1), ("gap", 1), -1, (), stop=True)
+    assert join_side(head_on, [trunk]) == 1
+    assert side_join(head_on, [trunk]) == (0, 2)
+    assert straight_join(head_on, [trunk]) is None
+    assert lane_join(head_on, [trunk]) == (0, 1)
+
+    alongside = replace(head_on, start=("band", -1), sign=1)
+    mid = replace(head_on, lateral=("band", 1))
+    for branch in (alongside, mid):
+        assert side_join(branch, [trunk]) == (0, 2)
+        assert lane_join(branch, [trunk]) is None
+
+    on = replace(head_on, lateral=("gap", 2))
+    assert join_side(on, [trunk]) == 0
+    assert straight_join(on, [trunk]) == lane_join(on, [trunk]) == (0, 3)
