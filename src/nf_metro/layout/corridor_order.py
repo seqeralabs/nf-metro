@@ -1939,6 +1939,10 @@ class SeatLane:
     bare: frozenset[str] = frozenset()
     """The boxes whose header the lane's runs pass clear of
     (:func:`headers_passed_clear`)."""
+    own_sides: frozenset[tuple[str, int]] = frozenset()
+    """The boxes every connection of the lane turns into or out of through a
+    port cut on the edge the lane faces, each with the side of that edge the
+    cut keeps the lane on (:meth:`_Seating.port_sides`)."""
 
 
 @dataclass(frozen=True)
@@ -2208,6 +2212,7 @@ def margin_interval(
     axis: str,
     clearance: float,
     cut: bool = True,
+    spare: AbstractSet[tuple[str, int]] = frozenset(),
 ) -> Interval:
     """The stretch *lane* keeps its edge margins in.  Between two bands whose
     boxes' headers stand across its axis it is the band its gap's reservation
@@ -2217,10 +2222,19 @@ def margin_interval(
     is *clearance* inside the free stretch, the gap its axis keeps off a box
     (:func:`hug_clearance`).  With *cut*, its rides end short of their boxes
     either way, and it keeps *clearance* off each box edge its walls put it
-    past."""
-    lo, hi = lane_interval(lane, boxes, lanes, axis, False)
-    lo, hi = lo + clearance, hi - clearance
+    past.  It keeps no margin off a box on a side in *spare*, given as
+    ``(box, side)`` with the side of the box the lane stands on."""
     near, far = BOX_EDGES[axis]
+
+    def margin(sid: str, side: int) -> float:
+        return 0.0 if (sid, side) in spare else clearance
+
+    lo, hi = -math.inf, math.inf
+    for strip in lane.strips:
+        seen = without_headers(strip, boxes, lane.bare)
+        _axis, low, high = strip
+        lo = max([lo, *(seen[s][far] + margin(s, 1) for s in low if s in seen)])
+        hi = min([hi, *(seen[s][near] - margin(s, -1) for s in high if s in seen)])
 
     def bound(sid: str, side: int) -> float:
         """Where the room of *sid* ends on its *side* facing the gap."""
@@ -2236,12 +2250,12 @@ def margin_interval(
         for s in (*before, *after)
     )
     if before and after and headed:
-        lo = max(bound(s, 1) for s in before) + clearance
-        hi = min(bound(s, -1) for s in after) - clearance
+        lo = max(bound(s, 1) + margin(s, 1) for s in before)
+        hi = min(bound(s, -1) - margin(s, -1) for s in after)
     if not cut:
         return lo, hi
     beside = [
-        (ref, side, runway + clearance)
+        (ref, side, runway + margin(ref[:-1], side))
         for ref, side, runway in lane.cuts
         if ref[-1] in "<>"
     ]
@@ -2262,6 +2276,10 @@ class GroupLimits:
     wall_hi: Sequence[float]
     edge_lo: Sequence[float]
     edge_hi: Sequence[float]
+    foreign_lo: Sequence[float]
+    foreign_hi: Sequence[float]
+    """The edge margins less those a block's lanes owe a box they turn into
+    through a port cut (:attr:`SeatLane.own_sides`)."""
 
     def laid_low(self, least: Sequence[float]) -> list[float]:
         """The lowest layout with every block at or above *least*."""
@@ -2299,14 +2317,18 @@ class GroupLimits:
         return least, [max(lo, hi) for lo, hi in zip(least, most, strict=True)]
 
     def inner(self) -> tuple[list[float], list[float]]:
-        """The band of margins within walls, a block whose own stretch is
-        narrower than its two margins keeping the same margin on both
-        sides."""
+        """The band of margins within walls.  A block whose own stretch is
+        narrower than its two margins gives way first on the margin off a box
+        it turns into through a port cut, standing no nearer that box than
+        the cut's runway, and else keeps the same margin on both sides."""
         lows, highs = [], []
         for u in range(len(self.pins)):
             lo, hi = self.edge_lo[u], self.edge_hi[u]
             if lo > hi:
                 lo = hi = (lo + hi) / 2
+                least, most = self.foreign_lo[u], self.foreign_hi[u]
+                if least <= most:
+                    lo = hi = max(least, min(lo, most))
             lows.append(max(lo, self.wall_lo[u]))
             highs.append(min(hi, self.wall_hi[u]))
         return lows, highs
@@ -2350,6 +2372,8 @@ def group_limits(
     wall_hi = [math.inf] * m
     edge_lo = [-math.inf] * m
     edge_hi = [math.inf] * m
+    foreign_lo = [-math.inf] * m
+    foreign_hi = [math.inf] * m
     for u, block in enumerate(group.blocks):
         for lane in block.lanes:
             off = block.offset_steps(lane) * pitch
@@ -2360,14 +2384,23 @@ def group_limits(
                 a, b = margin_interval(held, boxes, lanes, axis, clearance, False)
                 edge_lo[u] = max(edge_lo[u], a - off)
                 edge_hi[u] = min(edge_hi[u], b - off)
+                foreign_lo[u] = max(foreign_lo[u], a - off)
+                foreign_hi[u] = min(foreign_hi[u], b - off)
                 continue
             a, b = margin_interval(lane, boxes, lanes, axis, clearance)
             edge_lo[u] = max(edge_lo[u], a - off)
             edge_hi[u] = min(edge_hi[u], b - off)
+            a, b = margin_interval(
+                lane, boxes, lanes, axis, clearance, spare=lane.own_sides
+            )
+            foreign_lo[u] = max(foreign_lo[u], a - off)
+            foreign_hi[u] = min(foreign_hi[u], b - off)
             a, b = lane_interval(lane, boxes, lanes, axis, True)
             wall_lo[u] = max(wall_lo[u], a - off)
             wall_hi[u] = min(wall_hi[u], b - off)
-    return GroupLimits(below, above, pins, wall_lo, wall_hi, edge_lo, edge_hi)
+    return GroupLimits(
+        below, above, pins, wall_lo, wall_hi, edge_lo, edge_hi, foreign_lo, foreign_hi
+    )
 
 
 def gap_need(
@@ -2684,6 +2717,7 @@ class _Seating:
             run: frozenset(x.strip for x in members)
             for run, members in self.run_entries.items()
         }
+        self.ends = {e.edge: (e.src, e.tgt) for e, _ in inputs.runs}
         self.run_bare = {
             run: headers_passed_clear(
                 members, inputs.boxes, inputs.coordinates, inputs.lanes
@@ -3037,6 +3071,19 @@ class _Seating:
             if (port(other) == port(edge) and bend(other) == mine) or joins(other)
         }
 
+    def port_sides(self, e: Entry) -> frozenset[tuple[str, int]]:
+        """The boxes *e*'s run turns into or out of through a port on the
+        edge it faces, each with the side of that edge its cut at the port
+        keeps it on: the port stands on that edge, so the cut's runway keeps
+        the run that far off the box."""
+        facing = "y" if e.key.axis == "x" else "x"
+        return frozenset(
+            (end.section, side)
+            for ref, side, _runway in (*self.cuts(e), *self.lead_cuts(e))
+            for node, end in zip(e.edge, self.ends[e.edge])
+            if ref.removesuffix("@") == node and port_run(end.side) == (facing, side)
+        )
+
     def port_cut(self, e: Entry, lo: float, hi: float) -> Interval:
         return cut_interval(
             (lo, hi),
@@ -3304,6 +3351,9 @@ class _Seating:
                     tuple(sorted({c for e in members_of[r] for c in self.rides(e)})),
                     frozenset.intersection(
                         *(self.run_bare[(e.edge, e.run)] for e in members_of[r])
+                    ),
+                    frozenset.intersection(
+                        *(self.port_sides(e) for e in members_of[r])
                     ),
                 )
                 for n, r in enumerate(held)

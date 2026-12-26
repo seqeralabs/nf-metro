@@ -27,24 +27,31 @@ from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     CURVE_RADIUS,
+    EDGE_TO_BUNDLE_CLEARANCE,
     OFFSET_STEP,
 )
-from nf_metro.layout.corridor_membership import RunLegs, flat_legs
+from nf_metro.layout.corridor_membership import End, RunLegs, flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
     CorridorOrders,
     LegEnd,
+    SeatBlock,
+    SeatGroup,
+    SeatLane,
     Vote,
     VoteKind,
     _Rule,
     _Seating,
     corridor_seats,
+    group_limits,
+    hug_clearance,
     join_side,
     lane_join,
     side_join,
     straight_join,
     travel_right,
 )
+from nf_metro.parser.model import PortSide
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -416,3 +423,59 @@ def test_a_branch_meeting_its_trunk_head_on_holds_the_lane_it_meets() -> None:
     on = replace(head_on, lateral=("gap", 2))
     assert join_side(on, [trunk]) == 0
     assert straight_join(on, [trunk]) == lane_join(on, [trunk]) == (0, 3)
+
+
+@pytest.mark.parametrize(
+    ("cuts", "port_side", "yields"),
+    [
+        ((("target__entry_left@", -1, CURVE_RADIUS),), PortSide.LEFT, True),
+        ((), PortSide.LEFT, False),
+        ((("target__entry_top@", -1, CURVE_RADIUS),), PortSide.TOP, False),
+    ],
+)
+def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
+    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, yields: bool
+) -> None:
+    """A lane descends between Feed and Target, its route's target, in a gap
+    narrower than a margin off each.  Where its cut at a port on Target's
+    facing edge keeps it a corner's radius off Target, the margin off Target
+    gives way and the lane keeps its whole margin off Feed.  A lane passing
+    Target with no cut into it, or cut at a port on another edge, keeps the
+    same margin off both."""
+    margin = hug_clearance("x", EDGE_TO_BUNDLE_CLEARANCE)
+    feed_edge = 100.0
+    target_edge = feed_edge + 2 * margin - OFFSET_STEP
+    port = cuts[0][0].removesuffix("@") if cuts else "target__entry_left"
+    edge = ("source__exit_right", port, "l")
+    seating = SimpleNamespace(
+        ends={edge: (End("source", PortSide.RIGHT), End("target", port_side))},
+        cuts=lambda e: cuts,
+        lead_cuts=lambda e: (),
+    )
+    entry = SimpleNamespace(edge=edge, key=SimpleNamespace(axis="x"))
+    sides = _Seating.port_sides(seating, entry)  # type: ignore[arg-type]
+    lane = SeatLane(
+        "l",
+        (),
+        frozenset({("x", ("feed",), ("target",))}),
+        None,
+        0,
+        cuts,
+        own_sides=sides,
+    )
+    boxes = {
+        "feed": (0.0, 0.0, feed_edge, 200.0),
+        "target": (target_edge, 0.0, target_edge + 200.0, 200.0),
+    }
+    lanes = {(port, "@", "x"): target_edge}
+    group = SeatGroup((SeatBlock((lane,), 1, 0),), ())
+    lows, highs = group_limits(
+        group, boxes, lanes, OFFSET_STEP, EDGE_TO_BUNDLE_CLEARANCE
+    ).inner()
+    assert lows == highs
+    seat = lows[0]
+    if yields:
+        assert seat == pytest.approx(feed_edge + margin)
+        assert target_edge - seat >= CURVE_RADIUS
+    else:
+        assert seat - feed_edge == pytest.approx(target_edge - seat)

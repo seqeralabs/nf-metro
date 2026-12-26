@@ -2829,7 +2829,15 @@ def _record_hold(
     (:func:`~nf_metro.layout.corridor_order.margin_interval`) where boxes
     stand on both sides of it, else *clearance* off the stretch its strips
     leave free, the hug seat a block in an open stretch takes.  A side with
-    no box is infinite."""
+    no box is infinite.
+
+    Both margins are held whole, though the seat lets a lane stand nearer
+    a box it turns into through a port cut
+    (:meth:`~nf_metro.layout.corridor_order.GroupLimits.inner`): it does so
+    only where the stretch is narrower than the two margins, where this hold
+    is inverted.  The lane stands between the two boxes there, so within
+    *clearance* of either end of the hold, as under an even split of the
+    shortfall."""
     from nf_metro.layout.corridor_order import lane_interval, margin_interval
 
     lo, hi = lane_interval(lane, boxes, {}, axis, False)
