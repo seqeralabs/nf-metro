@@ -230,10 +230,10 @@ def test_lanes_turning_together_seat_in_their_corner_order(
         "cohort_region_beside_section.mmd",
     ],
 )
-def test_corridor_hold_draws_every_lane_where_the_plan_seats_it(fixture: str) -> None:
-    """Each map's solve, left free of its corridor bands, seats a lane the
-    corridor hold then draws elsewhere; seated inside them, the drawn routes
-    match the plan."""
+def test_drawn_lanes_lie_where_the_cohort_plan_seats_them(fixture: str) -> None:
+    """Each map renders with every compiled cohort plan published
+    (:func:`shadow_observation`), which runs the planned-equals-drawn check
+    over its settled geometry: every lane is drawn where its plan seats it."""
     path = DATA / fixture
     with warnings.catch_warnings(), shadow_observation():
         warnings.simplefilter("ignore")
