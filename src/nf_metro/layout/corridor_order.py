@@ -1884,6 +1884,11 @@ def _cap(a: Interval, b: Interval) -> Interval:
     return max(a[0], b[0]), min(a[1], b[1])
 
 
+def _placed(span: Interval) -> Interval:
+    """Where *span* lies on its strip, whether or not it holds room."""
+    return min(span), max(span)
+
+
 LaneRef: TypeAlias = "tuple[EdgeKey, int]"
 """A corridor leg: its connection and its index among the connection's legs."""
 
@@ -2729,6 +2734,7 @@ class _Seating:
         members: dict[int, list[Entry]] = defaultdict(list)
         for it in items:
             members[lane[it]].extend(lanes[it])
+        span = {r: self.lies(members[r], s) for r, s in span.items()}
         by_line: dict[tuple[str, str], list[int]] = defaultdict(list)
         for root, es in members.items():
             by_line[(es[0].line, es[0].key.axis)].append(root)
@@ -3149,12 +3155,16 @@ class _Seating:
         joined from the strongest down, equal ones in the declared order of
         the two lanes' first connections.  A join is made only where the
         joined set holds no line twice side by side, no lane that crosses
-        another at a corner, and one seat: one place of its first lane puts
-        every lane, each at its own pitch offset, inside the stretch its
-        walls, port cuts and rides leave it.  Neither
-        the order the lanes are read in nor the hand enters that list."""
+        another at a corner, stretches that meet (:meth:`lies`) and, where a
+        lane stands between walls no widening moves, one seat: one place of
+        its first lane puts every lane, each at its own pitch offset, inside
+        the stretch its walls, port cuts and rides leave it.  Neither the
+        order the lanes are read in nor the hand enters that list."""
         spans = {
-            r: reduce(_cap, (self.interval(e) for e in members_of[r])) for r in ordered
+            r: self.lies(
+                members_of[r], reduce(_cap, (self.interval(e) for e in members_of[r]))
+            )
+            for r in ordered
         }
         place = {r: n for n, r in enumerate(ordered)}
 
@@ -3171,6 +3181,7 @@ class _Seating:
             step = self.pitch * travel_right(first.key)
             idx: list[int] = []
             running = seat = (-math.inf, math.inf)
+            walled = any(self.walled(members_of[r]) for r in held)
             for n, r in enumerate(held):
                 beside = [
                     m
@@ -3187,7 +3198,7 @@ class _Seating:
                 seat = _cap(seat, (lo - idx[n] * step, hi - idx[n] * step))
             if len(held) > 1 and (
                 running[0] > running[1] + SAME_COORD_TOLERANCE
-                or seat[0] > seat[1] + SAME_COORD_TOLERANCE
+                or (walled and seat[0] > seat[1] + SAME_COORD_TOLERANCE)
                 or any(
                     self.crosses_corner(members_of[a], members_of[b])
                     for a, b in combinations(held, 2)
@@ -3294,7 +3305,8 @@ class _Seating:
     ) -> bool:
         """Whether lanes *a* and *b* may lie at lane pitch in one block: they
         run beside each other and share a port, they are not one line twice,
-        their usable stretches meet and leave the two a seat a pitch apart,
+        their usable stretches meet (:meth:`lies`) and, where either stands
+        between walls no widening moves, leave the two a seat a pitch apart,
         neither crosses the other at a corner nor is led out of its way
         (:meth:`led_out`), and they are bundle mates on
         one run or neither is offset.  Lanes whose runs rest against opposite
@@ -3312,9 +3324,10 @@ class _Seating:
         beside = self.share_stretch(a, b, True)
         step = self.pitch * travel_right(a[0].key) if beside else 0.0
         kept = [self.ride_cut(a, span_a), self.ride_cut(b, span_b)]
+        walled = self.walled(a) or self.walled(b)
         if not (
             _meets(span_a, span_b)
-            and _meets(kept[0], (kept[1][0] - step, kept[1][1] - step))
+            and (not walled or _meets(kept[0], (kept[1][0] - step, kept[1][1] - step)))
             and not (beside and a[0].line == b[0].line)
             and (self.share_stretch(a, b, False) or runs[0] & runs[1])
             and self.share_port(a, b)
@@ -3993,6 +4006,13 @@ class _Seating:
         """Whether a block has a leg in a strip no grid boundary parts
         (:meth:`parted`): it stands between walls no widening moves."""
         return any(not self.parted(e.strip) for e in members)
+
+    def lies(self, members: Sequence[Entry], span: Interval) -> Interval:
+        """A lane's usable stretch *span* as its seat reads it.  Between
+        walls no widening moves (:meth:`walled`) it is the room the lane
+        has.  Elsewhere the corridor stage widens a gap short of room, so
+        the stretch says only where the lane lies, even where it is empty."""
+        return span if self.walled(members) else _placed(span)
 
     def low_by_room(
         self,

@@ -7,9 +7,11 @@ strains.
 
 from __future__ import annotations
 
+from itertools import combinations
 from pathlib import Path
 
 import pytest
+from layout_validator import _segments_cross
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE
@@ -237,6 +239,62 @@ def test_one_lines_two_strokes_in_a_gap_read_as_two_corridors(
     uprights = [points[-2][0] for points in routes]
     assert all(x < points[-1][0] for x, points in zip(uprights, routes))
     assert abs(uprights[0] - uprights[1]) > EDGE_TO_BUNDLE_CLEARANCE
+
+
+@pytest.mark.parametrize(
+    ("path", "options", "routes"),
+    [
+        (
+            "examples/topologies/born_line_steps_off_level_bundle_declared_last.mmd",
+            {"stroke_scale": 3.0},
+            [
+                ("mid__exit_right", "dst__entry_left", line)
+                for line in ("l0", "l1", "l2")
+            ],
+        ),
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_multiline_branch.mmd",
+            {"font_scale": 1.5},
+            [
+                (
+                    "__junction_source__exit_bottom",
+                    "upper_target__entry_right",
+                    "upper_a",
+                ),
+                (
+                    "__junction_source__exit_bottom",
+                    "upper_target__entry_right",
+                    "upper_b",
+                ),
+                (
+                    "__junction_source__exit_bottom",
+                    "lower_target__entry_right",
+                    "lower",
+                ),
+            ],
+        ),
+    ],
+)
+def test_a_bundle_short_of_room_until_its_gap_widens_stays_one_bundle(
+    path: str, options: dict[str, object], routes: list[tuple[str, str, str]]
+) -> None:
+    """The bundle's gap opens for it once its lanes are seated, so the lanes
+    turn through that gap at one pitch, each keeping its place across the
+    corner: no lane crosses a mate."""
+    _graph, drawn = _drawn(path, **options)
+    polylines = [drawn[route] for route in routes]
+    for k in range(3):
+        lateral = sorted(
+            p[k][1] if p[k][1] == p[k + 1][1] else p[k][0] for p in polylines
+        )
+        steps = {round(b - a, 6) for a, b in zip(lateral, lateral[1:])}
+        assert len(steps) == 1 and steps.pop() > 0
+    for a, b in combinations(polylines, 2):
+        assert not any(
+            _segments_cross(p, q, r, s)
+            for p, q in zip(a, a[1:])
+            for r, s in zip(b, b[1:])
+        )
 
 
 @pytest.mark.parametrize(
