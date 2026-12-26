@@ -54,6 +54,10 @@ history.
   logo image. The Logo button opens it; Map settings no longer has logo
   controls.
 
+### Fixed
+
+- SVG files and SVG data URIs work as a logo; they crashed the render before.
+
 ---
 
 ## [3.3.0] — 2026-12-03
