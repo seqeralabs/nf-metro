@@ -602,15 +602,16 @@ python scripts/list_topology_fixtures.py
 
 ### Packed cells and shared grid cells
 
-| Fixture                                           | What it tests                                                                                                         |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `packed_cell_cellmate_bypass_cross_row.mmd`       | A cross-row descent blocked by a packed cell-mate, which the descent bypasses                                         |
-| `packed_cell_cellmate_bypass_entry_y.mmd`         | A packed cell-mate standing on the target's entry Y - the feed bypasses it rather than running through it             |
-| `packed_cell_consumer_drop_in.mmd`                | A packed-cell consumer dropped into from the row above - locks the entry-side inference for the drop-in (#1311)       |
-| `packed_cell_left_entry_blocked_top_corridor.mmd` | A packed-cell LEFT-entry wrap whose row-top corridor is blocked by a spanning obstacle section                        |
-| `packed_cell_left_entry_under_neighbour.mmd`      | A fan bypass descending into a packed-cell LEFT entry through the gap beside the source's cell-neighbour (#1486)      |
-| `packed_cell_right_exit_left_entry_wrap.mmd`      | The nf-core/genomeassembler map - seven sections and eight lines whose RIGHT exit wraps into a packed-cell LEFT entry |
-| `multi_section_cell.mmd`                          | Seven sections of mixed height packed into shared grid cells as one connected component                               |
+| Fixture                                           | What it tests                                                                                                                                                    |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packed_cell_cellmate_bypass_cross_row.mmd`       | A cross-row descent blocked by a packed cell-mate, which the descent bypasses                                                                                    |
+| `packed_cell_cellmate_bypass_entry_y.mmd`         | A packed cell-mate standing on the target's entry Y - the feed bypasses it rather than running through it                                                        |
+| `packed_cell_consumer_drop_in.mmd`                | A packed-cell consumer dropped into from the row above - locks the entry-side inference for the drop-in (#1311)                                                  |
+| `packed_cell_left_entry_blocked_top_corridor.mmd` | A packed-cell LEFT-entry wrap whose row-top corridor is blocked by a spanning obstacle section                                                                   |
+| `packed_cell_left_entry_under_neighbour.mmd`      | A fan bypass descending into a packed-cell LEFT entry through the gap beside the source's cell-neighbour (#1486)                                                 |
+| `packed_cell_right_exit_left_entry_wrap.mmd`      | The nf-core/genomeassembler map - seven sections and eight lines whose RIGHT exit wraps into a packed-cell LEFT entry                                            |
+| `packed_cell_right_exit_left_entry_wrap_y90.mmd`  | The genomeassembler map at `y_spacing: 90` - one line into two packed sections shares a stroke to the gap before the nearer, where the hand-over turns off first |
+| `multi_section_cell.mmd`                          | Seven sections of mixed height packed into shared grid cells as one connected component                                                                          |
 
 ### Fan-out, fan-in and diamond geometry
 

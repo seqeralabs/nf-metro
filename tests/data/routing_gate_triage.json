@@ -2783,10 +2783,6 @@
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3095. The arm belongs to an inherited routing decision (_bypass_trunk_y), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::and corridor.bypass_band_y >= base_y - COORD_TOLERANCE::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3095. The arm belongs to an inherited routing decision (_bypass_trunk_y), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "inter_section_handlers.py::and f.src_row is not None::#2": {
     "note": "Owner B2: No corpus fixture takes ->L3128 of this gate in _bypass_level. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -2805,10 +2801,6 @@
   },
   "inter_section_handlers.py::elif level is CorridorLevel.STRAIGHT_DROP:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L5777, ->L5781. The arm belongs to an inherited routing decision (_perp_entry_l_geometry), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::elif on_leg:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3197. The arm belongs to an inherited routing decision (_bypass_geometry_at), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::for lid in dict.fromkeys(f.line_id for f in feeds):::#1": {
@@ -2853,10 +2845,6 @@
   },
   "inter_section_handlers.py::if band is None:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L5290, ->L5291. The arm belongs to an inherited routing decision (_perp_entry_seated_corridor), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if best is None:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3768. The arm belongs to an inherited routing decision (_declare_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::if best_d is None or d < best_d:::#1": {
@@ -2933,10 +2921,6 @@
   },
   "inter_section_handlers.py::if fan is None:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3837, ->L3838. The arm belongs to an inherited routing decision (_route_tapered_l_shape_or_fan), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if fan is not None and abs(by - src_leg_y) > COORD_TOLERANCE:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3227. The arm belongs to an inherited routing decision (_bypass_geometry_at), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::if fan is not None:::#2": {
@@ -3085,10 +3069,6 @@
   },
   "inter_section_handlers.py::if other.source == edge.source:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L2736, ->L2737. The arm belongs to an inherited routing decision (_has_around_section_sibling), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if own_track:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3065. The arm belongs to an inherited routing decision (_bypass_trunk_y), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::if planned:::#1": {

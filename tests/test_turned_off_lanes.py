@@ -23,8 +23,11 @@ FORKS = (
 )
 
 
-def _arm(*runs: tuple[str, int, int]) -> list[SimpleNamespace]:
-    return [SimpleNamespace(axis=a, lateral=("gap", at), sign=s) for a, at, s in runs]
+def _arm(*runs: tuple) -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(axis=a, lateral=("gap", at), sign=s, leaves=any(leaves))
+        for a, at, s, *leaves in runs
+    ]
 
 
 OUT, OVER = ("x", 0, -1), ("y", 0, 1)
@@ -203,3 +206,27 @@ def test_a_staged_wrap_crosses_back_only_to_a_row_behind_its_exit(
         ),
     )
     assert membership._staged_wrap_out(runs) == pattern
+
+
+CARRIER = _arm(OUT, OVER, ("x", 1, -1), ("y", 1, 1))
+HAND_OVER = _arm(OUT, OVER, ("x", 1, 1, True), ("y", 2, 1))
+NO_LEAVER = _arm(OUT, OVER, ("x", 1, 1), ("y", 2, 1))
+CARRIER_DOWN = _arm(OUT, OVER, ("x", 1, 1), ("y", 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("arms", "side"),
+    [
+        pytest.param({"c": CARRIER, "h": HAND_OVER}, -1, id="hand-over-first"),
+        pytest.param({"c": CARRIER_DOWN, "h": HAND_OVER}, 0, id="same-way"),
+        pytest.param({"c": CARRIER, "h": NO_LEAVER}, 0, id="no-leaver"),
+    ],
+)
+def test_a_run_leaving_a_shared_track_in_one_gap_turns_off_it_first(arms, side) -> None:
+    """Two arms of one line part in one gap, one up and one down; the one
+    that leaves the shared track there lies on the side the lead comes
+    from, so the track runs on to the other."""
+    assert (_side(arms, ("c", 2), ("h", 2)), _side(arms, ("h", 2), ("c", 2))) == (
+        side,
+        -side,
+    )
