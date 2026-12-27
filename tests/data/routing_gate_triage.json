@@ -2779,6 +2779,10 @@
     "note": "Owner B2: No corpus fixture takes ->L2522, ->L2523 of this gate in _add_shared_axis_contention_fallbacks. The arm belongs to the exit-turn plan (_add_shared_axis_contention_fallbacks), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
+  "inter_section_handlers.py::and base_y > sy + COORD_TOLERANCE::#1": {
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3095. The arm belongs to an inherited routing decision (_bypass_trunk_y), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
   "inter_section_handlers.py::and f.src_row is not None::#2": {
     "note": "Owner B2: No corpus fixture takes ->L3128 of this gate in _bypass_level. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -2825,6 +2829,10 @@
   },
   "inter_section_handlers.py::for requirement in merge_landing_room(ctx.graph, ep, lo_x, hi_x, endpoints):::#1": {
     "note": "Owner B2: No corpus fixture takes ->L3954 of this gate in _file_record_landing_room. The arm belongs to an inherited routing decision (_file_record_landing_room), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "inter_section_handlers.py::if (lo, matched_row, direction) in declared:::#1": {
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3818. The arm belongs to an inherited routing decision (_declare_placed_channels), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::if _left_entry_band_hop_is_clear(f):::#1": {

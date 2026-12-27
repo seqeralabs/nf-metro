@@ -217,7 +217,6 @@
     "topologies/packed_cell_cellmate_bypass.mmd",
     "topologies/packed_cell_cellmate_bypass_adjacent.mmd",
     "topologies/packed_cell_right_exit_left_entry_wrap.mmd",
-    "topologies/packed_cell_right_exit_left_entry_wrap_la_m45.mmd",
     "topologies/packed_cell_right_exit_left_entry_wrap_y90.mmd",
     "topologies/paired_input_fan_branch_tree.mmd",
     "topologies/render_labelwrap_row_gap.mmd",
