@@ -6,15 +6,39 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from corpus_sweep import corpus_check
+from test_lane_plan import _laid_out
 
+import nf_metro.explain as explain_module
 from nf_metro.cli import cli
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
+from nf_metro.layout.lane_plan import ForcedCrossing
+from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.parser import parse_metro_mermaid
+from nf_metro.parser.model import MetroGraph
 
-EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES_DIR = ROOT / "examples"
 RNASEQ_AUTO_MMD = EXAMPLES_DIR / "rnaseq_auto.mmd"
 RNASEQ_SECTIONS_MMD = EXAMPLES_DIR / "rnaseq_sections.mmd"
 DA_MMD = EXAMPLES_DIR / "differentialabundance.mmd"
+SNAPSHOT_MMD = EXAMPLES_DIR / "topologies" / "bottom_entry_two_feeders_own_lanes.mmd"
+SNAPSHOTS = ROOT / "tests" / "data" / "explain"
+REFUSED_MMD = ROOT / "tests" / "data" / "gate_witnesses" / "f8403750.mmd"
+ABORTED_MMD = (
+    ROOT
+    / "tests"
+    / "fixtures"
+    / "regressions"
+    / "perp_entry_column_opposite_side_fan.mmd"
+)
+PLANNED_ASPECTS = ("lane", "perpendicular", "crossing", "port_order")
+
+
+def _parsed(path: Path) -> MetroGraph:
+    """*path* parsed as the CLI parses it, its logo resolving beside it."""
+    graph = parse_metro_mermaid(path.read_text())
+    graph.source_dir = str(path.parent)
+    return graph
 
 
 # ---------------------------------------------------------------------------
@@ -24,17 +48,17 @@ DA_MMD = EXAMPLES_DIR / "differentialabundance.mmd"
 
 def test_explain_returns_required_keys():
     """build_explain returns a dict with the documented top-level keys."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
-    assert {"title", "warnings", "decisions", "summary"} <= set(data)
+    assert {"title", "warnings", "decisions", "summary", "plans"} <= set(data)
     assert isinstance(data["decisions"], list)
     assert isinstance(data["summary"], dict)
-    assert {"inferred", "synthetic"} <= set(data["summary"])
+    assert {"inferred", "synthetic", "planned"} <= set(data["summary"])
 
 
 def test_explain_decision_schema():
     """Every decision has the required fields."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
     required = {
         "subject",
@@ -47,13 +71,19 @@ def test_explain_decision_schema():
     }
     for d in data["decisions"]:
         assert required <= set(d), f"Decision missing keys: {d}"
-        assert d["source"] in ("inferred", "inferred-then-pinned", "synthetic")
+        assert d["source"] in (
+            "inferred",
+            "inferred-then-pinned",
+            "synthetic",
+            "planned",
+        )
         assert d["subject_type"] in ("section", "station", "layout")
+        assert (d["source"] == "planned") == (d["aspect"] in PLANNED_ASPECTS)
 
 
 def test_explain_rnaseq_auto_directions():
     """rnaseq_auto.mmd infers all section directions; each appears with correct rule."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
 
     dir_decisions = {
@@ -77,7 +107,7 @@ def test_explain_rnaseq_auto_directions():
 
 def test_explain_fold_fires_for_auto_layout():
     """A fold explanation is emitted when auto-layout wraps into multiple rows."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
 
     fold_decisions = [d for d in data["decisions"] if d["aspect"] == "layout"]
@@ -88,7 +118,7 @@ def test_explain_fold_fires_for_auto_layout():
 
 def test_explain_fold_silent_for_explicit_grid():
     """No fold explanation when all sections are author-placed with %%metro grid:."""
-    graph = parse_metro_mermaid(DA_MMD.read_text())
+    graph = _parsed(DA_MMD)
     data = build_explain(graph)
 
     fold_decisions = [d for d in data["decisions"] if d["aspect"] == "layout"]
@@ -99,7 +129,7 @@ def test_explain_fold_silent_for_explicit_grid():
 
 def test_explain_explicit_direction_not_reported():
     """Sections with explicit %%metro direction: do not appear in inferred decisions."""
-    graph = parse_metro_mermaid(RNASEQ_SECTIONS_MMD.read_text())
+    graph = _parsed(RNASEQ_SECTIONS_MMD)
     data = build_explain(graph)
 
     inferred_dir_subjects = {
@@ -117,7 +147,7 @@ def test_explain_explicit_direction_not_reported():
 
 def test_explain_explicit_grid_default_has_truthful_inferred_provenance():
     """An author-owned grid does not falsely make its LR default authored."""
-    graph = parse_metro_mermaid(DA_MMD.read_text())
+    graph = _parsed(DA_MMD)
     data = build_explain(graph)
 
     directions = {
@@ -137,7 +167,7 @@ def test_explain_explicit_grid_default_has_truthful_inferred_provenance():
 
 def test_explain_fan_out_junction():
     """Fan-out junctions are reported with source and target section details."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
 
     junctions = [d for d in data["decisions"] if d["aspect"] == "junction"]
@@ -150,7 +180,7 @@ def test_explain_fan_out_junction():
 
 def test_explain_bypass_station():
     """Bypass-V stations are reported with the bypassed station's label."""
-    graph = parse_metro_mermaid(DA_MMD.read_text())
+    graph = _parsed(DA_MMD)
     data = build_explain(graph)
 
     bypasses = [d for d in data["decisions"] if d["aspect"] == "bypass"]
@@ -165,7 +195,7 @@ def test_explain_bypass_station():
 
 def test_explain_port_sides_inferred():
     """Inferred entry/exit port sides appear for rnaseq_auto sections."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
 
     entry_sides = {
@@ -227,8 +257,9 @@ def test_explain_sectionless_graph_reports_implicit_section_decision(tmp_path):
     graph = parse_metro_mermaid(mmd.read_text())
     assert graph.sections
     data = build_explain(graph)
-    assert len(data["decisions"]) == 1
-    assert data["decisions"][0]["aspect"] == "direction"
+    inferred = [d for d in data["decisions"] if d["source"] != "planned"]
+    assert len(inferred) == 1
+    assert inferred[0]["aspect"] == "direction"
 
 
 def test_explain_empty_graph_has_no_section_decision(tmp_path):
@@ -239,16 +270,16 @@ def test_explain_empty_graph_has_no_section_decision(tmp_path):
     assert not graph.sections
     data = build_explain(graph)
     assert data["decisions"] == []
-    assert data["summary"]["inferred"] == 0
-    assert data["summary"]["synthetic"] == 0
+    assert data["summary"] == {"inferred": 0, "synthetic": 0, "planned": 0}
+    assert data["plans"] == {"lane_plan": "none", "error": None}
 
 
 def test_explain_summary_counts():
-    """summary.inferred + summary.synthetic equals len(decisions)."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    """The summary counts every decision once."""
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
-    total = data["summary"]["inferred"] + data["summary"]["synthetic"]
-    assert total == len(data["decisions"])
+    assert data["summary"]["planned"] > 0
+    assert sum(data["summary"].values()) == len(data["decisions"])
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +289,7 @@ def test_explain_summary_counts():
 
 def test_explain_section_filter_restricts_output():
     """section_filter uses the structural sections field, not string matching."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph, section_filter="preprocessing")
     for d in data["decisions"]:
         assert "preprocessing" in d["sections"], (
@@ -269,7 +300,7 @@ def test_explain_section_filter_restricts_output():
 
 def test_explain_station_filter():
     """station_filter returns only decisions for the named station id."""
-    graph = parse_metro_mermaid(DA_MMD.read_text())
+    graph = _parsed(DA_MMD)
     # Find a junction id to filter on
     if not graph.junctions:
         pytest.skip("No junctions in graph")
@@ -280,7 +311,7 @@ def test_explain_station_filter():
 
 def test_explain_section_filter_unknown_section():
     """Filtering by a non-existent section returns an empty decisions list."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph, section_filter="does_not_exist")
     assert data["decisions"] == []
 
@@ -292,7 +323,7 @@ def test_explain_section_filter_unknown_section():
 
 def test_format_explain_json_is_valid():
     """format_explain_json produces valid, parseable JSON."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
     text = format_explain_json(data)
     parsed = json.loads(text)
@@ -302,7 +333,7 @@ def test_format_explain_json_is_valid():
 
 def test_format_explain_text_structure():
     """format_explain_text produces headers for each aspect present."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph)
     text = format_explain_text(data)
     assert "Explain:" in text
@@ -355,7 +386,7 @@ def test_explain_cli_section_filter():
 
 def test_explain_cli_matches_formatter():
     """CLI default output matches format_explain_text byte-for-byte."""
-    graph = parse_metro_mermaid(RNASEQ_AUTO_MMD.read_text())
+    graph = _parsed(RNASEQ_AUTO_MMD)
     data = build_explain(graph, warnings=[])
     expected = format_explain_text(data)
 
@@ -370,8 +401,103 @@ def test_explain_cli_matches_formatter():
     + sorted((EXAMPLES_DIR / "topologies").glob("*.mmd"))
 )
 def test_explain_all_fixtures_no_crash(mmd_path):
-    """explain never raises on any gallery or topology fixture."""
-    graph = parse_metro_mermaid(mmd_path.read_text())
-    data = build_explain(graph)
+    """explain never raises on any gallery or topology fixture, and reports
+    the lane plan of the map's layout."""
+    graph = _parsed(mmd_path)
+    data = build_explain(graph, laid_out=_laid_out(mmd_path).graph)
     _ = format_explain_text(data)
     _ = format_explain_json(data)
+    assert data["plans"]["lane_plan"] in ("sealed", "none", "refused", "aborted")
+
+
+# ---------------------------------------------------------------------------
+# The lane plan's decisions
+# ---------------------------------------------------------------------------
+
+
+def _snapshot() -> tuple[str, str]:
+    data = build_explain(_parsed(SNAPSHOT_MMD))
+    return format_explain_text(data) + "\n", format_explain_json(data) + "\n"
+
+
+def test_explain_names_the_rule_of_every_planned_decision():
+    """The lane plan's lanes, offsets and port orders of a small map, each
+    with the rule that decided it and what that rule read, as text and as
+    JSON.  Regenerate with ``python tests/test_explain.py`` only when a
+    change to them is intended."""
+    text, as_json = _snapshot()
+    assert text == (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.txt").read_text()
+    assert (
+        as_json == (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.json").read_text()
+    )
+
+
+def test_explain_follows_a_column_offset_to_the_ports_fill():
+    """A perpendicular entry's offset reads its column station, and the
+    entry's own lane is a separate row naming the rule that filled it."""
+    data = build_explain(_parsed(SNAPSHOT_MMD))
+    rows = {
+        (d["aspect"], d["subject"], d["line"]): d
+        for d in data["decisions"]
+        if d["source"] == "planned" and "line" in d
+    }
+    offset = rows[("perpendicular", "classify__entry_bottom", "cluster")]
+    assert offset["rule"] == LaneRule.PERPENDICULAR_COLUMN.value
+    (column,) = offset["read"]
+    lane = rows[("lane", "classify__entry_bottom", "cluster")]
+    assert lane["rule"] != LaneRule.PERPENDICULAR_COLUMN.value
+    assert ("lane", column, "cluster") in rows
+
+
+def test_explain_cli_shows_the_lane_plan_and_port_orders():
+    result = CliRunner().invoke(cli, ["explain", str(RNASEQ_SECTIONS_MMD)])
+    assert result.exit_code == 0, result.output
+    assert "Lane plan" in result.output
+    assert "Port orders" in result.output
+
+
+def test_explain_reports_a_refused_plan_and_keeps_the_parse_decisions():
+    data = build_explain(_parsed(REFUSED_MMD))
+    assert data["plans"]["lane_plan"] == "refused"
+    error = data["plans"]["error"]
+    assert error["class"] == "PlanError"
+    assert (error["plan"], error["rule"]) == ("lane", "loops")
+    assert error["subject"] == ["sec0", "__bypass_s0n3__s0n1", "s0n1", "s0n2"]
+    assert not any(d["source"] == "planned" for d in data["decisions"])
+    assert "Lane plan: refused" in format_explain_text(data)
+
+
+def test_explain_reports_an_aborted_layout_and_keeps_the_parse_decisions():
+    data = build_explain(_parsed(ABORTED_MMD))
+    assert data["plans"]["lane_plan"] == "aborted"
+    assert data["plans"]["error"]["class"] == "ExitTurnInvariantError"
+    assert not any(d["source"] == "planned" for d in data["decisions"])
+    assert any(d["source"] != "planned" for d in data["decisions"])
+    assert "Lane plan: aborted" in format_explain_text(data)
+
+
+def test_explain_raises_what_is_not_a_layout_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("not a refusal")
+
+    monkeypatch.setattr(explain_module, "prepare_graph", broken)
+    with pytest.raises(RuntimeError, match="not a refusal"):
+        build_explain(_parsed(SNAPSHOT_MMD))
+
+
+def test_a_section_level_crossing_is_a_section_row():
+    crossing = ForcedCrossing(
+        "sec", "run", ("a", "b"), None, rule=LaneRule.LATER_PART_BUNDLES
+    )
+    row = explain_module._crossing_row(crossing)
+    assert (row["subject"], row["subject_type"]) == ("sec", "section")
+    assert row["sections"] == ["sec"]
+
+
+if __name__ == "__main__":
+    SNAPSHOTS.mkdir(parents=True, exist_ok=True)
+    text, as_json = _snapshot()
+    (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.txt").write_text(text)
+    (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.json").write_text(as_json)

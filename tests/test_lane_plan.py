@@ -1261,8 +1261,16 @@ def _src_modules() -> Iterator[tuple[str, ast.Module]]:
 
 # Every module outside the record that imports from it, and what: the record's
 # lifetime hooks, its reader, the dispatch, exit-turn and invariant consumers,
-# and the graph field's type.
+# the graph field's type, and explain, which prints each decision's rule.
 RECORD_USES = {
+    "explain.py": {
+        "ForcedCrossing",
+        "LanePlan",
+        "LaneRule",
+        "LaneWhy",
+        "PortOrder",
+        "recorded_lane_plan",
+    },
     "layout/engine.py": {
         "build_lane_plan",
         "decide_lane_plan",
@@ -1308,7 +1316,11 @@ RECORD_USES = {
     },
     "parser/model.py": {"LanePlan"},
 }
-RECORD_MODULES = {"layout/lane_plan.py", "layout/port_order_plan.py"}
+RECORD_MODULES = {
+    "layout/lane_plan.py",
+    "layout/lane_rules.py",
+    "layout/port_order_plan.py",
+}
 
 
 def test_only_the_named_consumers_read_the_record() -> None:
@@ -1321,13 +1333,14 @@ def test_only_the_named_consumers_read_the_record() -> None:
                 found.append(f"{name}:{node.lineno} ._lane_plan")
             if isinstance(node, ast.ImportFrom) and node.module in (
                 "nf_metro.layout.lane_plan",
+                "nf_metro.layout.lane_rules",
                 "nf_metro.layout.port_order_plan",
             ):
                 names = {alias.name for alias in node.names}
                 if names - RECORD_USES.get(name, set()):
                     found.append(f"{name}:{node.lineno} imports {sorted(names)}")
             if isinstance(node, ast.Import) and any(
-                alias.name.endswith(("lane_plan", "port_order_plan"))
+                alias.name.endswith(("lane_plan", "lane_rules", "port_order_plan"))
                 for alias in node.names
             ):
                 found.append(f"{name}:{node.lineno} imports the record module")

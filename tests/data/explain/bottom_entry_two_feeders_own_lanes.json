@@ -1,0 +1,1002 @@
+{
+  "title": "Bottom Entry Two Feeders Own Lanes",
+  "warnings": [],
+  "decisions": [
+    {
+      "subject": "trim",
+      "subject_type": "section",
+      "aspect": "direction",
+      "decision": "LR",
+      "source": "inferred",
+      "rule": "source-section",
+      "detail": "Section 'Trim' has no upstream predecessors; LR is the default flow direction for pipeline heads.",
+      "sections": [
+        "trim"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-direction",
+      "authored_values": []
+    },
+    {
+      "subject": "normalize",
+      "subject_type": "section",
+      "aspect": "direction",
+      "decision": "LR",
+      "source": "inferred",
+      "rule": "flow-aligned-default",
+      "detail": "Predecessor(s) 'Trim' (col 0) are to the left; LR is the default downstream flow direction.",
+      "sections": [
+        "normalize"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-direction",
+      "authored_values": []
+    },
+    {
+      "subject": "stats",
+      "subject_type": "section",
+      "aspect": "direction",
+      "decision": "LR",
+      "source": "inferred",
+      "rule": "flow-aligned-default",
+      "detail": "Predecessor(s) 'Normalize' (col 1) are to the left; LR is the default downstream flow direction.",
+      "sections": [
+        "stats"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-direction",
+      "authored_values": []
+    },
+    {
+      "subject": "classify",
+      "subject_type": "section",
+      "aspect": "direction",
+      "decision": "LR",
+      "source": "inferred",
+      "rule": "flow-aligned-default",
+      "detail": "Predecessor(s) 'Normalize' (col 1), 'Stats' (col 2) are to the left; LR is the default downstream flow direction.",
+      "sections": [
+        "classify"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-direction",
+      "authored_values": []
+    },
+    {
+      "subject": "normalize",
+      "subject_type": "section",
+      "aspect": "exit_side",
+      "decision": "right",
+      "source": "inferred",
+      "rule": "flow-aligned-exit",
+      "detail": "Connector dedup (align -> summarise): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.",
+      "sections": [
+        "normalize"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-exit-side",
+      "authored_values": []
+    },
+    {
+      "subject": "stats",
+      "subject_type": "section",
+      "aspect": "entry_side",
+      "decision": "left",
+      "source": "inferred",
+      "rule": "flow-aligned-entry",
+      "detail": "Connector dedup (align -> summarise): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.",
+      "sections": [
+        "stats"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-entry-side",
+      "authored_values": []
+    },
+    {
+      "subject": "normalize",
+      "subject_type": "section",
+      "aspect": "exit_side",
+      "decision": "right",
+      "source": "inferred",
+      "rule": "flow-aligned-exit",
+      "detail": "Connector counts (align -> summarise): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.",
+      "sections": [
+        "normalize"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-exit-side",
+      "authored_values": []
+    },
+    {
+      "subject": "stats",
+      "subject_type": "section",
+      "aspect": "entry_side",
+      "decision": "left",
+      "source": "inferred",
+      "rule": "flow-aligned-entry",
+      "detail": "Connector counts (align -> summarise): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.",
+      "sections": [
+        "stats"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-entry-side",
+      "authored_values": []
+    },
+    {
+      "subject": "stats",
+      "subject_type": "section",
+      "aspect": "exit_side",
+      "decision": "right",
+      "source": "inferred",
+      "rule": "flow-aligned-exit",
+      "detail": "Connector cluster (summarise -> pca): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.",
+      "sections": [
+        "stats"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-exit-side",
+      "authored_values": []
+    },
+    {
+      "subject": "normalize",
+      "subject_type": "section",
+      "aspect": "exit_side",
+      "decision": "right",
+      "source": "inferred",
+      "rule": "flow-aligned-exit",
+      "detail": "Connector bam (align -> pca): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.",
+      "sections": [
+        "normalize"
+      ],
+      "state": "inferred",
+      "locked": false,
+      "provenance_reason": "auto-exit-side",
+      "authored_values": []
+    },
+    {
+      "subject": "__junction_normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "junction",
+      "decision": "fan-out-junction",
+      "source": "synthetic",
+      "rule": "fan-out-junction",
+      "detail": "Fan-out junction: lines [bam, counts, dedup] leave 'normalize' and diverge to 2 section(s): [classify, stats].",
+      "sections": [
+        "classify",
+        "normalize",
+        "stats"
+      ]
+    },
+    {
+      "subject": "__junction_normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "2",
+      "source": "planned",
+      "rule": "junction",
+      "detail": "lane 2, reads `normalize__exit_right`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "normalize__exit_right"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "__junction_normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "junction",
+      "detail": "lane 1, reads `normalize__exit_right`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "normalize__exit_right"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "__junction_normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "junction",
+      "detail": "lane 0, reads `normalize__exit_right`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "dedup",
+      "read": [
+        "normalize__exit_right"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "align",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "2",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "align",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `dedup`; after `dedup` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "align",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 0, reads `dedup`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "dedup",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "classify__entry_bottom",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `cluster`; after `cluster` in run order (order not recorded)",
+      "sections": [
+        "classify"
+      ],
+      "line": "bam",
+      "read": [
+        "cluster"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "classify__entry_bottom",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 0, reads `cluster`",
+      "sections": [
+        "classify"
+      ],
+      "line": "cluster",
+      "read": [
+        "cluster"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__entry_bottom",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "2",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__entry_bottom",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 1, reads `counts`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "2",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `dedup`; after `dedup` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 0, reads `dedup`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "dedup",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "pca",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "bundle-keep",
+      "detail": "lane 1, reads `classify__entry_bottom`",
+      "sections": [
+        "classify"
+      ],
+      "line": "bam",
+      "read": [
+        "classify__entry_bottom"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "pca",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "bundle-keep",
+      "detail": "lane 0, reads `classify__entry_bottom`",
+      "sections": [
+        "classify"
+      ],
+      "line": "cluster",
+      "read": [
+        "classify__entry_bottom"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "qc",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "trim"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "qc",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 0, reads `counts`",
+      "sections": [
+        "trim"
+      ],
+      "line": "counts",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "quant",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "2",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "quant",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `dedup`; after `dedup` in run order (order not recorded)",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "stats__entry_left",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "seam-pin",
+      "detail": "lane 1, reads `normalize__exit_right`, `stats__entry_left`",
+      "sections": [
+        "stats"
+      ],
+      "line": "counts",
+      "read": [
+        "normalize__exit_right",
+        "stats__entry_left"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "stats__entry_left",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "seam-pin",
+      "detail": "lane 0, reads `normalize__exit_right`, `stats__entry_left`",
+      "sections": [
+        "stats"
+      ],
+      "line": "dedup",
+      "read": [
+        "normalize__exit_right",
+        "stats__entry_left"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "stats__exit_right",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "seamed-side",
+      "detail": "lane 0, reads `dedup`",
+      "sections": [
+        "stats"
+      ],
+      "line": "cluster",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "summarise",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "seamed-side",
+      "detail": "lane 0, reads `dedup`",
+      "sections": [
+        "stats"
+      ],
+      "line": "cluster",
+      "read": [
+        "dedup"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "summarise",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "seam-pin",
+      "detail": "lane 1, reads `normalize__exit_right`, `stats__entry_left`",
+      "sections": [
+        "stats"
+      ],
+      "line": "counts",
+      "read": [
+        "normalize__exit_right",
+        "stats__entry_left"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "summarise",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "seam-pin",
+      "detail": "lane 0, reads `normalize__exit_right`, `stats__entry_left`",
+      "sections": [
+        "stats"
+      ],
+      "line": "dedup",
+      "read": [
+        "normalize__exit_right",
+        "stats__entry_left"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "trim__exit_top",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "1",
+      "source": "planned",
+      "rule": "fill-past",
+      "detail": "one past `counts`; after `counts` in run order (order not recorded)",
+      "sections": [
+        "trim"
+      ],
+      "line": "bam",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "trim__exit_top",
+      "subject_type": "station",
+      "aspect": "lane",
+      "decision": "0",
+      "source": "planned",
+      "rule": "run-floor",
+      "detail": "lane 0, reads `counts`",
+      "sections": [
+        "trim"
+      ],
+      "line": "counts",
+      "read": [
+        "counts"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "classify__entry_bottom",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "1",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 1, reads `pca`",
+      "sections": [
+        "classify"
+      ],
+      "line": "bam",
+      "read": [
+        "pca"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "classify__entry_bottom",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "0",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 0, reads `pca`",
+      "sections": [
+        "classify"
+      ],
+      "line": "cluster",
+      "read": [
+        "pca"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__entry_bottom",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "2",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 2, reads `quant`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "bam",
+      "read": [
+        "quant"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "normalize__entry_bottom",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "1",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 1, reads `quant`",
+      "sections": [
+        "normalize"
+      ],
+      "line": "counts",
+      "read": [
+        "quant"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "trim__exit_top",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "1",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 1, reads `qc`",
+      "sections": [
+        "trim"
+      ],
+      "line": "bam",
+      "read": [
+        "qc"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "trim__exit_top",
+      "subject_type": "station",
+      "aspect": "perpendicular",
+      "decision": "0",
+      "source": "planned",
+      "rule": "perpendicular-column",
+      "detail": "lane 0, reads `qc`",
+      "sections": [
+        "trim"
+      ],
+      "line": "counts",
+      "read": [
+        "qc"
+      ],
+      "steps": [],
+      "agreed": [],
+      "replaced": null
+    },
+    {
+      "subject": "classify__entry_bottom",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "cluster < bam",
+      "source": "planned",
+      "rule": "sort-key",
+      "detail": "cluster before bam: lateral reading stats__exit_right, normalize__exit_right",
+      "sections": [
+        "classify"
+      ],
+      "lines": [
+        "cluster",
+        "bam"
+      ],
+      "pairs": [
+        {
+          "lines": [
+            "cluster",
+            "bam"
+          ],
+          "rule": "lateral",
+          "via": [
+            "stats__exit_right",
+            "normalize__exit_right"
+          ]
+        }
+      ],
+      "lanes": []
+    },
+    {
+      "subject": "normalize__entry_bottom",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "counts < bam",
+      "source": "planned",
+      "rule": "sort-key",
+      "detail": "counts before bam: bundle reading trim__exit_top",
+      "sections": [
+        "normalize"
+      ],
+      "lines": [
+        "counts",
+        "bam"
+      ],
+      "pairs": [
+        {
+          "lines": [
+            "counts",
+            "bam"
+          ],
+          "rule": "bundle",
+          "via": [
+            "trim__exit_top"
+          ]
+        }
+      ],
+      "lanes": []
+    },
+    {
+      "subject": "normalize__exit_right",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "dedup < counts < bam",
+      "source": "planned",
+      "rule": "exit-lanes",
+      "detail": "dedup before counts: exit-lanes; counts before bam: exit-lanes; on lanes 0, 1, 2",
+      "sections": [
+        "normalize"
+      ],
+      "lines": [
+        "dedup",
+        "counts",
+        "bam"
+      ],
+      "pairs": [
+        {
+          "lines": [
+            "dedup",
+            "counts"
+          ],
+          "rule": "exit-lanes",
+          "via": []
+        },
+        {
+          "lines": [
+            "counts",
+            "bam"
+          ],
+          "rule": "exit-lanes",
+          "via": []
+        }
+      ],
+      "lanes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "subject": "stats__entry_left",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "dedup < counts",
+      "source": "planned",
+      "rule": "seam-lanes",
+      "detail": "dedup before counts: seam-lanes; on lanes 0, 1",
+      "sections": [
+        "stats"
+      ],
+      "lines": [
+        "dedup",
+        "counts"
+      ],
+      "pairs": [
+        {
+          "lines": [
+            "dedup",
+            "counts"
+          ],
+          "rule": "seam-lanes",
+          "via": []
+        }
+      ],
+      "lanes": [
+        0,
+        1
+      ]
+    },
+    {
+      "subject": "stats__exit_right",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "cluster",
+      "source": "planned",
+      "rule": "exit-lanes",
+      "detail": "on lanes 0",
+      "sections": [
+        "stats"
+      ],
+      "lines": [
+        "cluster"
+      ],
+      "pairs": [],
+      "lanes": [
+        0
+      ]
+    },
+    {
+      "subject": "trim__exit_top",
+      "subject_type": "station",
+      "aspect": "port_order",
+      "decision": "counts < bam",
+      "source": "planned",
+      "rule": "exit-lanes",
+      "detail": "counts before bam: exit-lanes; on lanes 0, 1",
+      "sections": [
+        "trim"
+      ],
+      "lines": [
+        "counts",
+        "bam"
+      ],
+      "pairs": [
+        {
+          "lines": [
+            "counts",
+            "bam"
+          ],
+          "rule": "exit-lanes",
+          "via": []
+        }
+      ],
+      "lanes": [
+        0,
+        1
+      ]
+    }
+  ],
+  "summary": {
+    "inferred": 10,
+    "synthetic": 1,
+    "planned": 39
+  },
+  "plans": {
+    "lane_plan": "sealed",
+    "error": null
+  },
+  "filter": {
+    "section": null,
+    "station": null
+  }
+}

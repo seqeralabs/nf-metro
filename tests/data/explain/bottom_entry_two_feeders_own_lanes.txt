@@ -1,0 +1,68 @@
+Explain: Bottom Entry Two Feeders Own Lanes
+
+Lane plan: sealed (each row names the rule that decided it)
+(10 inferred, 1 synthetic, 39 planned)
+
+Section directions (inferred):
+  [trim] -> LR [inferred]: Section 'Trim' has no upstream predecessors; LR is the default flow direction for pipeline heads.
+  [normalize] -> LR [inferred]: Predecessor(s) 'Trim' (col 0) are to the left; LR is the default downstream flow direction.
+  [stats] -> LR [inferred]: Predecessor(s) 'Normalize' (col 1) are to the left; LR is the default downstream flow direction.
+  [classify] -> LR [inferred]: Predecessor(s) 'Normalize' (col 1), 'Stats' (col 2) are to the left; LR is the default downstream flow direction.
+
+Entry port sides (inferred):
+  [stats] -> left [inferred]: Connector dedup (align -> summarise): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.
+  [stats] -> left [inferred]: Connector counts (align -> summarise): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.
+
+Exit port sides (inferred):
+  [normalize] -> right [inferred]: Connector dedup (align -> summarise): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.
+  [normalize] -> right [inferred]: Connector counts (align -> summarise): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.
+  [stats] -> right [inferred]: Connector cluster (summarise -> pca): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.
+  [normalize] -> right [inferred]: Connector bam (align -> pca): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.
+
+Fan-out junctions (synthetic):
+  __junction_normalize__exit_right: Fan-out junction: lines [bam, counts, dedup] leave 'normalize' and diverge to 2 section(s): [classify, stats].
+
+Lane plan (planned):
+  [__junction_normalize__exit_right] bam -> 2: junction (lane 2, reads `normalize__exit_right`)
+  [__junction_normalize__exit_right] counts -> 1: junction (lane 1, reads `normalize__exit_right`)
+  [__junction_normalize__exit_right] dedup -> 0: junction (lane 0, reads `normalize__exit_right`)
+  [align] bam -> 2: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [align] counts -> 1: fill-past (one past `dedup`; after `dedup` in run order (order not recorded))
+  [align] dedup -> 0: run-floor (lane 0, reads `dedup`)
+  [classify__entry_bottom] bam -> 1: fill-past (one past `cluster`; after `cluster` in run order (order not recorded))
+  [classify__entry_bottom] cluster -> 0: run-floor (lane 0, reads `cluster`)
+  [normalize__entry_bottom] bam -> 2: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [normalize__entry_bottom] counts -> 1: run-floor (lane 1, reads `counts`)
+  [normalize__exit_right] bam -> 2: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [normalize__exit_right] counts -> 1: fill-past (one past `dedup`; after `dedup` in run order (order not recorded))
+  [normalize__exit_right] dedup -> 0: run-floor (lane 0, reads `dedup`)
+  [pca] bam -> 1: bundle-keep (lane 1, reads `classify__entry_bottom`)
+  [pca] cluster -> 0: bundle-keep (lane 0, reads `classify__entry_bottom`)
+  [qc] bam -> 1: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [qc] counts -> 0: run-floor (lane 0, reads `counts`)
+  [quant] bam -> 2: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [quant] counts -> 1: fill-past (one past `dedup`; after `dedup` in run order (order not recorded))
+  [stats__entry_left] counts -> 1: seam-pin (lane 1, reads `normalize__exit_right`, `stats__entry_left`)
+  [stats__entry_left] dedup -> 0: seam-pin (lane 0, reads `normalize__exit_right`, `stats__entry_left`)
+  [stats__exit_right] cluster -> 0: seamed-side (lane 0, reads `dedup`)
+  [summarise] cluster -> 0: seamed-side (lane 0, reads `dedup`)
+  [summarise] counts -> 1: seam-pin (lane 1, reads `normalize__exit_right`, `stats__entry_left`)
+  [summarise] dedup -> 0: seam-pin (lane 0, reads `normalize__exit_right`, `stats__entry_left`)
+  [trim__exit_top] bam -> 1: fill-past (one past `counts`; after `counts` in run order (order not recorded))
+  [trim__exit_top] counts -> 0: run-floor (lane 0, reads `counts`)
+
+Perpendicular port offsets (planned):
+  [classify__entry_bottom] bam -> 1: perpendicular-column (lane 1, reads `pca`)
+  [classify__entry_bottom] cluster -> 0: perpendicular-column (lane 0, reads `pca`)
+  [normalize__entry_bottom] bam -> 2: perpendicular-column (lane 2, reads `quant`)
+  [normalize__entry_bottom] counts -> 1: perpendicular-column (lane 1, reads `quant`)
+  [trim__exit_top] bam -> 1: perpendicular-column (lane 1, reads `qc`)
+  [trim__exit_top] counts -> 0: perpendicular-column (lane 0, reads `qc`)
+
+Port orders (planned):
+  [classify__entry_bottom] -> cluster < bam: sort-key (cluster before bam: lateral reading stats__exit_right, normalize__exit_right)
+  [normalize__entry_bottom] -> counts < bam: sort-key (counts before bam: bundle reading trim__exit_top)
+  [normalize__exit_right] -> dedup < counts < bam: exit-lanes (dedup before counts: exit-lanes; counts before bam: exit-lanes; on lanes 0, 1, 2)
+  [stats__entry_left] -> dedup < counts: seam-lanes (dedup before counts: seam-lanes; on lanes 0, 1)
+  [stats__exit_right] -> cluster: exit-lanes (on lanes 0)
+  [trim__exit_top] -> counts < bam: exit-lanes (counts before bam: exit-lanes; on lanes 0, 1)
