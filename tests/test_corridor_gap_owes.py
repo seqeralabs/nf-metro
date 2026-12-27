@@ -153,16 +153,24 @@ def test_two_lines_turning_at_one_gap_point_owe_a_radius_where_their_corners_fac
     )
 
 
-def _turning(below: tuple[int, int] | None) -> SimpleNamespace:
+def _turning(below: tuple[int, int] | None, off_travel: int = 1) -> SimpleNamespace:
     """A stand-in seating in which run ``x`` ends climbing at the gap point
-    where run ``y`` comes off a descent, the climb and the descent in one
-    strip of the gap, and the strip's travel side puts the climb low.  The
-    stage's order statements put block *below[0]* below block *below[1]*,
-    where 0 holds the climb and 1 the descent, or state nothing."""
+    where run ``y`` comes off a run travelling *off_travel* (1: a descent,
+    -1: a climb), the two in one strip of the gap, and the strip's travel
+    side puts the climb low.  The stage's order statements put block
+    *below[0]* below block *below[1]*, where 0 holds the climb and 1 the run
+    ``y`` comes off, or state nothing."""
     strip = ("x", ("left",), ("right",))
     up, down = SimpleNamespace(), SimpleNamespace()
-    climb = SimpleNamespace(strip=strip, travel=-1, key=SimpleNamespace(travel=up))
-    descent = SimpleNamespace(strip=strip, travel=1, key=SimpleNamespace(travel=down))
+    climb = SimpleNamespace(
+        edge=("a", "b", "l1"), strip=strip, travel=-1, key=SimpleNamespace(travel=up)
+    )
+    descent = SimpleNamespace(
+        edge=("c", "d", "l0"),
+        strip=strip,
+        travel=off_travel,
+        key=SimpleNamespace(travel=down if off_travel > 0 else up),
+    )
     point = (1, 500.0, None)
     x = SimpleNamespace(
         edge=("a", "b", "l1"),
@@ -199,21 +207,23 @@ def _turning(below: tuple[int, int] | None) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
-    ("below", "owed"),
+    ("below", "off_travel", "owed"),
     [
-        ((0, 1), BUNDLE_TO_BUNDLE_CLEARANCE),
-        ((1, 0), BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
-        (None, BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
+        ((0, 1), 1, BUNDLE_TO_BUNDLE_CLEARANCE),
+        ((1, 0), 1, BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
+        (None, 1, BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
+        ((0, 1), -1, BUNDLE_TO_BUNDLE_CLEARANCE + CURVE_RADIUS),
     ],
 )
 def test_turns_at_one_gap_point_face_away_only_where_the_stage_orders_them_so(
-    below: tuple[int, int] | None, owed: float
+    below: tuple[int, int] | None, off_travel: int, owed: float
 ) -> None:
     """The run that ends climbing travels toward high, so its corner faces
     away from the descent's only where the climb lies below the descent.
     That holds where the stage's order statements put it there, not where
     the strip's travel side alone would: with no statement between the two
-    the radius is owed."""
-    seating = _turning(below)
+    the radius is owed.  Where the other run climbs too, the two travel one
+    way through the strip and the radius is owed whatever their order."""
+    seating = _turning(below, off_travel)
     gap = _Seating.corner_gap(seating, [seating.x], [seating.y])  # type: ignore[arg-type]
     assert gap == owed

@@ -499,3 +499,41 @@ def test_a_lane_giving_way_off_its_own_box_stops_at_the_cuts_runway() -> None:
     cuts = (("target__entry_left@", -1, CURVE_RADIUS),)
     seat = _seat_between_feed_and_target(cuts, PortSide.LEFT, target_edge)
     assert seat == pytest.approx(target_edge - CURVE_RADIUS)
+
+
+def _belong(walled: bool, kept_b: tuple[float, float]) -> bool:
+    """Whether two lanes of different lines, beside each other and leaving
+    one port together, whose usable stretches meet, belong to one block
+    where *b*'s rides leave it *kept_b* and *a*'s leave it (0, 40), *b* on
+    *a*'s travel-right, which lies high."""
+    key = SimpleNamespace(axis="y", travel=SimpleNamespace(sign=1))
+    a = [SimpleNamespace(edge=("s", "t", "l1"), run=1, line="l1", key=key)]
+    b = [SimpleNamespace(edge=("s", "u", "l2"), run=1, line="l2", key=key)]
+    kept = {id(a): (0.0, 40.0), id(b): kept_b}
+    seating = SimpleNamespace(
+        pitch=OFFSET_STEP,
+        clearance=EDGE_TO_BUNDLE_CLEARANCE,
+        share_stretch=lambda x, y, touch: True,
+        ride_cut=lambda lane, span: kept[id(lane)],
+        walled=lambda lane: walled,
+        share_port=lambda x, y, ends=(0, 1): True,
+        crosses_corner=lambda x, y: False,
+        led_out=lambda x, y: False,
+        rests=lambda lane: 0,
+        is_offset=lambda e: False,
+    )
+    return _Seating.belong(seating, a, b, (0.0, 100.0), (50.0, 150.0))  # type: ignore[arg-type]
+
+
+def test_lanes_between_fixed_walls_belong_together_only_with_a_seat_a_pitch_apart() -> (
+    None
+):
+    """Two lanes whose usable stretches meet lie in one block, one pitch
+    apart, unless they stand between walls no widening moves and their rides
+    leave them no seats a pitch apart there.  Where a widening can open the
+    gap, the room their rides leave says nothing."""
+    apart = (40.0 + 2 * OFFSET_STEP, 100.0)
+    a_pitch_on = (40.0 + OFFSET_STEP, 100.0)
+    assert not _belong(True, apart)
+    assert _belong(True, a_pitch_on)
+    assert _belong(False, apart)
