@@ -169,13 +169,16 @@ def _turning(below: tuple[int, int] | None) -> SimpleNamespace:
         run=0,
         travel=1,
         strip=("y", ("left",), ()),
-        run_end=SimpleNamespace(pos=point),
+        end=SimpleNamespace(pos=point),
+        run_end=SimpleNamespace(pos=point, side=-1),
     )
     y = SimpleNamespace(
         edge=("c", "d", "l0"),
         run=1,
         strip=("y", ("right",), ()),
-        run_start=SimpleNamespace(pos=point),
+        start=SimpleNamespace(pos=point),
+        run_start=SimpleNamespace(pos=point, side=1),
+        run_end=SimpleNamespace(side=0),
     )
     seating = SimpleNamespace(
         run_entries={(x.edge, 1): [climb], (y.edge, 0): [descent]},
@@ -185,10 +188,11 @@ def _turning(below: tuple[int, int] | None) -> SimpleNamespace:
         crosses_corner=lambda a, b: False,
         passes_corner=lambda a, b: False,
         beside=lambda a, b: False,
-        turn_at_meeting=lambda a, b: -1 if a == [x] else 0,
         x=x,
         y=y,
     )
+    seating.meetings = lambda a, b: _Seating.meetings(seating, a, b)  # type: ignore[arg-type]
+    seating.turn_at_meeting = lambda a, b: _Seating.turn_at_meeting(seating, a, b)  # type: ignore[arg-type]
     seating.stated_low = lambda a, b: _Seating.stated_low(seating, a, b)  # type: ignore[arg-type]
     seating.turns_face_away = lambda a, b: _Seating.turns_face_away(seating, a, b)  # type: ignore[arg-type]
     return seating

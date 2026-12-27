@@ -2385,8 +2385,7 @@ def group_limits(
             if lane.pin is not None:
                 if pins[u] is None:
                     pins[u] = pin_at(lane.pin, lane.line, axis, lanes) - off
-                held = replace(lane, pin=None)
-                a, b = margin_interval(held, boxes, lanes, axis, clearance, False)
+                a, b = margin_interval(lane, boxes, lanes, axis, clearance, False)
                 edge_lo[u] = max(edge_lo[u], a - off)
                 edge_hi[u] = min(edge_hi[u], b - off)
                 foreign_lo[u] = max(foreign_lo[u], a - off)
@@ -3875,32 +3874,39 @@ class _Seating:
             return hi - hug - half
         return (lo + hi) / 2
 
-    def turn_at_meeting(
+    def meetings(
         self, enders: Sequence[Entry], starters: Sequence[Entry]
-    ) -> int:
-        """The side a run of *enders* turns to where it ends at the place a
-        run of *starters* of another connection starts, the run it turns
-        into and the run the other comes off lying in one strip: the two
-        then turn at one gap point.  0 where no such pair."""
+    ) -> Iterator[tuple[Entry, Entry, Entry, Entry]]:
+        """Each place a run of *enders* ends where a run of *starters* of
+        another connection starts, both turning there, as ``(ender, starter,
+        onward, off)`` with a leg of the run the ender turns into and a leg of
+        the run the starter comes off lying in one strip: the two turn at one
+        gap point."""
         for x in enders:
             if not x.run_end.side or compare(x.end.pos, x.run_end.pos) != 0:
                 continue
-            onward = {e.strip for e in self.run_entries.get((x.edge, x.run + 1), ())}
-            if not onward:
-                continue
+            onward = self.run_entries.get((x.edge, x.run + 1), ())
             for y in starters:
                 if (
-                    x.edge != y.edge
-                    and y.run_start.side
-                    and compare(y.start.pos, y.run_start.pos) == 0
-                    and compare(x.run_end.pos, y.run_start.pos) == 0
-                    and any(
-                        e.strip in onward
-                        for e in self.run_entries.get((y.edge, y.run - 1), ())
-                    )
+                    x.edge == y.edge
+                    or not y.run_start.side
+                    or compare(y.start.pos, y.run_start.pos) != 0
+                    or compare(x.run_end.pos, y.run_start.pos) != 0
                 ):
-                    return x.run_end.side
-        return 0
+                    continue
+                off = self.run_entries.get((y.edge, y.run - 1), ())
+                for ex in onward:
+                    for ey in off:
+                        if ex.strip == ey.strip:
+                            yield x, y, ex, ey
+
+    def turn_at_meeting(
+        self, enders: Sequence[Entry], starters: Sequence[Entry]
+    ) -> int:
+        """The side a run of *enders* turns to where it turns at one gap
+        point with a run of *starters* (:meth:`meetings`); 0 where none
+        does."""
+        return next((x.run_end.side for x, *_ in self.meetings(enders, starters)), 0)
 
     def turn_past_each_other(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool:
         """Whether a line of *a* and another line of *b*, travelling opposite
@@ -4166,7 +4172,9 @@ class _Seating:
         """What two neighbouring blocks keep where the strip has it: B, and a
         corner radius more where one crosses the other's turn or they do not
         run beside one another but one ends where the other starts, so their
-        turns there stand clear."""
+        turns there stand clear.  Two that turn at one gap point owe no radius
+        where the stage orders their turns to face away
+        (:meth:`turns_face_away`)."""
         if self.crosses_corner(a, b) or self.passes_corner(a, b):
             return BUNDLE_TO_BUNDLE_CLEARANCE + self.radius
         if not self.beside(a, b) and (
@@ -4180,29 +4188,17 @@ class _Seating:
     def turns_face_away(
         self, enders: Sequence[Entry], starters: Sequence[Entry]
     ) -> bool:
-        """Whether every place a run of *enders* turns where a run of
-        *starters* starts (:meth:`turn_at_meeting`) has the two turns facing
-        away: the strip they turn through holds the two travels, and the
-        stage's order statements put the ender's lane on the side it came
-        from there (:meth:`stated_low`), so neither run reaches past the
-        other's turn."""
+        """Whether every place a run of *enders* turns at one gap point with a
+        run of *starters* (:meth:`meetings`) has the two turns facing away:
+        the strip they turn through holds the two travels, and the stage's
+        order statements put the ender's lane on the side it came from there
+        (:meth:`stated_low`), so neither run reaches past the other's turn."""
         found = False
-        for x in enders:
-            onward = self.run_entries.get((x.edge, x.run + 1), ())
-            for y in starters:
-                off = self.run_entries.get((y.edge, y.run - 1), ())
-                for ex in onward:
-                    for ey in off:
-                        if ex.strip != ey.strip or x.edge == y.edge:
-                            continue
-                        if compare(x.run_end.pos, y.run_start.pos) != 0:
-                            continue
-                        low = self.stated_low(ex, ey)
-                        if low is None or ex.travel == ey.travel:
-                            return False
-                        if low != (x.travel > 0):
-                            return False
-                        found = True
+        for x, _y, ex, ey in self.meetings(enders, starters):
+            low = self.stated_low(ex, ey)
+            if low is None or ex.travel == ey.travel or low != (x.travel > 0):
+                return False
+            found = True
         return found
 
     def stated_low(self, a: Entry, b: Entry) -> bool | None:

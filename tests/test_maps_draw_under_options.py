@@ -15,11 +15,9 @@ from layout_validator import _segments_cross
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE, SAME_COORD_TOLERANCE
-from nf_metro.layout.corridor_plan import corridor_record_of
-from nf_metro.layout.pass_metrics import graph_radius_context, inter_row_edge_clearance
+from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
-from nf_metro.layout.routing.invariants import _clearance_node_sections
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import ROUTING_ABORTS, build_render_plan
 
@@ -404,46 +402,10 @@ def test_a_run_in_a_gap_too_short_for_both_margins_keeps_off_the_box_it_passes(
     path: str, options: dict[str, object]
 ) -> None:
     """A bundle turns into its target's port through a gap narrower than a
-    margin off each side: it stands nearer the box it enters, and every run
-    keeps the full margin off each box holding neither end of its route."""
-    file = ROOT / path
-    prepared = prepare_graph(
-        file.read_text(), source_dir=str(file.parent), layout_options=options
-    )
-    plan = build_render_plan(prepared, resolve_theme(prepared))
-    graph = plan.graph
-    record = corridor_record_of(graph)
-    assert record is not None
-    owners = _clearance_node_sections(graph)
-    boxes = {
-        sid: (s.bbox_x, s.bbox_y, s.bbox_x + s.bbox_w, s.bbox_y + s.bbox_h)
-        for sid, s in graph.sections.items()
-        if s.bbox_w > 0 and s.bbox_h > 0
-    }
-    with graph_radius_context(graph):
-        row_limit = inter_row_edge_clearance()
-    short = []
-    for route, points in zip(plan.routes, plan.route_polylines, strict=True):
-        source, target, line = route.edge.source, route.edge.target, route.line_id
-        if len(record.runs.get((source, target, line), ())) < 2:
-            continue
-        own = owners.get(source, frozenset()) | owners.get(target, frozenset())
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            along_x = y0 == y1 and x0 != x1
-            if not along_x and not (x0 == x1 and y0 != y1):
-                continue
-            at, lo, hi = (y0, *sorted((x0, x1))) if along_x else (x0, *sorted((y0, y1)))
-            limit = row_limit if along_x else EDGE_TO_BUNDLE_CLEARANCE
-            for sid, (bx0, by0, bx1, by1) in boxes.items():
-                a0, a1, n0, n1 = (
-                    (bx0, bx1, by0, by1) if along_x else (by0, by1, bx0, bx1)
-                )
-                if sid in own or hi <= a0 or lo >= a1 or n0 <= at <= n1:
-                    continue
-                distance = n0 - at if at < n0 else at - n1
-                if distance < limit - SAME_COORD_TOLERANCE:
-                    short.append((line, source, target, sid, round(distance, 2)))
-    assert not short
+    margin off each side: it stands nearer the box it enters, so the render's
+    record-run clearance guard finds every run the full margin off each box
+    holding neither end of its route."""
+    _drawn(path, **options)
 
 
 def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
