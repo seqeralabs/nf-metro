@@ -362,7 +362,7 @@ def test_branches_parting_short_of_that_gap_are_refused(start_dy: float) -> None
 
 def test_a_box_of_the_nearer_sections_row_stands_between_whatever_its_height() -> None:
     """Prepare and Assemble stand in QC's grid row between the junction and
-    QC.  Placed clear of QC's own height, they still stand between the
+    QC.  Even placed clear of QC's own height, they stand between the
     branches' parting and the gap beside QC."""
     graph, routed, offsets = _checked({"y_spacing": 90.0})
     graph = copy.deepcopy(graph)
