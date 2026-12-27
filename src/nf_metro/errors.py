@@ -71,6 +71,8 @@ class PlanError(NfMetroError):
     def __str__(self) -> str:
         return f"{self.message} (rule: {self.rule}; subject: {', '.join(self.subject)})"
 
+    # The default exception rebuild passes only ``args``, which omits the
+    # keyword-only fields the constructor requires.
     def __reduce__(self) -> tuple[Any, ...]:
         rebuild = partial(
             type(self), plan=self.plan, rule=self.rule, subject=self.subject

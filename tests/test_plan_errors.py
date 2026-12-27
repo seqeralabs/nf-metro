@@ -80,6 +80,7 @@ def test_every_plan_refusal_names_its_rule_and_subject() -> None:
     refusals = [
         (path.relative_to(SRC), line, keywords)
         for path in sorted(SRC.rglob("*.py"))
+        if any(name in path.read_text() for name in REFUSAL_NAMES)
         for line, name, keywords in _raises(path)
         if name in REFUSAL_NAMES
     ]

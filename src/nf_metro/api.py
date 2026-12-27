@@ -569,7 +569,8 @@ def render_string(
       bugs rather than handling them as expected input. ``ROUTING_ABORTS``
       also lists :class:`~nf_metro.layout.corridor_membership.RecordError` and
       :class:`~nf_metro.layout.corridor_order.SeatError`; those are
-      :class:`~nf_metro.layout.PlanError`, raised from either step.
+      :class:`~nf_metro.layout.PlanError`, raised from layout or from the
+      draw step.
     - The post-layout envelope settlement that runs inside the draw step
       checks its own allocation reasoning against the geometry it left, and a
       violation raises :class:`~nf_metro.layout.PhaseInvariantError` from the
