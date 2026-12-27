@@ -58,9 +58,11 @@ from nf_metro.layout.geometry import (
     axis_split,
     cotravelling_lane_clearance,
     flow_entry_side,
+    grid_spans_overlap,
     lanes_run_along_y,
     point_to_polyline_distance,
     section_bbox_span,
+    section_row_span,
     segment_intersects_bbox,
 )
 from nf_metro.layout.lane_plan import (
@@ -112,6 +114,7 @@ from nf_metro.layout.routing.common import (
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
     junction_source_ports,
+    leg_direction_sequence,
     leg_key,
     merge_fanout_pivot_reference,
     opening_horizontal_vertical,
@@ -3372,31 +3375,39 @@ class PackedCellHandoffLeavesLate:
         )
 
 
+class _Parting(NamedTuple):
+    """Where two polylines from one source part, and how each leaves there."""
+
+    part: tuple[float, float]
+    opens_a: int
+    """The screen sign of the first polyline's first vertical move from
+    :attr:`part`, 0 where it makes none."""
+    opens_b: int
+    """The same for the second polyline."""
+    leaver: int | None
+    """Which of the two (0 or 1) leaves a leg they run on together, ``None``
+    where they part at a point."""
+    onward: tuple[float, float] | None
+    """Where the other turns off that leg."""
+
+
 def _parting(
     a: Sequence[tuple[float, float]], b: Sequence[tuple[float, float]]
-) -> (
-    tuple[tuple[float, float], int, int, int | None, tuple[float, float] | None] | None
-):
-    """Where two polylines from one source part, the screen sign of the
-    first vertical move each makes from there (0 where it makes none), and
-    which of the two (0 or 1) leaves a leg they run on together, ``None``
-    where they part at a point, with where the other turns off that leg.
-    Two legs running on together from the last shared point part where the
-    nearer of the two turns.  Polylines that do not start at one point part
-    at the source: each is read from its own start, and the part is the
-    first one's start.  ``None`` where one runs the whole of the other."""
+) -> _Parting | None:
+    """Where two polylines from one source part.  Two legs running on
+    together from the last shared point part where the nearer of the two
+    turns.  Polylines that do not start at one point part at the source:
+    each is read from its own start, and the part is the first one's start.
+    ``None`` where one runs the whole of the other."""
     a, b = _turning_points(a), _turning_points(b)
     if not a or not b:
         return None
 
     def opens(tail: Sequence[tuple[float, float]]) -> int:
-        for (_x0, y0), (_x1, y1) in zip(tail, tail[1:]):
-            if abs(y1 - y0) > COORD_TOLERANCE:
-                return 1 if y1 > y0 else -1
-        return 0
+        return next((sy for _sx, sy in leg_direction_sequence(tail) if sy), 0)
 
     if math.dist(a[0], b[0]) > COORD_TOLERANCE:
-        return a[0], opens(a), opens(b), None, None
+        return _Parting(a[0], opens(a), opens(b), None, None)
     i = 1
     while i < min(len(a), len(b)) and math.dist(a[i], b[i]) <= COORD_TOLERANCE:
         i += 1
@@ -3415,7 +3426,7 @@ def _parting(
     if on_together:
         leaver = 0 if math.dist(shared, a[i]) <= math.dist(shared, b[i]) else 1
         part, onward = (a[i], b[i])[leaver], (a[i], b[i])[1 - leaver]
-    return part, opens([part, *a[i:]]), opens([part, *b[i:]]), leaver, onward
+    return _Parting(part, opens([part, *a[i:]]), opens([part, *b[i:]]), leaver, onward)
 
 
 def _parts_beside(graph: MetroGraph, part: tuple[float, float], near: Section) -> bool:
@@ -3430,7 +3441,9 @@ def _parts_beside(graph: MetroGraph, part: tuple[float, float], near: Section) -
         section.id != near.id
         and section.bbox_w > 0
         and (
-            section.grid_row <= near.grid_row < section.grid_row + section.grid_row_span
+            grid_spans_overlap(
+                section_row_span(section), (near.grid_row, near.grid_row)
+            )
             or (section.bbox_y < bottom and top < section.bbox_y + section.bbox_h)
         )
         and section.bbox_x < near.bbox_x
@@ -3457,12 +3470,11 @@ def check_packed_cell_same_line_handoff(
     The corridor order books the shared track's crossings against the
     carrier's lane alone, so a hand-over (:attr:`CorridorShape.HANDOFF`)
     running on past the carrier's turn off that track crosses an unbooked
-    line wherever another line lies between the two turns.  Where the seat
-    relates the two lanes,
-    :func:`~nf_metro.layout.corridor_order.lead_parts` turns the hand-over
-    off first, so there is no run-on.  Where it does not (a hand-over whose
-    jog lies wholly under the row is a point span to the seat), this check
-    is what refuses the crossing; a run-on that crosses nothing passes.
+    line wherever another line lies between the two turns.
+    :func:`~nf_metro.layout.corridor_order.lead_parts` asks for the hand-over
+    to turn off first only where the seat relates the two lanes.  This check
+    refuses a crossing run-on wherever one is drawn, as where a hand-over's
+    jog lies wholly under the row; a run-on that crosses nothing passes.
     """
     pack_for_section = {
         section_id: tuple(members)
@@ -3497,7 +3509,7 @@ def check_packed_cell_same_line_handoff(
             (rp, target_section, pack, apply_route_offsets(rp, offsets))
         )
 
-    plan = getattr(graph, "_corridor_plan", None)
+    plan = graph._corridor_plan
     paths = {} if plan is None else plan.paths
 
     @cache
@@ -3514,13 +3526,10 @@ def check_packed_cell_same_line_handoff(
                 if parting is None:
                     continue
                 part, opens_a, opens_b, leaver, onward = parting
-                a_near = section_a.bbox_x <= section_b.bbox_x
-                near_rp, near_section, near_opens = (
-                    (rp_a, section_a, opens_a) if a_near else (rp_b, section_b, opens_b)
-                )
-                far_rp, far_section, far_opens = (
-                    (rp_b, section_b, opens_b) if a_near else (rp_a, section_a, opens_a)
-                )
+                ends = ((rp_a, section_a, opens_a), (rp_b, section_b, opens_b))
+                near = 0 if section_a.bbox_x <= section_b.bbox_x else 1
+                near_rp, near_section, near_opens = ends[near]
+                far_rp, far_section, far_opens = ends[1 - near]
                 if (
                     near_section.bbox_x + near_section.bbox_w
                     > far_section.bbox_x + COORD_TOLERANCE
@@ -3532,7 +3541,7 @@ def check_packed_cell_same_line_handoff(
                 if (
                     far_path is not None
                     and far_path.shape is CorridorShape.HANDOFF
-                    and leaver == (0 if a_near else 1)
+                    and leaver == near
                     and onward is not None
                     and any(
                         other_line != line_id
@@ -7695,7 +7704,7 @@ def render_curve_violations(
             check_no_fused_cotravelling_lines(graph, routes, offsets),
         ),
         (
-            "packed-cell same-line handoff divergence",
+            "packed-cell same-line handoff",
             check_packed_cell_same_line_handoff(graph, routes, offsets),
         ),
         (

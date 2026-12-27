@@ -23,8 +23,11 @@ FORKS = (
 )
 
 
-def _arm(*runs: tuple[str, int, int]) -> list[SimpleNamespace]:
-    return [SimpleNamespace(axis=a, lateral=("gap", at), sign=s) for a, at, s in runs]
+def _arm(*runs: tuple) -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(axis=a, lateral=("gap", at), sign=s, leaves=any(leaves))
+        for a, at, s, *leaves in runs
+    ]
 
 
 OUT, OVER = ("x", 0, -1), ("y", 0, 1)
@@ -205,18 +208,10 @@ def test_a_staged_wrap_crosses_back_only_to_a_row_behind_its_exit(
     assert membership._staged_wrap_out(runs) == pattern
 
 
-def _leaving_arm(*runs: tuple[str, int, int, bool]) -> list[SimpleNamespace]:
-    return [
-        SimpleNamespace(axis=a, lateral=("gap", at), sign=s, leaves=leaves)
-        for a, at, s, leaves in runs
-    ]
-
-
-LEAD = (("x", 0, -1, False), ("y", 0, 1, False))
-CARRIER = _leaving_arm(*LEAD, ("x", 1, -1, False), ("y", 1, 1, False))
-HAND_OVER = _leaving_arm(*LEAD, ("x", 1, 1, True), ("y", 2, 1, False))
-NO_LEAVER = _leaving_arm(*LEAD, ("x", 1, 1, False), ("y", 2, 1, False))
-CARRIER_DOWN = _leaving_arm(*LEAD, ("x", 1, 1, False), ("y", 1, 1, False))
+CARRIER = _arm(OUT, OVER, ("x", 1, -1), ("y", 1, 1))
+HAND_OVER = _arm(OUT, OVER, ("x", 1, 1, True), ("y", 2, 1))
+NO_LEAVER = _arm(OUT, OVER, ("x", 1, 1), ("y", 2, 1))
+CARRIER_DOWN = _arm(OUT, OVER, ("x", 1, 1), ("y", 1, 1))
 
 
 @pytest.mark.parametrize(

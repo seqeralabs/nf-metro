@@ -1,6 +1,5 @@
 """Routing invariants for the packed-cell handoff topology."""
 
-import copy
 from pathlib import Path
 from typing import Any
 
@@ -298,8 +297,8 @@ def test_one_line_into_two_packed_sections_parts_in_the_gap_beside_the_nearer(
 def test_a_line_parting_beside_the_nearer_section_crosses_nothing_twice(
     options: dict[str, Any], ceiling: int
 ) -> None:
-    """The shared stroke crosses each line it passes once; the map draws no
-    more crossings than that."""
+    """The map draws no more crossings than the count pinned for its
+    settings."""
     plan, _lines = _drawn(options)
     assert drawn_crossings(plan) <= ceiling
 
@@ -365,7 +364,6 @@ def test_a_box_of_the_nearer_sections_row_stands_between_whatever_its_height() -
     QC.  Even placed clear of QC's own height, they stand between the
     branches' parting and the gap beside QC."""
     graph, routed, offsets = _checked({"y_spacing": 90.0})
-    graph = copy.deepcopy(graph)
     qc = graph.sections["qc"]
     for sid in ("prep", "assemble"):
         graph.sections[sid].bbox_y = qc.bbox_y + qc.bbox_h + 5.0
@@ -395,7 +393,8 @@ def test_a_hand_over_running_on_across_a_line_past_its_carriers_turn_is_refused(
 ):
     """QC's branch turns up off the shared stroke short of the assembly
     line's descent, and the hand-over runs on across it alone: a crossing
-    the corridor order booked against the carrier's lane does not see."""
+    that the corridor order, booking against the carrier's lane, does not
+    see."""
     graph, routed, offsets = _checked({"y_spacing": 90.0})
     descent_x = _route_of(routed, ASSEMBLED).points[1][0]
     _carrier_turning_at(routed, descent_x - 10.0)
@@ -487,16 +486,9 @@ def test_a_hand_over_turns_off_the_shared_stroke_before_its_carrier() -> None:
     """The shared stroke runs on to QC's branch: the hand-over turns down
     off it first, so the assembly line's descent stands short of both turns
     and the stroke crosses it once."""
-    graph = parse_metro_mermaid(TURNS_BEFORE_CARRIER)
-    compute_layout(graph, validate=True)
-    offsets = compute_station_offsets(graph)
-    routes = {
-        (r.edge.source, r.edge.target, r.line_id): apply_route_offsets(r, offsets)
-        for r in route_edges(graph, station_offsets=offsets)
-    }
-    junction = "__junction_input__exit_right"
-    carrier = routes[(junction, "qc__entry_left", "ref")]
-    hand_over = routes[(junction, "annot__entry_left", "ref")]
+    _graph, routes, _routed_paths, _offsets = _routed(TURNS_BEFORE_CARRIER)
+    carrier = routes[(JUNCTION, "qc__entry_left", "ref")]
+    hand_over = routes[(JUNCTION, "annot__entry_left", "ref")]
     descent_x = routes[("assemble__exit_right", "polish__entry_left", "asm")][1][0]
     k = _parting_index(carrier, hand_over)
     assert descent_x < hand_over[k][0] < carrier[k][0]

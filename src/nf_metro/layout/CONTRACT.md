@@ -1890,7 +1890,7 @@ through the record's draw accessors (`planned_offsets` in
   shape, and one reading a path that names no option of its choice fails
   closed.  Every handler that draws a level reads it with `decided_level`;
   none measures the channel again to choose one.  A
-  packed-cell hand-over holds no level of its own: it reads its carrier's.  `corridor_path` raises `CorridorPlanNotDecided` before the
+  packed-cell hand-over's path records its carrier's level.  `corridor_path` raises `CorridorPlanNotDecided` before the
   decision, and `try_route_edges` (the routing call of every probe that
   tolerates a routing failure) re-raises it.
   Whole-graph rail layouts hold no plan.

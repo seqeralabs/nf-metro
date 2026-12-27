@@ -320,8 +320,7 @@ def lead_parts(a: Sequence[RunLegs], b: Sequence[RunLegs], k: int) -> int:
     track there (:attr:`RunLegs.leaves`) lies on the side the lead comes
     from: the track runs on to the other, so the other's lane alone says
     which lanes of the gap the track crosses.  The side orders the two lanes
-    only where the seat relates them.  A leaving jog that is a point span is
-    related to nothing; there
+    only where the seat relates them; where it does not,
     :func:`~nf_metro.layout.routing.invariants.check_packed_cell_same_line_handoff`
     refuses a run-on past the other's turn that crosses a line."""
     x, y = (_lateral_rank(arm[k].lateral) for arm in (a, b))
@@ -872,8 +871,8 @@ class Vote(NamedTuple):
     """Every run, by connection and index, that makes the turn the vote is
     cast for: one stroke's turn is one vote however many runs make it."""
     ends: frozenset[LegEnd] = frozenset()
-    """The leg end of every run that makes the turn; :attr:`end` is the
-    first declared of them."""
+    """The leg end of every run that makes the turn, :attr:`end` (the one
+    :func:`_stated` names) among them."""
 
 
 class _Cast(NamedTuple):
@@ -899,10 +898,9 @@ def _stated(casts: Sequence[_Cast]) -> Vote:
     run's own leg runs beside the lane it turns past; a leg running on past
     the turn states it only where no own leg meets that lane.  Of several
     such pairs one whose turning run does not leave a shared track names the
-    co-occurrence and the end, the first declared of those: where the seat
-    relates their lanes, a track two branches of one line share runs on to
-    the branch that does not leave it (:func:`lead_parts`), whose pair
-    therefore says whether the track crosses the lane.  The rank is the
+    co-occurrence and the end, the first declared of those:
+    :func:`lead_parts` asks for the shared track to run on to that branch,
+    whose pair then says whether the track crosses the lane.  The rank is the
     least of the connections making the turn; the turn lies inside the
     passed lane's run, stands on a placed node, or is free of a crossing,
     where any of those pairs says so."""
