@@ -425,26 +425,15 @@ def test_a_branch_meeting_its_trunk_head_on_holds_the_lane_it_meets() -> None:
     assert straight_join(on, [trunk]) == lane_join(on, [trunk]) == (0, 3)
 
 
-@pytest.mark.parametrize(
-    ("cuts", "port_side", "yields"),
-    [
-        ((("target__entry_left@", -1, CURVE_RADIUS),), PortSide.LEFT, True),
-        ((), PortSide.LEFT, False),
-        ((("target__entry_top@", -1, CURVE_RADIUS),), PortSide.TOP, False),
-    ],
-)
-def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
-    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, yields: bool
-) -> None:
-    """A lane descends between Feed and Target, its route's target, in a gap
-    narrower than a margin off each.  Where its cut at a port on Target's
-    facing edge keeps it a corner's radius off Target, the margin off Target
-    gives way and the lane keeps its whole margin off Feed.  A lane passing
-    Target with no cut into it, or cut at a port on another edge, keeps the
-    same margin off both."""
-    margin = hug_clearance("x", EDGE_TO_BUNDLE_CLEARANCE)
-    feed_edge = 100.0
-    target_edge = feed_edge + 2 * margin - OFFSET_STEP
+_FEED_EDGE = 100.0
+_MARGIN = hug_clearance("x", EDGE_TO_BUNDLE_CLEARANCE)
+
+
+def _seat_between_feed_and_target(
+    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, target_edge: float
+) -> float:
+    """Where the seat stands a lane descending between Feed and Target, its
+    route's target, with *cuts* and Target's port on *port_side*."""
     port = cuts[0][0].removesuffix("@") if cuts else "target__entry_left"
     edge = ("source__exit_right", port, "l")
     seating = SimpleNamespace(
@@ -464,7 +453,7 @@ def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
         own_sides=sides,
     )
     boxes = {
-        "feed": (0.0, 0.0, feed_edge, 200.0),
+        "feed": (0.0, 0.0, _FEED_EDGE, 200.0),
         "target": (target_edge, 0.0, target_edge + 200.0, 200.0),
     }
     lanes = {(port, "@", "x"): target_edge}
@@ -473,9 +462,40 @@ def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
         group, boxes, lanes, OFFSET_STEP, EDGE_TO_BUNDLE_CLEARANCE
     ).inner()
     assert lows == highs
-    seat = lows[0]
+    return lows[0]
+
+
+@pytest.mark.parametrize(
+    ("cuts", "port_side", "yields"),
+    [
+        ((("target__entry_left@", -1, CURVE_RADIUS),), PortSide.LEFT, True),
+        ((), PortSide.LEFT, False),
+        ((("target__entry_top@", -1, CURVE_RADIUS),), PortSide.TOP, False),
+    ],
+)
+def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
+    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, yields: bool
+) -> None:
+    """A lane descends between Feed and Target, its route's target, in a gap
+    narrower than a margin off each.  Where its cut at a port on Target's
+    facing edge keeps it a corner's radius off Target, the margin off Target
+    gives way and the lane keeps its whole margin off Feed.  A lane passing
+    Target with no cut into it, or cut at a port on another edge, keeps the
+    same margin off both."""
+    target_edge = _FEED_EDGE + 2 * _MARGIN - OFFSET_STEP
+    seat = _seat_between_feed_and_target(cuts, port_side, target_edge)
     if yields:
-        assert seat == pytest.approx(feed_edge + margin)
+        assert seat == pytest.approx(_FEED_EDGE + _MARGIN)
         assert target_edge - seat >= CURVE_RADIUS
     else:
-        assert seat - feed_edge == pytest.approx(target_edge - seat)
+        assert seat - _FEED_EDGE == pytest.approx(target_edge - seat)
+
+
+def test_a_lane_giving_way_off_its_own_box_stops_at_the_cuts_runway() -> None:
+    """In a gap too narrow for the whole margin off Feed and the corner's
+    runway into Target's port, the lane moves from the middle of the gap
+    toward Feed's margin only as far as the runway lets it."""
+    target_edge = _FEED_EDGE + _MARGIN + CURVE_RADIUS - 1.0
+    cuts = (("target__entry_left@", -1, CURVE_RADIUS),)
+    seat = _seat_between_feed_and_target(cuts, PortSide.LEFT, target_edge)
+    assert seat == pytest.approx(target_edge - CURVE_RADIUS)

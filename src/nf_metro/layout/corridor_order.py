@@ -2318,17 +2318,22 @@ class GroupLimits:
 
     def inner(self) -> tuple[list[float], list[float]]:
         """The band of margins within walls.  A block whose own stretch is
-        narrower than its two margins gives way first on the margin off a box
-        it turns into through a port cut, standing no nearer that box than
-        the cut's runway, and else keeps the same margin on both sides."""
+        narrower than its two margins keeps the same margin on both sides,
+        except that it moves from there toward the margin off a box it does
+        not turn into through a port cut, giving way on the margin off one it
+        does, as far as its walls let it: no nearer that box than the cut's
+        runway."""
         lows, highs = [], []
         for u in range(len(self.pins)):
             lo, hi = self.edge_lo[u], self.edge_hi[u]
             if lo > hi:
-                lo = hi = (lo + hi) / 2
+                even = lo = hi = (lo + hi) / 2
                 least, most = self.foreign_lo[u], self.foreign_hi[u]
                 if least <= most:
-                    lo = hi = max(least, min(lo, most))
+                    to = max(least, min(even, most))
+                    floor = min(even, self.wall_lo[u])
+                    ceiling = max(even, self.wall_hi[u])
+                    lo = hi = max(floor, min(to, ceiling))
             lows.append(max(lo, self.wall_lo[u]))
             highs.append(min(hi, self.wall_hi[u]))
         return lows, highs
