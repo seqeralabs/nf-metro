@@ -353,25 +353,27 @@ except ValueError as e:
 `render_string` also takes `source_dir`.
 Pass the directory the map was read from, or its `%%metro logo:` paths only resolve when the working directory happens to match.
 
-| Condition                                                                        | Type                                                                      | Phase                | Also a...    |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------- | ------------ |
-| The `.mmd` grammar or a directive is malformed                                   | plain `ValueError` (**not** an `NfMetroError`, see the note that follows) | parsing              | -            |
-| The source parses to no stations at all                                          | `nf_metro.EmptyGraphError`                                                | layout               | `ValueError` |
-| An edge or port survives parsing with a dangling reference                       | `nf_metro.parser.UnresolvedEndpointError` / `UnresolvedPortSectionError`  | parsing/layout       | `ValueError` |
-| The station graph has a cycle                                                    | `nf_metro.parser.CyclicGraphError`                                        | layout               | `ValueError` |
-| An inter-section edge would have to flow backward                                | `nf_metro.layout.BackwardFlowError`                                       | layout               | `ValueError` |
-| One section is entered from more than one direction                              | `nf_metro.layout.MixedEntryDirectionError`                                | layout               | `ValueError` |
-| A layout-engine self-check fails mid-layout                                      | `nf_metro.layout.PhaseInvariantError`                                     | layout               | -            |
-| A user-set `fold_threshold` compresses the grid past what the router can resolve | `nf_metro.layout.FoldThresholdError`                                      | **render step only** | `ValueError` |
+| Condition                                                                        | Type                                                                      | Phase                 | Also a...    |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------- | ------------ |
+| The `.mmd` grammar or a directive is malformed                                   | plain `ValueError` (**not** an `NfMetroError`, see the note that follows) | parsing               | -            |
+| The source parses to no stations at all                                          | `nf_metro.EmptyGraphError`                                                | layout                | `ValueError` |
+| An edge or port survives parsing with a dangling reference                       | `nf_metro.parser.UnresolvedEndpointError` / `UnresolvedPortSectionError`  | parsing/layout        | `ValueError` |
+| The station graph has a cycle                                                    | `nf_metro.parser.CyclicGraphError`                                        | layout                | `ValueError` |
+| An inter-section edge would have to flow backward                                | `nf_metro.layout.BackwardFlowError`                                       | layout                | `ValueError` |
+| One section is entered from more than one direction                              | `nf_metro.layout.MixedEntryDirectionError`                                | layout                | `ValueError` |
+| A layout-engine self-check fails mid-layout                                      | `nf_metro.layout.PhaseInvariantError`                                     | layout                | -            |
+| A layout plan cannot decide the map                                              | `nf_metro.layout.PlanError`                                               | layout or render step | -            |
+| A user-set `fold_threshold` compresses the grid past what the router can resolve | `nf_metro.layout.FoldThresholdError`                                      | **render step only**  | `ValueError` |
 
 The first row sits outside the hierarchy deliberately.
 The parser raises a plain `ValueError` ad hoc for most grammar and directive problems rather than through a dedicated type.
 `except ValueError` is therefore the right catch-all for "the `.mmd` text itself does not parse".
 `except NfMetroError` covers every problem detected _after_ parsing succeeds: a graph that parsed fine but cannot be laid out, or, for `FoldThresholdError`, cannot be drawn honestly.
 
-Catch a specific row instead of the base class when the distinction matters, for example to offer "fix your fold threshold" only for `FoldThresholdError`, or to fall back to `%%metro permissive: true` semantics only for `PhaseInvariantError`.
+Catch a specific row instead of the base class when the distinction matters, for example to offer "fix your fold threshold" only for `FoldThresholdError`, or to fall back to `%%metro permissive: true` semantics only for `PhaseInvariantError` and `PlanError`.
+A `PlanError` carries the `plan` that refused, the `rule` it cannot meet and, in `subject`, the section, node and line ids the rule is about.
 
-**Not** part of this hierarchy: the render step of `render_string()` also runs self-checks (every type in `nf_metro.render.svg.ROUTING_ABORTS`, such as `CurveInvariantError` or `SeatError`, plus `BridgeInvariantError`, `SectionHeaderOverflowError` and `SectionHeaderBandError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
+**Not** part of this hierarchy: the render step of `render_string()` also runs self-checks (every type in `nf_metro.render.svg.ROUTING_ABORTS` that is not a `PlanError`, such as `CurveInvariantError` or `SeamError`, plus `BridgeInvariantError`, `SectionHeaderOverflowError` and `SectionHeaderBandError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
 They stay out of `NfMetroError` on purpose.
 See the `render_string` docstring for the full list and the rationale.
 Report one if you encounter it.

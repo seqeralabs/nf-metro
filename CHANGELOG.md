@@ -54,6 +54,13 @@ history.
   logo image. The Logo button opens it; Map settings no longer has logo
   controls.
 
+### Changed
+
+- A map a layout plan cannot decide raises `nf_metro.layout.PlanError`, an
+  `NfMetroError` naming the plan, the rule and the section, node and line ids.
+  The CLI and `validate` report it as an ordinary error, and permissive mode
+  downgrades one raised during layout to a warning.
+
 ---
 
 ## [3.3.0] — 2026-12-03
