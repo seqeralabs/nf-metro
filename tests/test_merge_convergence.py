@@ -241,3 +241,25 @@ def test_same_line_port_approaches_coincide(name: str) -> None:
                 f"near-parallel risers (x={a:.1f}, {b:.1f}; {gap:.1f}px apart) "
                 "instead of one fused track"
             )
+
+
+def test_one_line_meeting_its_trunk_head_on_holds_one_lateral() -> None:
+    """``main`` reaches Target's merge from Wide Source, descending into the
+    row gap where its trunk turns right, and from Sibling, climbing to that
+    same turn from below: the descent and the climb are one lateral, and the
+    climb stops on the trunk."""
+    graph, routes, _offsets, _ctx = _layout_and_route(_FIXTURES["merge_pullaway"])
+    merge = next(sid for sid in graph.stations if sid.startswith("__merge_target"))
+    into = {
+        r.edge.source: r.points
+        for r in routes
+        if r.edge.target == merge and r.line_id == "main"
+    }
+    trunk = into["__junction_wide_src__exit_right"]
+    branch = into["__junction_sibling_sec__exit_right"]
+    descent, turn = trunk[1:3]
+    assert descent[0] == turn[0] and descent[1] < turn[1]
+    climb, stop = branch[-3:-1]
+    assert climb[0] == stop[0] and climb[1] > stop[1]
+    assert stop[1] == turn[1]
+    assert climb[0] == turn[0]

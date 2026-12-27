@@ -7,11 +7,14 @@ strains.
 
 from __future__ import annotations
 
+from itertools import combinations
 from pathlib import Path
 
 import pytest
+from layout_validator import _segments_cross
 
 from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE, SAME_COORD_TOLERANCE
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
@@ -205,6 +208,127 @@ def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) ->
 
 
 @pytest.mark.parametrize(
+    "options",
+    [
+        {"stroke_scale": 0.3},
+        {"stroke_scale": 0.4},
+        {"stroke_scale": 0.5},
+        {"stroke_scale": 0.6},
+        {"stroke_scale": 0.7},
+        {
+            "x_spacing": 60.0,
+            "stroke_scale": 0.6,
+            "track_gap": 3.0,
+            "compact_offsets": False,
+        },
+    ],
+)
+def test_one_lines_two_strokes_in_a_gap_read_as_two_corridors(
+    options: dict[str, object],
+) -> None:
+    """``a`` reaches Target's left entry from Source and from Tall Section,
+    both down the margin left of Target; however thin the strokes, the two
+    uprights stand further apart than the clearance a split is read within."""
+    _graph, drawn = _drawn(
+        "examples/topologies/corridor_narrow_gap_fallback.mmd", **options
+    )
+    routes = [
+        drawn[(source, "target__entry_left", "a")]
+        for source in ("source__exit_right", "tall__exit_right")
+    ]
+    uprights = [points[-2][0] for points in routes]
+    assert all(x < points[-1][0] for x, points in zip(uprights, routes))
+    assert abs(uprights[0] - uprights[1]) > EDGE_TO_BUNDLE_CLEARANCE
+
+
+@pytest.mark.parametrize(
+    ("path", "options", "routes"),
+    [
+        (
+            "examples/topologies/born_line_steps_off_level_bundle_declared_last.mmd",
+            {"stroke_scale": 3.0},
+            [
+                ("mid__exit_right", "dst__entry_left", line)
+                for line in ("l0", "l1", "l2")
+            ],
+        ),
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_multiline_branch.mmd",
+            {"font_scale": 1.5},
+            [
+                (
+                    "__junction_source__exit_bottom",
+                    "upper_target__entry_right",
+                    "upper_a",
+                ),
+                (
+                    "__junction_source__exit_bottom",
+                    "upper_target__entry_right",
+                    "upper_b",
+                ),
+                (
+                    "__junction_source__exit_bottom",
+                    "lower_target__entry_right",
+                    "lower",
+                ),
+            ],
+        ),
+    ],
+)
+def test_a_bundle_short_of_room_until_its_gap_widens_stays_one_bundle(
+    path: str, options: dict[str, object], routes: list[tuple[str, str, str]]
+) -> None:
+    """The bundle's gap opens for it once its lanes are seated, so the lanes
+    turn through that gap at one pitch, each keeping its place across the
+    corner: no lane crosses a mate."""
+    _graph, drawn = _drawn(path, **options)
+    polylines = [drawn[route] for route in routes]
+    for k in range(3):
+        lateral = sorted(
+            p[k][1] if p[k][1] == p[k + 1][1] else p[k][0] for p in polylines
+        )
+        steps = {round(b - a, 6) for a, b in zip(lateral, lateral[1:])}
+        assert len(steps) == 1 and steps.pop() > 0
+    for a, b in combinations(polylines, 2):
+        assert not any(
+            _segments_cross(p, q, r, s)
+            for p, q in zip(a, a[1:])
+            for r, s in zip(b, b[1:])
+        )
+
+
+@pytest.mark.parametrize("section_x_gap", [0.0, 10.0])
+def test_a_lane_on_two_strips_that_lie_apart_keeps_out_of_the_hole_between(
+    section_x_gap: float,
+) -> None:
+    """Red and green leave Index_Align_Summarise as a pair: red climbs over
+    the top to Bin 2 and green drops to Polish.  Green's descent stands both
+    in the gap past Index and left of Polish, and those two stretches lie
+    apart, so the hole between them says nothing about where green lies
+    against red: green drops first and red climbs centred between Index and
+    Bin 2."""
+    file = ROOT / "tests/data/canvas_placement/f8500517.mmd"
+    graph = prepare_graph(
+        file.read_text(),
+        source_dir=str(file.parent),
+        layout_options={"section_x_gap": section_x_gap},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    drawn = {
+        (r.edge.source, r.edge.target, r.line_id): points
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+    }
+    index, bin_2 = plan.graph.sections["sec1"], plan.graph.sections["sec2"]
+    climb = drawn[("__junction_sec1__exit_right", "sec2__entry_right", "l0")][1][0]
+    drop = drawn[("__junction_sec1__exit_right", "__merge_sec3__entry_left__l1", "l1")][
+        1
+    ][0]
+    assert drop < climb
+    beside_index = climb - (index.bbox_x + index.bbox_w)
+    assert abs(beside_index - (bin_2.bbox_x - climb)) <= SAME_COORD_TOLERANCE
+
+
+@pytest.mark.parametrize(
     ("path", "font_scale", "section"),
     [
         (
@@ -254,6 +378,34 @@ def test_a_gap_widened_for_its_runs_holds_the_title_that_wraps_into_it(
     in_gap = [y for y in above if y > boxes_above]
     assert in_gap
     assert max(in_gap) <= title_top
+
+
+@pytest.mark.parametrize(
+    ("path", "options"),
+    [
+        (
+            "examples/topologies/packed_cell_cellmate_bypass_no_handoff.mmd",
+            {"font_scale": 2.0},
+        ),
+        (
+            "examples/topologies/packed_cell_cellmate_bypass_entry_y.mmd",
+            {"font_scale": 2.0},
+        ),
+        ("tests/fixtures/topologies/novel_transcripts_repro.mmd", {"font_scale": 2.0}),
+        (
+            "tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd",
+            {"x_spacing": 50.0},
+        ),
+    ],
+)
+def test_a_run_in_a_gap_too_short_for_both_margins_keeps_off_the_box_it_passes(
+    path: str, options: dict[str, object]
+) -> None:
+    """A bundle turns into its target's port through a gap narrower than a
+    margin off each side: it stands nearer the box it enters, so the render's
+    record-run clearance guard finds every run the full margin off each box
+    holding neither end of its route."""
+    _drawn(path, **options)
 
 
 def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:

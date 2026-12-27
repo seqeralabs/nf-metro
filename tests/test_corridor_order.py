@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,20 +27,31 @@ from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     CURVE_RADIUS,
+    EDGE_TO_BUNDLE_CLEARANCE,
     OFFSET_STEP,
 )
-from nf_metro.layout.corridor_membership import flat_legs
+from nf_metro.layout.corridor_membership import End, RunLegs, flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
     CorridorOrders,
     LegEnd,
+    SeatBlock,
+    SeatGroup,
+    SeatLane,
     Vote,
     VoteKind,
     _Rule,
     _Seating,
     corridor_seats,
+    group_limits,
+    hug_clearance,
+    join_side,
+    lane_join,
+    side_join,
+    straight_join,
     travel_right,
 )
+from nf_metro.parser.model import PortSide
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -381,3 +393,147 @@ def test_port_mates_turn_back_as_one_bundle(name: str) -> None:
         assert abs(b[1] - a[1]) >= radii[1] + radii[2] - 1e-6
         turns.append(a[0])
     assert abs(turns[0] - turns[1]) == pytest.approx(OFFSET_STEP)
+
+
+def test_a_branch_meeting_its_trunk_head_on_holds_the_lane_it_meets() -> None:
+    """A merge branch climbs to the first turn of its sibling's trunk, where
+    the sibling descends into that turn from across the trunk: it turns onto
+    the trunk as a side join does and holds the lane of the descent it meets.
+    A branch that stops on the trunk's side, or comes into that turn the way
+    the descent does, holds no sibling's lane; one that rides on as the
+    trunk's next run holds that run's."""
+    trunk = [
+        RunLegs("y", ("band", 0), ("gap", 1), ("gap", 1), 1, ()),
+        RunLegs("x", ("gap", 1), ("band", 0), ("gap", 1), 1, ()),
+        RunLegs("y", ("gap", 1), ("gap", 1), ("gap", 2), 1, ()),
+        RunLegs("x", ("gap", 2), ("gap", 1), ("band", 0), -1, ()),
+    ]
+    head_on = RunLegs("x", ("gap", 1), ("band", 1), ("gap", 1), -1, (), stop=True)
+    assert join_side(head_on, [trunk]) == 1
+    assert side_join(head_on, [trunk]) == (0, 2)
+    assert straight_join(head_on, [trunk]) is None
+    assert lane_join(head_on, [trunk]) == (0, 1)
+
+    alongside = replace(head_on, start=("band", -1), sign=1)
+    mid = replace(head_on, lateral=("band", 1))
+    for branch in (alongside, mid):
+        assert side_join(branch, [trunk]) == (0, 2)
+        assert lane_join(branch, [trunk]) is None
+
+    on = replace(head_on, lateral=("gap", 2))
+    assert join_side(on, [trunk]) == 0
+    assert straight_join(on, [trunk]) == lane_join(on, [trunk]) == (0, 3)
+
+
+_FEED_EDGE = 100.0
+_MARGIN = hug_clearance("x", EDGE_TO_BUNDLE_CLEARANCE)
+
+
+def _seat_between_feed_and_target(
+    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, target_edge: float
+) -> float:
+    """Where the seat stands a lane descending between Feed and Target, its
+    route's target, with *cuts* and Target's port on *port_side*."""
+    port = cuts[0][0].removesuffix("@") if cuts else "target__entry_left"
+    edge = ("source__exit_right", port, "l")
+    seating = SimpleNamespace(
+        ends={edge: (End("source", PortSide.RIGHT), End("target", port_side))},
+        cuts=lambda e: cuts,
+        lead_cuts=lambda e: (),
+    )
+    entry = SimpleNamespace(edge=edge, key=SimpleNamespace(axis="x"))
+    sides = _Seating.port_sides(seating, entry)  # type: ignore[arg-type]
+    lane = SeatLane(
+        "l",
+        (),
+        frozenset({("x", ("feed",), ("target",))}),
+        None,
+        0,
+        cuts,
+        own_sides=sides,
+    )
+    boxes = {
+        "feed": (0.0, 0.0, _FEED_EDGE, 200.0),
+        "target": (target_edge, 0.0, target_edge + 200.0, 200.0),
+    }
+    lanes = {(port, "@", "x"): target_edge}
+    group = SeatGroup((SeatBlock((lane,), 1, 0),), ())
+    lows, highs = group_limits(
+        group, boxes, lanes, OFFSET_STEP, EDGE_TO_BUNDLE_CLEARANCE
+    ).inner()
+    assert lows == highs
+    return lows[0]
+
+
+@pytest.mark.parametrize(
+    ("cuts", "port_side", "yields"),
+    [
+        ((("target__entry_left@", -1, CURVE_RADIUS),), PortSide.LEFT, True),
+        ((), PortSide.LEFT, False),
+        ((("target__entry_top@", -1, CURVE_RADIUS),), PortSide.TOP, False),
+    ],
+)
+def test_a_lanes_margin_off_its_own_box_gives_way_only_at_a_port_cut_into_it(
+    cuts: tuple[tuple[str, int, float], ...], port_side: PortSide, yields: bool
+) -> None:
+    """A lane descends between Feed and Target, its route's target, in a gap
+    narrower than a margin off each.  Where its cut at a port on Target's
+    facing edge keeps it a corner's radius off Target, the margin off Target
+    gives way and the lane keeps its whole margin off Feed.  A lane passing
+    Target with no cut into it, or cut at a port on another edge, keeps the
+    same margin off both."""
+    target_edge = _FEED_EDGE + 2 * _MARGIN - OFFSET_STEP
+    seat = _seat_between_feed_and_target(cuts, port_side, target_edge)
+    if yields:
+        assert seat == pytest.approx(_FEED_EDGE + _MARGIN)
+        assert target_edge - seat >= CURVE_RADIUS
+    else:
+        assert seat - _FEED_EDGE == pytest.approx(target_edge - seat)
+
+
+def test_a_lane_giving_way_off_its_own_box_stops_at_the_cuts_runway() -> None:
+    """In a gap too narrow for the whole margin off Feed and the corner's
+    runway into Target's port, the lane moves from the middle of the gap
+    toward Feed's margin only as far as the runway lets it."""
+    target_edge = _FEED_EDGE + _MARGIN + CURVE_RADIUS - 1.0
+    cuts = (("target__entry_left@", -1, CURVE_RADIUS),)
+    seat = _seat_between_feed_and_target(cuts, PortSide.LEFT, target_edge)
+    assert seat == pytest.approx(target_edge - CURVE_RADIUS)
+
+
+def _belong(walled: bool, kept_b: tuple[float, float]) -> bool:
+    """Whether two lanes of different lines, beside each other and leaving
+    one port together, whose usable stretches meet, belong to one block
+    where *b*'s rides leave it *kept_b* and *a*'s leave it (0, 40), *b* on
+    *a*'s travel-right, which lies high."""
+    key = SimpleNamespace(axis="y", travel=SimpleNamespace(sign=1))
+    a = [SimpleNamespace(edge=("s", "t", "l1"), run=1, line="l1", key=key)]
+    b = [SimpleNamespace(edge=("s", "u", "l2"), run=1, line="l2", key=key)]
+    kept = {id(a): (0.0, 40.0), id(b): kept_b}
+    seating = SimpleNamespace(
+        pitch=OFFSET_STEP,
+        clearance=EDGE_TO_BUNDLE_CLEARANCE,
+        share_stretch=lambda x, y, touch: True,
+        ride_cut=lambda lane, span: kept[id(lane)],
+        walled=lambda lane: walled,
+        share_port=lambda x, y, ends=(0, 1): True,
+        crosses_corner=lambda x, y: False,
+        led_out=lambda x, y: False,
+        rests=lambda lane: 0,
+        is_offset=lambda e: False,
+    )
+    return _Seating.belong(seating, a, b, (0.0, 100.0), (50.0, 150.0))  # type: ignore[arg-type]
+
+
+def test_lanes_between_fixed_walls_belong_together_only_with_a_seat_a_pitch_apart() -> (
+    None
+):
+    """Two lanes whose usable stretches meet lie in one block, one pitch
+    apart, unless they stand between walls no widening moves and their rides
+    leave them no seats a pitch apart there.  Where a widening can open the
+    gap, the room their rides leave says nothing."""
+    apart = (40.0 + 2 * OFFSET_STEP, 100.0)
+    a_pitch_on = (40.0 + OFFSET_STEP, 100.0)
+    assert not _belong(True, apart)
+    assert _belong(True, a_pitch_on)
+    assert _belong(False, apart)
