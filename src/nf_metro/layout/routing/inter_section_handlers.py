@@ -878,13 +878,16 @@ def _cellmate_gap_shape(f: _InterFacts) -> CorridorShape:
 
 def _packed_cell_same_row_shape(f: _InterFacts) -> CorridorShape:
     """The first corridor that reaches a packed same-row LEFT entry: the
-    hand-over on a packed sibling's descent, the row-top corridor, else the
-    LEFT-entry family's."""
+    hand-over on a packed sibling's descent where the sibling leaves its
+    source level or descending, the row-top corridor, else the LEFT-entry
+    family's.  A hand-over runs level with its carrier to the gap where they
+    part, so a carrier that climbs from the source offers none."""
     carrier = _packed_cell_handoff_carrier(f)
+    level = None if carrier is None else _handoff_level(carrier)
     plan = (
         None
-        if carrier is None
-        else _packed_cell_handoff_plan(f, carrier, _bypass_level(carrier[0]))
+        if carrier is None or level is CorridorLevel.RISE
+        else _packed_cell_handoff_plan(f, carrier, level)
     )
     if plan is not None and _packed_cell_handoff_is_clear(f, plan):
         return CorridorShape.HANDOFF
@@ -2158,6 +2161,24 @@ def _u_level(f: _InterFacts, _path: CorridorPath) -> CorridorLevel | None:
     return _bypass_level(f)
 
 
+def _handoff_level(carrier: tuple[_InterFacts, Section]) -> CorridorLevel | None:
+    """The level a hand-over leaves its source on: its carrier's, so the
+    two branches of the line share one stroke to the gap where they part."""
+    return _bypass_level(carrier[0])
+
+
+def _packed_cell_same_row_level(
+    f: _InterFacts, path: CorridorPath
+) -> CorridorLevel | None:
+    """A hand-over's level, its carrier's; the family's other shapes take
+    none."""
+    if path.shape is not CorridorShape.HANDOFF:
+        return None
+    carrier = _packed_cell_handoff_carrier(f)
+    assert carrier is not None
+    return _handoff_level(carrier)
+
+
 def _perp_entry_level_chooser(side: PortSide) -> _LevelChooser:
     def choose_level(f: _InterFacts, path: CorridorPath) -> CorridorLevel | None:
         return _perp_entry_level(f, f.tgt, side, path)
@@ -2172,6 +2193,7 @@ _LEVEL_CHOOSERS: Mapping[RouteFamilyId, _LevelChooser] = MappingProxyType(
             _bypass_level(f) if path.shape is CorridorShape.U_BYPASS else None
         ),
         RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS: _u_level,
+        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW: _packed_cell_same_row_level,
         RouteFamilyId.MERGE_TRUNK: _merge_trunk_level,
         RouteFamilyId.MERGE_BRANCH: lambda f, _path: _merge_branch_level(f),
         RouteFamilyId.TOP_ENTRY_L_SHAPE: _perp_entry_level_chooser(PortSide.TOP),
@@ -3126,7 +3148,7 @@ def _bypass_level(
     ):
         return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
-    if vertical_direction(trunk.base_y - f.src.y) is Direction.U:
+    if trunk.base_y < f.src.y - COORD_TOLERANCE:
         return CorridorLevel.RISE
     return None
 

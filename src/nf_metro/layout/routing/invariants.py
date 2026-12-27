@@ -34,6 +34,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from enum import Enum, StrEnum
+from functools import cache
 from typing import Any, Literal, NamedTuple, Protocol
 
 from nf_metro.layout.constants import (
@@ -50,7 +51,7 @@ from nf_metro.layout.constants import (
     Y_SPACING,
     graph_offset_step,
 )
-from nf_metro.layout.corridor_plan import corridor_record_of
+from nf_metro.layout.corridor_plan import CorridorShape, corridor_record_of
 from nf_metro.layout.geometry import (
     Axis,
     AxisFrame,
@@ -3351,18 +3352,117 @@ class PackedCellHandoffDivergence:
         )
 
 
+@dataclass(frozen=True)
+class PackedCellHandoffLeavesLate:
+    """A hand-over that runs on along the shared track past its carrier's
+    turn off it and crosses another line there."""
+
+    line_id: str
+    source: str
+    carrier_target: str
+    hand_over_target: str
+
+    def message(self) -> str:
+        """Human-readable summary suitable for the engine error message."""
+        return (
+            f"packed-cell hand-over leaves late at {self.source}: line "
+            f"{self.line_id!r} runs on toward {self.hand_over_target} across "
+            f"another line past where its carrier turns off toward "
+            f"{self.carrier_target}"
+        )
+
+
+def _parting(
+    a: Sequence[tuple[float, float]], b: Sequence[tuple[float, float]]
+) -> (
+    tuple[tuple[float, float], int, int, int | None, tuple[float, float] | None] | None
+):
+    """Where two polylines from one source part, the screen sign of the
+    first vertical move each makes from there (0 where it makes none), and
+    which of the two (0 or 1) leaves a leg they run on together, ``None``
+    where they part at a point, with where the other turns off that leg.
+    Two legs running on together from the last shared point part where the
+    nearer of the two turns.  Polylines that do not start at one point part
+    at the source: each is read from its own start, and the part is the
+    first one's start.  ``None`` where one runs the whole of the other."""
+    a, b = _turning_points(a), _turning_points(b)
+    if not a or not b:
+        return None
+
+    def opens(tail: Sequence[tuple[float, float]]) -> int:
+        for (_x0, y0), (_x1, y1) in zip(tail, tail[1:]):
+            if abs(y1 - y0) > COORD_TOLERANCE:
+                return 1 if y1 > y0 else -1
+        return 0
+
+    if math.dist(a[0], b[0]) > COORD_TOLERANCE:
+        return a[0], opens(a), opens(b), None, None
+    i = 1
+    while i < min(len(a), len(b)) and math.dist(a[i], b[i]) <= COORD_TOLERANCE:
+        i += 1
+    if i >= min(len(a), len(b)):
+        return None
+    shared = a[i - 1]
+    legs = [(p[0] - shared[0], p[1] - shared[1]) for p in (a[i], b[i])]
+    (ax, ay), (bx, by) = legs
+    reach = max(math.hypot(ax, ay), math.hypot(bx, by))
+    on_together = (
+        ax * bx + ay * by > 0 and abs(ax * by - ay * bx) <= COORD_TOLERANCE * reach
+    )
+    leaver = None
+    part = shared
+    onward = None
+    if on_together:
+        leaver = 0 if math.dist(shared, a[i]) <= math.dist(shared, b[i]) else 1
+        part, onward = (a[i], b[i])[leaver], (a[i], b[i])[1 - leaver]
+    return part, opens([part, *a[i:]]), opens([part, *b[i:]]), leaver, onward
+
+
+def _parts_beside(graph: MetroGraph, part: tuple[float, float], near: Section) -> bool:
+    """Whether *part* lies in the gap beside *near*'s left edge: no other
+    box of *near*'s grid row, or overlapping *near*'s height, stands between
+    it and that edge."""
+    x = part[0]
+    if x >= near.bbox_x - COORD_TOLERANCE:
+        return False
+    top, bottom = near.bbox_y, near.bbox_y + near.bbox_h
+    return not any(
+        section.id != near.id
+        and section.bbox_w > 0
+        and (
+            section.grid_row <= near.grid_row < section.grid_row + section.grid_row_span
+            or (section.bbox_y < bottom and top < section.bbox_y + section.bbox_h)
+        )
+        and section.bbox_x < near.bbox_x
+        and section.bbox_x + section.bbox_w > x + COORD_TOLERANCE
+        for section in graph.sections.values()
+    )
+
+
 def check_packed_cell_same_line_handoff(
     graph: MetroGraph,
     routes: list[RoutedPath],
     offsets: dict[tuple[str, str], float],
-) -> list[PackedCellHandoffDivergence]:
-    """Return packed-cell same-line branches that open in opposite directions.
+) -> list[PackedCellHandoffDivergence | PackedCellHandoffLeavesLate]:
+    """Return packed-cell same-line branches that part in opposite directions
+    before the gap beside the nearer target, and hand-overs that run on
+    across another line past their carrier's turn.
 
     When a source sits left of two horizontally packed sections and feeds both
-    through LEFT entries on one line, the farther branch must follow the nearer
-    branch's opening corridor.  An opposite initial vertical direction creates
-    a whole-row wrap even though both branches can travel together until the
-    nearer target.
+    through LEFT entries on one line, the two branches travel together as far
+    as the gap beside the nearer target and may part there, one up and one
+    down.  Branches that part in opposite directions anywhere short of that
+    gap wrap the whole row although they could travel together.
+
+    The corridor order books the shared track's crossings against the
+    carrier's lane alone, so a hand-over (:attr:`CorridorShape.HANDOFF`)
+    running on past the carrier's turn off that track crosses an unbooked
+    line wherever another line lies between the two turns.  Where the seat
+    relates the two lanes,
+    :func:`~nf_metro.layout.corridor_order.lead_parts` turns the hand-over
+    off first, so there is no run-on.  Where it does not (a hand-over whose
+    jog lies wholly under the row is a point span to the seat), this check
+    is what refuses the crossing; a run-on that crosses nothing passes.
     """
     pack_for_section = {
         section_id: tuple(members)
@@ -3372,7 +3472,7 @@ def check_packed_cell_same_line_handoff(
     }
     grouped: dict[
         tuple[str, str],
-        list[tuple[RoutedPath, Section, tuple[str, ...], bool]],
+        list[tuple[RoutedPath, Section, tuple[str, ...], list[tuple[float, float]]]],
     ] = defaultdict(list)
     for rp in routes:
         if not rp.is_inter_section:
@@ -3393,31 +3493,63 @@ def check_packed_cell_same_line_handoff(
         pack = pack_for_section.get(target_section.id)
         if pack is None:
             continue
-        opening = opening_horizontal_vertical(apply_route_offsets(rp, offsets))
-        if opening is None:
-            continue
-        _start, (_turn_x, turn_y), (_drop_x, drop_y) = opening
         grouped[(rp.edge.source, rp.line_id)].append(
-            (rp, target_section, pack, drop_y > turn_y)
+            (rp, target_section, pack, apply_route_offsets(rp, offsets))
         )
 
-    violations: list[PackedCellHandoffDivergence] = []
+    plan = getattr(graph, "_corridor_plan", None)
+    paths = {} if plan is None else plan.paths
+
+    @cache
+    def drawn() -> tuple[tuple[str, list[tuple[float, float]]], ...]:
+        return tuple((rp.line_id, apply_route_offsets(rp, offsets)) for rp in routes)
+
+    violations: list[PackedCellHandoffDivergence | PackedCellHandoffLeavesLate] = []
     for (source_id, line_id), branches in grouped.items():
-        for i, branch_a in enumerate(branches):
-            rp_a, section_a, pack_a, down_a = branch_a
-            for rp_b, section_b, pack_b, down_b in branches[i + 1 :]:
-                if pack_a != pack_b or section_a.id == section_b.id or down_a == down_b:
+        for i, (rp_a, section_a, pack_a, pts_a) in enumerate(branches):
+            for rp_b, section_b, pack_b, pts_b in branches[i + 1 :]:
+                if pack_a != pack_b or section_a.id == section_b.id:
                     continue
-                if section_a.bbox_x <= section_b.bbox_x:
-                    near_rp, near_section, near_down = rp_a, section_a, down_a
-                    far_rp, far_section, far_down = rp_b, section_b, down_b
-                else:
-                    near_rp, near_section, near_down = rp_b, section_b, down_b
-                    far_rp, far_section, far_down = rp_a, section_a, down_a
+                parting = _parting(pts_a, pts_b)
+                if parting is None:
+                    continue
+                part, opens_a, opens_b, leaver, onward = parting
+                a_near = section_a.bbox_x <= section_b.bbox_x
+                near_rp, near_section, near_opens = (
+                    (rp_a, section_a, opens_a) if a_near else (rp_b, section_b, opens_b)
+                )
+                far_rp, far_section, far_opens = (
+                    (rp_b, section_b, opens_b) if a_near else (rp_a, section_a, opens_a)
+                )
                 if (
                     near_section.bbox_x + near_section.bbox_w
                     > far_section.bbox_x + COORD_TOLERANCE
                 ):
+                    continue
+                far_path = paths.get(
+                    (far_rp.edge.source, far_rp.edge.target, far_rp.line_id)
+                )
+                if (
+                    far_path is not None
+                    and far_path.shape is CorridorShape.HANDOFF
+                    and leaver == (0 if a_near else 1)
+                    and onward is not None
+                    and any(
+                        other_line != line_id
+                        and any(_routes_crossings((part, onward), pts))
+                        for other_line, pts in drawn()
+                    )
+                ):
+                    violations.append(
+                        PackedCellHandoffLeavesLate(
+                            line_id=line_id,
+                            source=source_id,
+                            carrier_target=near_rp.edge.target,
+                            hand_over_target=far_rp.edge.target,
+                        )
+                    )
+                    continue
+                if opens_a * opens_b >= 0 or _parts_beside(graph, part, near_section):
                     continue
                 violations.append(
                     PackedCellHandoffDivergence(
@@ -3425,8 +3557,8 @@ def check_packed_cell_same_line_handoff(
                         source=source_id,
                         near_target=near_rp.edge.target,
                         far_target=far_rp.edge.target,
-                        near_down=near_down,
-                        far_down=far_down,
+                        near_down=near_opens > 0,
+                        far_down=far_opens > 0,
                     )
                 )
     return violations
@@ -8890,6 +9022,7 @@ __all__ = [
     "OpposingEntryConfluenceOrderViolation",
     "PlannedFanLandingRadiusViolation",
     "PackedCellHandoffDivergence",
+    "PackedCellHandoffLeavesLate",
     "PartialBranchGapViolation",
     "PeeloffBundleCrossing",
     "PortCornerOvershoot",

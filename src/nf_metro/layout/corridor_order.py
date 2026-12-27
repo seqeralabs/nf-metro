@@ -166,6 +166,9 @@ class Entry:
     turn: int = 0
     """The screen sign of the run its connection takes after this leg's run,
     0 where that run is its last."""
+    leaves: bool = False
+    """Its run is where its connection leaves a track it shares with
+    another branch of its line (:attr:`RunLegs.leaves`)."""
 
     @property
     def line(self) -> str:
@@ -305,15 +308,29 @@ def _join(last: RunLegs, siblings: Iterable[Sequence[RunLegs]]) -> _Join:
 
 def lead_parts(a: Sequence[RunLegs], b: Sequence[RunLegs], k: int) -> int:
     """The screen side of arm *a*'s run *k* that arm *b*'s lies on, where the
-    two arms share the lead before it and the record states the two runs at
-    two grid places, else 0: the lead splits at the nearer place.  An arm that
+    two arms share the lead before it and the record says how they part
+    there, else 0.
+
+    Runs stated at two grid places part at the nearer place.  An arm that
     turns the way its sibling does and then travels on the way of the lead
     turns with that sibling instead, since a run of its own beside the lead
-    would cross the sibling's."""
+    would cross the sibling's.
+
+    Of two runs turning opposite ways in one gap, one that leaves the shared
+    track there (:attr:`RunLegs.leaves`) lies on the side the lead comes
+    from: the track runs on to the other, so the other's lane alone says
+    which lanes of the gap the track crosses.  The side orders the two lanes
+    only where the seat relates them.  A leaving jog that is a point span is
+    related to nothing; there
+    :func:`~nf_metro.layout.routing.invariants.check_packed_cell_same_line_handoff`
+    refuses a run-on past the other's turn that crosses a line."""
     x, y = (_lateral_rank(arm[k].lateral) for arm in (a, b))
+    lead = a[k - 1].sign
+    if x is not None and x == y and a[k].sign == -b[k].sign:
+        if a[k].leaves != b[k].leaves:
+            return lead if a[k].leaves else -lead
     if x is None or y is None or x == y:
         return 0
-    lead = a[k - 1].sign
     near = a if (y - x) * lead > 0 else b
     onward = k + 1 < len(near) and near[k + 1].sign == lead
     return 0 if onward and a[k].sign == b[k].sign else _cmp(y, x)
@@ -590,6 +607,7 @@ def _run_entries(
                 run_end,
                 detour=detour,
                 turn=runs[i + 1].sign if i + 1 < n else 0,
+                leaves=run.leaves,
             )
             ordinal += 1
 
@@ -861,11 +879,14 @@ class Vote(NamedTuple):
 class _Cast(NamedTuple):
     """One pair of legs stating a vote: the vote as that pair reads it,
     whether the turning run's own leg is of the pair (else a leg running on
-    past the turn reports it), and the pair's place in declaration order."""
+    past the turn reports it), the pair's place in declaration order, and
+    whether the turning run is where its connection leaves a track it shares
+    with another branch of its line (:attr:`Entry.leaves`)."""
 
     vote: Vote
     own: bool
     declared: tuple[int, ...]
+    leaves: bool = False
 
 
 _KINDS = (VoteKind.V1, VoteKind.V1S, VoteKind.V3, VoteKind.V3C, VoteKind.V3M)
@@ -877,12 +898,16 @@ def _stated(casts: Sequence[_Cast]) -> Vote:
     A turn's crossing lies at its corner, so it counts where the turning
     run's own leg runs beside the lane it turns past; a leg running on past
     the turn states it only where no own leg meets that lane.  Of several
-    such pairs the first declared names the co-occurrence and the end.  The
-    rank is the least of the connections making the turn; the turn lies
-    inside the passed lane's run, stands on a placed node, or is free of a
-    crossing, where any of those pairs says so."""
+    such pairs one whose turning run does not leave a shared track names the
+    co-occurrence and the end, the first declared of those: where the seat
+    relates their lanes, a track two branches of one line share runs on to
+    the branch that does not leave it (:func:`lead_parts`), whose pair
+    therefore says whether the track crosses the lane.  The rank is the
+    least of the connections making the turn; the turn lies inside the
+    passed lane's run, stands on a placed node, or is free of a crossing,
+    where any of those pairs says so."""
     near = [c for c in casts if c.own] or casts
-    first = min(near, key=lambda c: c.declared).vote
+    first = min(near, key=lambda c: (c.leaves, c.declared)).vote
     return first._replace(
         rank=min(c.vote.rank for c in casts),
         kind=min((c.vote.kind for c in near), key=_KINDS.index),
@@ -1362,7 +1387,7 @@ class _Rule:
                 not free,
                 frozenset({(of.edge, of.run)}),
             )
-            yield vk, _Cast(vote, of is xe, self._declared(of, ye, xe))
+            yield vk, _Cast(vote, of is xe, self._declared(of, ye, xe), of.leaves)
 
     @staticmethod
     def decide(

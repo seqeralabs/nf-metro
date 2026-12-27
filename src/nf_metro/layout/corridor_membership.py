@@ -1411,6 +1411,9 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): (
             "y#S x>S y>S x<Mv y>S x<T y#T"
         ),
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, _V.OWN_TRACK, _R, _L): (
+            "y_S x<Mv y>S x<T y#T"
+        ),
         (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, _V.OWN_TRACK, _T, _T): "x#S y<S x#T",
         (_F.TOP_ENTRY_L_SHAPE, _C.RISER_LEFT, None, _R, _T): "y#S x<T y<T x#T",
         **{
