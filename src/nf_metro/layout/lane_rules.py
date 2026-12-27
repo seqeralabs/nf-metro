@@ -371,7 +371,8 @@ class LaneRule(Enum):
     placed below the same lines), else, with no side at all, up from the
     lowest fixed lane, that no line it coexists with holds, stepping away
     from a breeze to the first free lane clear of it.  Serves drawing rules 1
-    and 5.  Reads: the fixed lines it lies beside."""
+    and 5.  Reads: the fixed lines it lies beside, or with no side the
+    lowest fixed line."""
 
     RAIL = "rail"
     """A rail section's lanes are its rails, read from the rail owner's

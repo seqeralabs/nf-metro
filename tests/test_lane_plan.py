@@ -36,6 +36,7 @@ from pathlib import Path
 import pytest
 from conftest import PROBE_LAYOUT_ABORTS
 from corpus_sweep import corpus_check, per_map_cache
+from lane_witnesses import read_cycles, witness_failures
 from test_u_turn_corridors import PARTNERED
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -54,10 +55,12 @@ from nf_metro.layout.geometry import (
     perpendicular_port_sides,
 )
 from nf_metro.layout.lane_plan import LANE_PLAN_STAGE, LanePlan
-from nf_metro.layout.lane_rules import LaneRule, LaneWhy
+from nf_metro.layout.lane_rules import CROSSING_RULES, LaneRule, LaneWhy
 from nf_metro.layout.port_order_plan import (
     Approach,
     ApproachKind,
+    OrderRule,
+    PairWhy,
     SideRule,
     _lateral,
     port_travel,
@@ -2891,8 +2894,79 @@ def _every_loop_rides_its_source_lane(path: Path) -> None:
     assert _off_source_lane(graph) == []
 
 
+# ---- every decision names its rule
+
+
+def _every_entry_names_its_rule(path: Path) -> None:
+    """Every lane, offset, crossing and port order the record seals carries
+    the rule that decided it, and the value its reason ends on is the value
+    recorded."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return
+    plan = graph._lane_plan
+    tracks = plan.tracks
+    assert set(tracks.lanes) <= set(tracks.why)
+    assert {key for key in tracks.why if key not in tracks.lanes} <= {
+        (port_id, lid)
+        for port_id in graph.ports
+        if _perpendicular(graph, port_id)
+        for lid in graph.station_lines(port_id)
+    }
+    assert {key: tracks.why[key].final for key in tracks.lanes} == dict(tracks.lanes)
+    assert {
+        port_id: {lid: why.final for lid, why in laid.items()}
+        for port_id, laid in tracks.perpendicular_why.items()
+    } == {port_id: dict(offsets) for port_id, offsets in tracks.perpendicular.items()}
+    for why in [
+        *tracks.why.values(),
+        *(why for laid in tracks.perpendicular_why.values() for why in laid.values()),
+    ]:
+        for decision in why.decisions():
+            assert isinstance(decision.rule, LaneRule)
+            assert all(isinstance(step.rule, LaneRule) for step in decision.then)
+    assert all(crossing.rule in CROSSING_RULES for crossing in tracks.forced)
+    assert dict(tracks.fan_seams) == {
+        key: why.final
+        for key, why in tracks.why.items()
+        if any(d.rule is LaneRule.FAN_SEAM for d in why.decisions())
+    }
+    for order in plan.port_orders:
+        assert isinstance(order.rule, OrderRule)
+        if order.lines is None:
+            assert order.rule is OrderRule.UNDECIDED and not order.pairs
+            continue
+        assert order.rule is not OrderRule.UNDECIDED
+        assert len(order.pairs) == len(order.lines) - 1
+        assert all(isinstance(pair, PairWhy) for pair in order.pairs)
+        if order.rule in (OrderRule.EXIT_LANES, OrderRule.SEAM_LANES):
+            assert len(order.lanes) == len(order.lines)
+
+
+def _no_decision_reads_round_to_itself(path: Path) -> None:
+    """Following the nodes each lane and offset reads never leads back to
+    it: a perpendicular port's offset is decided apart from its lane."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return
+    tracks = graph._lane_plan.tracks
+    assert read_cycles(graph, tracks.why, tracks.perpendicular_why) == []
+
+
+def _every_label_has_its_witness(path: Path) -> None:
+    """Each recorded reason's read supports it, by facts the record and the
+    laid-out graph state apart from the planner (see ``lane_witnesses``)."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return
+    assert witness_failures(graph, graph._lane_plan) == []
+
+
 RECORD_PROPERTIES: list[Callable[[Path], None]] = [
     _every_sealed_record_is_total,
+    _every_entry_names_its_rule,
+    _no_decision_reads_round_to_itself,
+    _every_label_has_its_witness,
     _the_record_matches_its_pinned_digest,
     _the_corridor_stage_leaves_the_record_unchanged,
     _no_two_coexisting_lines_share_a_lane,
@@ -2939,6 +3013,98 @@ def test_every_record_property_holds(path: Path) -> None:
         RECORD_PROPERTIES,
         extras=RECORD_EXTRAS,
     )
+
+
+def _relabelled(plan: LanePlan, swaps: Mapping[tuple[str, str], LaneRule]) -> LanePlan:
+    whys = dict(plan.tracks.why)
+    for key, rule in swaps.items():
+        whys[key] = replace(whys[key], rule=rule)
+    return replace(plan, tracks=replace(plan.tracks, why=whys))
+
+
+def _laid_plan(name: str) -> tuple[MetroGraph, LanePlan]:
+    path = ROOT / "examples" / name
+    graph = _laid_out(path).graph
+    assert graph is not None and graph._lane_plan is not None
+    return graph, graph._lane_plan
+
+
+def test_a_near_miss_label_fails_its_witness() -> None:
+    """Swapping a reason for the rule nearest it is caught at that entry
+    and nowhere else: the witnesses tell apart the rules they check."""
+    graph, plan = _laid_plan("topologies/bottom_entry_two_feeders_own_lanes.mmd")
+    swaps = {
+        ("align", "bam"): (LaneRule.FILL_PAST, LaneRule.RUN_FLOOR),
+        ("align", "dedup"): (LaneRule.RUN_FLOOR, LaneRule.FILL_PAST),
+        ("stats__entry_left", "counts"): (LaneRule.SEAM_PIN, LaneRule.SEAM_FILL),
+        ("pca", "bam"): (LaneRule.BUNDLE_KEEP, LaneRule.PART_KEEP),
+    }
+    assert {key: plan.tracks.why[key].rule for key in swaps} == {
+        key: was for key, (was, _now) in swaps.items()
+    }
+    wrong = _relabelled(plan, {key: now for key, (_was, now) in swaps.items()})
+    assert sorted(witness_failures(graph, wrong)) == sorted(
+        f"{now.name}: {key} reads {plan.tracks.why[key].read}"
+        for key, (_was, now) in swaps.items()
+    )
+
+    graph, plan = _laid_plan("rnaseq_sections.mmd")
+    key = ("genome_align__exit_right", "star_rsem")
+    assert plan.tracks.why[key].rule is LaneRule.PART_KEEP
+    assert witness_failures(graph, _relabelled(plan, {key: LaneRule.BUNDLE_KEEP})) == [
+        f"BUNDLE_KEEP: {key} reads {plan.tracks.why[key].read}"
+    ]
+
+    graph, plan = _laid_plan("topologies/convergence_sink_above.mmd")
+    key = ("s1", "upper")
+    assert plan.tracks.why[key].rule is LaneRule.SEAM_FILL
+    assert witness_failures(graph, _relabelled(plan, {key: LaneRule.SEAM_PIN})) == [
+        f"SEAM_PIN: {key} reads {plan.tracks.why[key].read}"
+    ]
+
+
+def test_a_bundle_pair_and_a_lateral_pair_fail_each_others_witness() -> None:
+    graph, plan = _laid_plan("topologies/bottom_entry_two_feeders_own_lanes.mmd")
+    orders = dict(plan.port_orders.orders)
+    lateral = orders["classify__entry_bottom"]
+    bundle = orders["normalize__entry_bottom"]
+    assert [p.rule for p in lateral.pairs] == [OrderRule.LATERAL]
+    assert [p.rule for p in bundle.pairs] == [OrderRule.BUNDLE]
+    orders[lateral.port_id] = replace(
+        lateral, pairs=(replace(lateral.pairs[0], rule=OrderRule.BUNDLE),)
+    )
+    orders[bundle.port_id] = replace(
+        bundle, pairs=(replace(bundle.pairs[0], rule=OrderRule.LATERAL),)
+    )
+    wrong = replace(plan, port_orders=replace(plan.port_orders, orders=orders))
+    assert witness_failures(graph, plan) == []
+    assert sorted(witness_failures(graph, wrong)) == sorted(
+        f"{now.name}: {order.port_id} {a} {b} reads {order.pairs[0].via}"
+        for order, now in ((lateral, OrderRule.BUNDLE), (bundle, OrderRule.LATERAL))
+        for a, b in [order.lines]
+    )
+
+
+def test_an_offset_keyed_with_its_ports_lane_reads_in_a_circle() -> None:
+    """Were a perpendicular port's offset recorded under its lane's key, a
+    column node reading the port's lane would read the offset that reads the
+    column node: the separate offset record is what keeps the reads
+    acyclic."""
+    graph, plan = _laid_plan("rnaseq_sections.mmd")
+    tracks = plan.tracks
+    assert read_cycles(graph, tracks.why, tracks.perpendicular_why) == []
+    merged = {
+        **tracks.why,
+        **{
+            (port_id, lid): why
+            for port_id, laid in tracks.perpendicular_why.items()
+            for lid, why in laid.items()
+        },
+    }
+    cycles = read_cycles(graph, merged, {})
+    assert {frozenset(c) for c in cycles} >= {
+        frozenset({("qc_report__entry_top", "hisat2"), ("rseqc", "hisat2")})
+    }
 
 
 if __name__ == "__main__":

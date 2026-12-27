@@ -3007,18 +3007,20 @@ class _Tracks:
             return any(lanes[m] == lane and conflict(lid, m) for m in lanes)
 
         step = -1 if side < 0 else 1
+        read: tuple[str, ...] = tuple(mates)
         if side > 0:
             lane = 1 + max(fixed[m] for m in mates)
         elif side < 0:
             lane = min(fixed[m] for m in mates) - 1
             lane -= self._born_below(run, later, fixed, mates)
         else:
-            lane = min(fixed.values())
+            lowest = min(fixed, key=lambda m: (fixed[m], m))
+            lane, read = fixed[lowest], (lowest,)
         start = lane
         while held(lane):
             lane += step
         return LaneWhy(
-            LaneRule.SEAMED_SIDE, mates, start, _then(LaneRule.STEP_CLEAR, start, lane)
+            LaneRule.SEAMED_SIDE, read, start, _then(LaneRule.STEP_CLEAR, start, lane)
         )
 
     def _born_below(

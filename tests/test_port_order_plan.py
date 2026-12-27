@@ -31,7 +31,7 @@ import nf_metro.layout.lane_rules as lane_rules_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
 import nf_metro.layout.trailing_exits as trailing_exits_module
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.port_order_plan import PortOrderPlan
+from nf_metro.layout.port_order_plan import OrderRule, PairWhy, PortOrderPlan
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
     Edge,
@@ -431,6 +431,68 @@ def test_lines_tied_at_an_entry_fall_to_priority() -> None:
     order = _port_orders(_tied_entry()).orders["b_in"]
 
     assert order.lines == ("l2", "l1")
+    assert order.rule is OrderRule.SORT_KEY
+    assert order.pairs == (PairWhy(OrderRule.PRIORITY),)
+
+
+_KEYS = {
+    "a": (0, (0.0, 0.0, 0.0), 0),
+    "b": (1, (0.0, 0.0, 0.0), 0),
+    "c": (1, (1.0, 0.0, 0.0), 0),
+    "d": (1, (1.0, 1.0, 0.0), 0),
+    "e": (1, (1.0, 1.0, 1.0), 0),
+    "f": (1, (1.0, 1.0, 1.0), 1),
+    "g": (1, (1.0, 1.0, 1.0), 1),
+}
+_REFS = {lid: f"src_{lid}" for lid in _KEYS}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "chains", "movers", "want"),
+    [
+        ("a", "b", (), {"b"}, PairWhy(OrderRule.PARTING)),
+        ("b", "a", [("x", ["b", "a"])], (), PairWhy(OrderRule.BUNDLE, ("x",))),
+        (
+            "b",
+            "a",
+            [("x", ["b", "c"]), ("y", ["c", "a"])],
+            (),
+            PairWhy(OrderRule.BUNDLE, ("x", "y")),
+        ),
+        (
+            "a",
+            "b",
+            [("x", ["a", "b"]), ("y", ["b", "a"])],
+            (),
+            PairWhy(OrderRule.CYCLE),
+        ),
+        ("b", "a", (), (), PairWhy(OrderRule.CYCLE)),
+        ("a", "b", (), (), PairWhy(OrderRule.LATERAL, ("src_a", "src_b"))),
+        ("b", "c", (), (), PairWhy(OrderRule.PLACED, ("src_b", "src_c"))),
+        ("c", "d", (), (), PairWhy(OrderRule.JOINS, ("src_c", "src_d"))),
+        ("d", "e", (), (), PairWhy(OrderRule.UPSTREAM_RANK, ("src_d", "src_e"))),
+        ("e", "f", (), (), PairWhy(OrderRule.PRIORITY)),
+        ("f", "g", (), (), PairWhy(OrderRule.LINE_ID)),
+    ],
+    ids=[
+        "parting",
+        "bundle",
+        "bundle-chain",
+        "bundles-both-ways",
+        "against-key",
+        "lateral",
+        "placed",
+        "joins",
+        "upstream-rank",
+        "priority",
+        "line-id",
+    ],
+)
+def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
+    a: str, b: str, chains: object, movers: object, want: PairWhy
+) -> None:
+    label = port_order_plan_module._pair_rule
+    assert label(_KEYS, _REFS, chains, frozenset(movers), a, b) == want
 
 
 def _two_section_loop() -> MetroGraph:
