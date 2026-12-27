@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 from nf_metro.edits import apply_hand_edits
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
-from nf_metro.layout import PhaseInvariantError, compute_layout
+from nf_metro.layout import LAYOUT_REFUSALS, compute_layout
 from nf_metro.layout.title_band import resolve_title_band_bottom
 from nf_metro.options import (
     INVALID,
@@ -453,24 +453,26 @@ def prepare_graph(
       :class:`~nf_metro.layout.PhaseInvariantError` (not a ``ValueError``;
       indicates a problem in the layout engine's own intermediate state
       rather than the input).
-    - The corridor record that closes layout failing to state a
-      connection's legs or seats:
-      :class:`~nf_metro.layout.corridor_membership.RecordError` or
-      :class:`~nf_metro.layout.corridor_order.SeatError` (neither a
-      ``ValueError`` nor an :class:`~nf_metro.NfMetroError`; a defect in
-      the engine, never downgraded under ``graph.permissive``).
+    - A layout plan that cannot decide the map:
+      :class:`~nf_metro.layout.PlanError` (not a ``ValueError``), naming the
+      plan, the rule it cannot meet and the ids the rule is about. The
+      corridor record that closes layout raises its subclasses
+      :class:`~nf_metro.layout.corridor_membership.RecordError` and
+      :class:`~nf_metro.layout.corridor_order.SeatError`.
 
     This function only parses and lays out the graph; it never draws it, so
     it raises no other render-time self-check described in
     :func:`render_string`'s docstring.
 
     When ``graph.permissive`` is set (``%%metro permissive: true`` or
-    ``--permissive``), a :class:`~nf_metro.layout.PhaseInvariantError` raised
-    mid-layout is downgraded to a :class:`UserWarning` instead; the graph is
-    returned carrying whatever coordinates the engine had computed before the
-    failing phase, for a caller-side best-effort render attempt. A real
-    cycle, backward flow, or mixed entry directions raise unconditionally:
-    those leave no geometry to fall back to.
+    ``--permissive``), a :class:`~nf_metro.layout.PhaseInvariantError` or
+    :class:`~nf_metro.layout.PlanError` raised mid-layout is downgraded to a
+    :class:`UserWarning` instead; the graph is returned carrying whatever
+    coordinates the engine had computed before the failing phase, for a
+    caller-side best-effort render attempt, which can itself raise where the
+    drawing needs a decision the layout never reached. A real cycle, backward
+    flow, or mixed entry directions raise unconditionally: those leave no
+    geometry to fall back to.
     """
     graph = _prepare_graph_state(
         text,
@@ -490,7 +492,7 @@ def prepare_graph(
         if graph.permissive:
             try:
                 compute_layout(graph)
-            except PhaseInvariantError as e:
+            except LAYOUT_REFUSALS as e:
                 warnings.warn(
                     f"layout guard downgraded under permissive mode: "
                     f"{type(e).__name__}: {e}",
@@ -552,10 +554,8 @@ def render_string(
       :class:`~nf_metro.layout.routing.corridor_cohort_integration.CorridorCohortCompilationError`,
       :class:`~nf_metro.layout.routing.exit_turns.ExitTurnInvariantError`,
       :class:`~nf_metro.layout.fan_plans.FanRouteInvariantError`,
-      :class:`~nf_metro.layout.corridor_membership.RecordError`,
       :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,
       :class:`~nf_metro.layout.routing.centrelines.SeamError`,
-      :class:`~nf_metro.layout.corridor_order.SeatError`,
       :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
       :class:`~nf_metro.render.svg.TitleBandRunError`),
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
@@ -566,7 +566,10 @@ def render_string(
       otherwise-valid graph, not a problem with the caller's input, so they
       are left uncaught here the same way the CLI leaves them as a raw
       traceback rather than a clean error message - report them as nf-metro
-      bugs rather than handling them as expected input.
+      bugs rather than handling them as expected input. ``ROUTING_ABORTS``
+      also lists :class:`~nf_metro.layout.corridor_membership.RecordError` and
+      :class:`~nf_metro.layout.corridor_order.SeatError`; those are
+      :class:`~nf_metro.layout.PlanError`, raised from either step.
     - The post-layout envelope settlement that runs inside the draw step
       checks its own allocation reasoning against the geometry it left, and a
       violation raises :class:`~nf_metro.layout.PhaseInvariantError` from the

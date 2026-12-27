@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, core
@@ -425,8 +426,13 @@ def test_routing_groups_that_differ_from_the_record_raise(
 ) -> None:
     graph = _validated_group_witness()
     diverge(graph, monkeypatch)
-    with pytest.raises(RuntimeError, match="Stage 6.12 window plan recorded"):
+    with pytest.raises(PlanError) as refused:
         core.route_edges(graph, station_offsets=compute_station_offsets(graph))
+    assert refused.value.rule == "co-row groups"
+    assert graph._co_row_groups
+    assert refused.value.subject == tuple(
+        sorted({name for key in graph._co_row_groups for name in key})
+    )
 
 
 _SOURCE_ROW = 120.0

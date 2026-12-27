@@ -62,10 +62,10 @@ from nf_metro.introspect import (
     to_yaml,
 )
 from nf_metro.layout import (
+    LAYOUT_REFUSALS,
     BackwardFlowError,
     FoldThresholdError,
     MixedEntryDirectionError,
-    PhaseInvariantError,
     compute_layout,
 )
 from nf_metro.layout.constants import (
@@ -132,7 +132,7 @@ _SOURCE_ERRORS = (
     CyclicGraphError,
     BackwardFlowError,
     MixedEntryDirectionError,
-    PhaseInvariantError,
+    *LAYOUT_REFUSALS,
 )
 
 # rich-click's config has no hook for this, so the style goes on Rich's own
@@ -1714,7 +1714,7 @@ def _render_one_unsafe(
         content = rendered.content
         if rendered.edit_report is not None:
             _report_edit_application(rendered.edit_report, error_prefix)
-    except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
+    except (ValueError, FoldThresholdError, *LAYOUT_REFUSALS) as e:
         _clean_error(e, error_prefix)
 
     if validate_geometry:
@@ -2045,7 +2045,7 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
                 BackwardFlowError,
                 FoldThresholdError,
                 MixedEntryDirectionError,
-                PhaseInvariantError,
+                *LAYOUT_REFUSALS,
             ) as e:
                 issues.append(ValidationIssue(ERROR, str(e)))
 
@@ -2208,7 +2208,7 @@ def check_edits_cmd(
             )
             theme_obj = resolve_theme(graph, mode=mode)
             plan = editable_engine_plan(graph, theme_obj)
-        except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
+        except (ValueError, FoldThresholdError, *LAYOUT_REFUSALS) as e:
             _clean_error(e, f"{edits_file}: ")
     checks = check_edits(document, plan, tolerance)
     satisfied = sum(c.satisfied for c in checks)
@@ -2358,7 +2358,7 @@ def serve(
             graph.source_dir = str(input_file.resolve().parent)
             apply_theme_layout(graph, bound_stack(graph, theme))
             compute_layout(graph)
-        except (ValueError, PhaseInvariantError) as e:
+        except (ValueError, *LAYOUT_REFUSALS) as e:
             raise click.ClickException(str(e))
 
         theme_obj = resolve_theme(graph)

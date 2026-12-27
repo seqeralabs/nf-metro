@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import prepare_graph
+from nf_metro.errors import PlanError
 from nf_metro.layout import FoldThresholdError
 from nf_metro.layout.corridor_membership import RecordError
 from nf_metro.layout.corridor_order import SeatError
@@ -92,6 +93,15 @@ def test_a_seat_the_folded_record_cannot_hold_is_the_folds_fault() -> None:
 _RECORD_ABORTS = (SeatError, SeamError, RecordError)
 
 
+def _record_abort(error_type: type[Exception]) -> Exception:
+    named = (
+        {"rule": "planted", "subject": ("planted",)}
+        if issubclass(error_type, PlanError)
+        else {}
+    )
+    return error_type("planted record abort", **named)
+
+
 def _plant_label_probe_abort(monkeypatch, failure: Exception) -> None:
     def abort(*_args, **_kwargs):
         raise failure
@@ -110,7 +120,7 @@ def _plant_render_abort(monkeypatch, failure: Exception) -> None:
 def test_a_record_abort_in_the_layout_probe_is_reframed_only_on_a_folded_grid(
     monkeypatch, error_type
 ) -> None:
-    failure = error_type("planted record abort")
+    failure = _record_abort(error_type)
     _plant_label_probe_abort(monkeypatch, failure)
 
     with pytest.raises(FoldThresholdError) as folded:
@@ -128,7 +138,7 @@ def test_a_record_abort_in_the_render_is_reframed_only_on_a_folded_grid(
 ) -> None:
     folded_graph = _prepare_at("mixed_bundle_column", 1)
     natural_graph = _prepare_at("mixed_bundle_column", None)
-    failure = error_type("planted record abort")
+    failure = _record_abort(error_type)
     _plant_render_abort(monkeypatch, failure)
 
     with pytest.raises(FoldThresholdError) as folded:

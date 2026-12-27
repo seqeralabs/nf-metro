@@ -24,6 +24,7 @@ from itertools import combinations, permutations, product
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 
+from nf_metro.errors import PlanError
 from nf_metro.layout.auto_layout import _topological_section_columns
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
@@ -2071,8 +2072,23 @@ class CorridorSeats:
                     yield block, lane
 
 
-class SeatError(RuntimeError):
+class SeatError(PlanError):
     """The record states a seat no placement can hold."""
+
+    default_plan = "corridor order"
+
+
+class SeatFault(NamedTuple):
+    """One way placed seats break what was decided: the ids it is about and
+    what breaks."""
+
+    subject: tuple[str, ...]
+    text: str
+
+
+def _lines_of(*blocks: SeatBlock) -> tuple[str, ...]:
+    """The lines holding a lane in any of *blocks*, sorted."""
+    return tuple(sorted({lane.line for block in blocks for lane in block.lanes}))
 
 
 def pin_at(node: str, line: str, axis: str, lanes: Mapping[PinLane, float]) -> float:
@@ -2080,7 +2096,11 @@ def pin_at(node: str, line: str, axis: str, lanes: Mapping[PinLane, float]) -> f
     *axis*: its lane there."""
     lane = lanes.get((node, line, axis))
     if lane is None:
-        raise SeatError(f"pin {node} states no {axis} lane for {line}")
+        raise SeatError(
+            f"pin {node} states no {axis} lane for {line}",
+            rule="pin lanes",
+            subject=(node, line),
+        )
     return lane
 
 
@@ -2391,7 +2411,11 @@ def group_limits(
     above: list[list[tuple[int, float]]] = [[] for _ in range(m)]
     for low, high, gap in group.spacings_at(lanes, pitch):
         if low >= high:
-            raise SeatError("a spacing runs against the order of its group")
+            raise SeatError(
+                "a spacing runs against the order of its group",
+                rule="spacings",
+                subject=_lines_of(*group.blocks),
+            )
         below[high].append((low, widths[low] + gap))
         above[low].append((high, widths[low] + gap))
 
@@ -2510,9 +2534,11 @@ def place_group(
     limits = group_limits(group, boxes, lanes, pitch, clearance)
     held = limits.band(*limits.inner())
     if held is None:
+        lines = _lines_of(*group.blocks)
         raise SeatError(
-            f"the group of {sorted({x.line for b in group.blocks for x in b.lanes})}"
-            " cannot keep its margins and its spacings"
+            f"the group of {list(lines)} cannot keep its margins and its spacings",
+            rule="margins",
+            subject=lines,
         )
     hug = hug_clearance(axis, clearance)
     m = len(group.blocks)
@@ -2564,7 +2590,11 @@ def block_side(block: SeatBlock, stretch: Interval) -> int:
     else none (it centres)."""
     lo, hi = stretch
     if math.isinf(lo) and math.isinf(hi):
-        raise SeatError("a block with no pin lies in a strip open on both sides")
+        raise SeatError(
+            "a block with no pin lies in a strip open on both sides",
+            rule="block side",
+            subject=_lines_of(block),
+        )
     if math.isinf(hi):
         return -1
     if math.isinf(lo):
@@ -2592,14 +2622,14 @@ def block_intervals(
 
 def seat_faults(
     seats: CorridorSeats, boxes: Mapping[str, Box], lanes: Mapping[PinLane, float]
-) -> list[str]:
+) -> list[SeatFault]:
     """Where the seats placed against *boxes* break what the stage decided:
     a block whose lanes leave no stretch (they do not belong in one
     block), a block lying against another side than the stage read, two
     blocks whose own seats stand the other way round than the order the
     stage took from them, a lane seated outside its usable stretch, or two
     blocks closer than their spacing."""
-    out: list[str] = []
+    out: list[SeatFault] = []
     for group in seats.groups:
         axis = group_axis(group)
         stretches = block_intervals(group, boxes, lanes)
@@ -2621,35 +2651,47 @@ def seat_faults(
             a, b = own[low], own[high]
             if a is None or b is None or a > b + SAME_COORD_TOLERANCE:
                 out.append(
-                    f"blocks {low} and {high} took their order from their own "
-                    f"seats, which now stand at {a} and {b}"
+                    SeatFault(
+                        _lines_of(group.blocks[low], group.blocks[high]),
+                        f"blocks {low} and {high} took their order from their own "
+                        f"seats, which now stand at {a} and {b}",
+                    )
                 )
         for block, (lo, hi) in zip(group.blocks, stretches, strict=True):
-            names = sorted({lane.line for lane in block.lanes})
+            lines = _lines_of(block)
+            names = list(lines)
             if lo > hi + SAME_COORD_TOLERANCE:
-                out.append(f"block of {names} has no stretch: {(lo, hi)}")
+                out.append(
+                    SeatFault(lines, f"block of {names} has no stretch: {(lo, hi)}")
+                )
             if any(lane.pin is not None for lane in block.lanes):
                 continue
             try:
                 side = block_side(block, (lo, hi))
             except SeatError as ex:
-                out.append(f"block of {names}: {ex}")
+                out.append(SeatFault(lines, f"block of {names}: {ex.message}"))
                 continue
             if side != block.side:
                 out.append(
-                    f"block of {names} lies against side {side}, not {block.side}"
+                    SeatFault(
+                        lines,
+                        f"block of {names} lies against side {side}, not {block.side}",
+                    )
                 )
         try:
             placed = place_group(group, boxes, lanes, seats.pitch, seats.clearance)
         except SeatError as ex:
-            out.append(str(ex))
+            out.append(SeatFault(ex.subject, ex.message))
             continue
         for lane, at in placed:
             lo, hi = lane_interval(lane, boxes, lanes, axis)
             if not lo - SAME_COORD_TOLERANCE <= at <= hi + SAME_COORD_TOLERANCE:
                 out.append(
-                    f"lane of {lane.line} on {sorted(lane.strips)} seats at "
-                    f"{at:.1f}, outside its usable stretch [{lo:.1f}, {hi:.1f}]"
+                    SeatFault(
+                        (lane.line,),
+                        f"lane of {lane.line} on {sorted(lane.strips)} seats at "
+                        f"{at:.1f}, outside its usable stretch [{lo:.1f}, {hi:.1f}]",
+                    )
                 )
         start = {
             id(block): at - block.offset_steps(lane) * seats.pitch
@@ -2662,9 +2704,12 @@ def seat_faults(
             got = start[id(upper)] - start[id(lower)] - lower.width_steps * seats.pitch
             if got < gap - SAME_COORD_TOLERANCE:
                 out.append(
-                    f"blocks of {sorted({x.line for x in lower.lanes})} and "
-                    f"{sorted({x.line for x in upper.lanes})} stand {got:.1f} "
-                    f"apart, under their spacing {gap:.1f}"
+                    SeatFault(
+                        _lines_of(lower, upper),
+                        f"blocks of {list(_lines_of(lower))} and "
+                        f"{list(_lines_of(upper))} stand {got:.1f} "
+                        f"apart, under their spacing {gap:.1f}",
+                    )
                 )
     return out
 
@@ -3241,7 +3286,11 @@ class _Seating:
             return (self.inputs.priority.get(line, 0), line, r)
 
         def cycle(left: AbstractSet[int]) -> None:
-            raise SeatError(f"a channel's key orders cycle over {len(left)} lanes")
+            raise SeatError(
+                f"a channel's key orders cycle over {len(left)} lanes",
+                rule="channel order",
+                subject=tuple(sorted({members_of[r][0].line for r in left})),
+            )
 
         return merge_relations(lanes, succ, lane_key, on_cycle=cycle)
 
@@ -3708,7 +3757,11 @@ class _Seating:
         for comp in comps.values():
 
             def cycle(left: AbstractSet[int]) -> None:
-                raise SeatError(f"blocks of one strip order in a cycle ({len(left)})")
+                raise SeatError(
+                    f"blocks of one strip order in a cycle ({len(left)})",
+                    rule="strip order",
+                    subject=_lines_of(*(blocks[k][1] for k in left)),
+                )
 
             order = merge_relations(
                 sorted(comp),

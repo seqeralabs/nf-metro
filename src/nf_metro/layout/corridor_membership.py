@@ -32,6 +32,7 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, cast
 
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import SECTION_HEADER_PROTRUSION
 from nf_metro.layout.corridor_plan import CorridorLevel, CorridorShape
 from nf_metro.layout.geometry import box_growth_sign, packed_section_visual_order
@@ -878,9 +879,11 @@ def clear_of_boxes(
     return out, signs, frozenset(passing)
 
 
-class RecordError(RuntimeError):
+class RecordError(PlanError):
     """A connection has no run pattern, or its stated runs cannot be drawn
     clear of the sections."""
+
+    default_plan = "corridor membership"
 
 
 def _across(grid: Grid, axis: str, pos: Position, band: int) -> str | None:
@@ -940,7 +943,9 @@ def run_legs(
             ):
                 raise RecordError(
                     f"{e.edge} run {i} is stated through {f}, which spans "
-                    f"both sides of its gap in band {band}"
+                    f"both sides of its gap in band {band}",
+                    rule="run legs",
+                    subject=(*e.edge, f),
                 )
             if isinstance(f, str):
                 leg = Leg(LegKind.BESIDE, (band, band), beside=f)
@@ -1533,7 +1538,9 @@ def _template(e: EdgeInput) -> _P:
             return pattern
     raise RecordError(
         f"{e.edge} has no run pattern: {e.path.family}, shape {e.path.shape}, "
-        f"level {e.path.level}, {e.src.side} to {e.tgt.side}"
+        f"level {e.path.level}, {e.src.side} to {e.tgt.side}",
+        rule="run pattern",
+        subject=e.edge,
     )
 
 
@@ -1705,7 +1712,11 @@ def header_of(boxes: Mapping[str, Box], section_id: str) -> HeaderBox | None:
     """*section_id*'s header box among *boxes*, if they hold one."""
     header = boxes.get(header_box_id(section_id))
     if header is not None and not isinstance(header, HeaderBox):
-        raise RecordError(f"the header box of {section_id} states no side")
+        raise RecordError(
+            f"the header box of {section_id} states no side",
+            rule="header box",
+            subject=(section_id,),
+        )
     return header
 
 

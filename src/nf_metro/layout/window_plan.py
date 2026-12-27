@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.geometry import (
     diagonal_centreline,
@@ -217,9 +218,12 @@ def require_recorded_co_row_groups(
         )
     )
     if differs:
-        raise RuntimeError(
+        raise PlanError(
             f"co-row diagonal groups of {differs} differ from the ones the "
-            "Stage 6.12 window plan recorded"
+            "Stage 6.12 window plan recorded",
+            plan="window",
+            rule="co-row groups",
+            subject=tuple(sorted({name for key in differs for name in key})),
         )
 
 

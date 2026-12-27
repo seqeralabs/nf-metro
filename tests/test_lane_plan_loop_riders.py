@@ -32,6 +32,7 @@ from test_lane_plan import (
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph, render_string
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import perpendicular_port_sides
 from nf_metro.layout.routing.context import _section_lane_frame
@@ -305,26 +306,35 @@ def test_a_leg_where_a_loop_joins_a_straight_stays_on_its_part() -> None:
     assert sec.run_of[LOOP] == "leg"
 
 
+def _assert_refused(
+    refused: pytest.ExceptionInfo[PlanError], rule: str, *subject: str
+) -> None:
+    assert (refused.value.rule, refused.value.subject) == (rule, subject)
+
+
 def test_two_lines_riding_one_lane_of_a_helper_raise() -> None:
     graph = _graph(
         ("a", LOOP, "l0"), ("b", LOOP, "l1"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
     )
     sec, tracks = _section(graph, {"top": ["a", "b", "c"], "low": [LOOP]})
-    with pytest.raises(RuntimeError, match="holds there"):
+    with pytest.raises(PlanError) as refused:
         tracks._seat_riders(sec, "top", lambda node, lid: 1)
+    _assert_refused(refused, "loops", "s", LOOP, "l1", "l0")
 
 
 def test_a_line_whose_sources_hold_two_lanes_raises() -> None:
     graph = _graph(("a", LOOP, "l0"), ("b", LOOP, "l0"), (LOOP, "c", "l0"))
     sec, tracks = _section(graph, {"top": ["a", "b", "c"], "low": [LOOP]})
-    with pytest.raises(RuntimeError, match="on lanes"):
+    with pytest.raises(PlanError) as refused:
         tracks._seat_riders(sec, "top", lambda node, lid: {"a": 0, "b": 1}[node])
+    _assert_refused(refused, "loops", "s", LOOP, "l0", "a", "b")
 
 
 def test_a_line_whose_sources_lie_on_two_runs_raises() -> None:
     graph = _graph(("a", LOOP, "l0"), ("b", LOOP, "l0"), (LOOP, "c", "l0"))
-    with pytest.raises(RuntimeError, match="not from one run"):
+    with pytest.raises(PlanError) as refused:
         _section(graph, {"top": ["a", "c"], "mid": ["b"], "low": [LOOP]})
+    _assert_refused(refused, "loops", "s", LOOP, "l0", "a", "b")
 
 
 def test_a_helper_sharing_its_run_with_a_station_stays_on_it() -> None:
@@ -347,8 +357,9 @@ def test_a_helper_whose_lines_leave_two_other_runs_raises() -> None:
     graph = _graph(
         ("a", LOOP, "l0"), ("b", LOOP, "l1"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
     )
-    with pytest.raises(RuntimeError, match="from runs"):
+    with pytest.raises(PlanError) as refused:
         _section(graph, {"top": ["a", "c"], "mid": ["b"], "low": [LOOP]})
+    _assert_refused(refused, "loops", "s", LOOP, "mid", "top")
 
 
 def test_a_riding_line_stepping_lanes_along_a_level_edge_raises() -> None:
@@ -361,8 +372,9 @@ def test_a_riding_line_stepping_lanes_along_a_level_edge_raises() -> None:
     tracks.lanes[("c", "l0")] = 0
     tracks._seat_riders(sec, "low", lambda node, lid: 0)
     tracks.lanes[("c", "l0")] = 1
-    with pytest.raises(RuntimeError, match="steps"):
+    with pytest.raises(PlanError) as refused:
         tracks._check_rider_steps(sec)
+    _assert_refused(refused, "loops", "s", LOOP, "c", "l0")
     tracks.lanes[("c", "l0")] = 0
     tracks._check_rider_steps(sec)
 
@@ -413,10 +425,11 @@ def test_a_merging_run_takes_one_merge_of_the_loop_and_entry_orders() -> None:
 
 def test_a_loop_and_an_entry_ordering_lines_both_ways_raise() -> None:
     sec, tracks = _led_section({"l1": 0, "l0": 1}, ("l0", "l1"))
-    with pytest.raises(RuntimeError, match="which cycle"):
+    with pytest.raises(PlanError) as refused:
         tracks._loop_led_order(
             sec, sec.runs["mid"], ["l0", "l1", "l2"], {"s__entry_left": ["l0", "l1"]}
         )
+    _assert_refused(refused, "perpendicular exits", "s", "n", "l0", "l1")
 
 
 def test_a_loop_riding_the_run_being_placed_adds_no_order() -> None:
@@ -429,8 +442,11 @@ def test_a_loop_riding_the_run_being_placed_adds_no_order() -> None:
 
 def test_a_loop_riding_a_run_not_yet_placed_raises() -> None:
     sec, tracks = _led_section({}, ("l0", "l2"))
-    with pytest.raises(RuntimeError, match="undecided"):
+    with pytest.raises(PlanError) as refused:
         tracks._loop_led_chains(sec, sec.runs["mid"])
+    _assert_refused(
+        refused, "perpendicular exits", "s", LED, "s__exit_bottom", "n", "l0", "l2"
+    )
 
 
 # ---- corpus witnesses

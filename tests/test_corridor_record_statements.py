@@ -126,5 +126,7 @@ def test_a_builder_drawn_run_stands_on_its_record_seat(
 
     monkeypatch.setattr(svg, "_assert_settled_geometry_is_drawable", off_seat)
     graph = prepare_graph(path.read_text())
-    with pytest.raises(SeatError, match="is drawn off its record seat"):
+    with pytest.raises(SeatError) as refused:
         build_render_plan(graph, resolve_theme(graph))
+    assert refused.value.rule == "seats hold"
+    assert refused.value.subject == tuple(sorted(key))

@@ -11,6 +11,7 @@ import pytest
 import nf_metro.layout.fan_plans as fan_plans
 import nf_metro.layout.lane_plan as lane_plan
 from nf_metro.api import prepare_graph
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     INTER_ROW_EDGE_CLEARANCE,
@@ -3171,5 +3172,7 @@ def test_carriers_disagreeing_on_a_line_along_one_run_fail_closed(
 
     monkeypatch.setattr(lane_plan, "_Tracks", Disagreeing)
     graph = parse_metro_mermaid(CROSSING_BRANCHES.read_text())
-    with pytest.raises(RuntimeError, match="one lane per line"):
+    with pytest.raises(PlanError) as refused:
         compute_layout(graph)
+    assert refused.value.rule == "lanes"
+    assert refused.value.subject == ("child", "child__exit_right", "parent_child")
