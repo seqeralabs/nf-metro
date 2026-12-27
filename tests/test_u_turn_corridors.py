@@ -24,6 +24,7 @@ import nf_metro.layout.port_order_plan as port_order_plan_module
 import nf_metro.layout.routing.centrelines as centrelines_module
 import nf_metro.render.svg as svg
 from nf_metro.api import prepare_graph
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.phases.guards import LayoutInvariantError
 from nf_metro.layout.port_order_plan import (
@@ -615,8 +616,10 @@ def test_a_group_sharing_a_corridor_partners_side_raises() -> None:
             return hop
 
         mp.setattr(builder, "corridor_hop", corridor_hop)
-        with pytest.raises(RuntimeError, match="interleaving legs"):
+        with pytest.raises(PlanError) as refused:
             port_order_plan_module.decide_ports(builder)
+        assert refused.value.rule == "approach"
+        assert {*ranked, *partner} <= set(refused.value.subject)
         assert builder.turn_round_fallbacks == [ranked]
 
 
@@ -635,8 +638,10 @@ def test_two_linked_turn_rounds_on_one_side_raise() -> None:
 
         mp.setattr(builder, "corridor_scope", corridor_scope)
         assert set(builder.turn_rounds()) >= {ranked, partner}
-        with pytest.raises(RuntimeError, match="interleaving legs"):
+        with pytest.raises(PlanError) as refused:
             port_order_plan_module.decide_ports(builder)
+        assert refused.value.rule == "approach"
+        assert {*ranked, *partner} <= set(refused.value.subject)
 
 
 # A bypass U-turn round a section taller than the one before it: recorded

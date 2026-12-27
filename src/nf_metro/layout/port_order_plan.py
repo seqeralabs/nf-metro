@@ -112,6 +112,7 @@ from itertools import combinations, product
 from types import MappingProxyType
 from typing import Any, Literal, TypeVar
 
+from nf_metro.errors import PlanError
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
@@ -1648,13 +1649,16 @@ def _check_linked_sides(
     recorded on one screen side, where their loops cross.
 
     Raises:
-        RuntimeError: two linked U-turns share a screen side.
+        PlanError: two linked U-turns share a screen side.
     """
     for a, b in combinations(hops, 2):
         if _cross(a, approaches[a.key].side, b, approaches[b.key].side):
-            raise RuntimeError(
+            raise PlanError(
                 f"U-turns {a.key} and {b.key} run opposite ways with interleaving "
-                "legs on one side of their band"
+                "legs on one side of their band",
+                plan="port order",
+                rule="approach",
+                subject=(*a.key, *b.key, *sorted(a.lines | b.lines)),
             )
 
 

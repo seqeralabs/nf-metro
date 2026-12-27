@@ -161,10 +161,15 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 
 
 def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
+    from nf_metro.errors import PlanError
     from nf_metro.layout.fan_plans import FanRouteInvariantError
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     return {
+        "tests/data/gate_witnesses/f8403750.mmd": (
+            PlanError,
+            "loop rider '__bypass_s0n3__s0n1'",
+        ),
         "tests/data/hash_seed_determinism/fan_boundary_drift_report.mmd": (
             FanRouteInvariantError,
             "planned fan fan-plan|",
@@ -184,8 +189,9 @@ def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
     }
 
 
-# Maps whose routing aborts at their laid-out geometry: the layout's label probe
-# routes that geometry and raises the render's abort, by type and message start.
+# Maps whose layout aborts, by type and message start: the lane plan cannot
+# decide the map, or the layout's label probe routes the laid-out geometry and
+# raises the render's abort.
 PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
 
 

@@ -25,6 +25,7 @@ from nf_metro.layout import (
     FoldThresholdError,
     MixedEntryDirectionError,
     PhaseInvariantError,
+    PlanError,
     SettledRouteValidationError,
 )
 from nf_metro.layout.phases.guards import LayoutInvariantError
@@ -38,12 +39,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 INVALID = REPO_ROOT / "tests" / "fixtures" / "invalid"
 NEXTFLOW_FLOWCHART = REPO_ROOT / "tests" / "fixtures" / "nextflow"
 
-# PhaseInvariantError/LayoutInvariantError report an engine self-check, not a
-# bad input, so they deliberately don't share ValueError's "invalid input"
-# base -- kept apart from the ValueError-based authoring errors below.
+# PhaseInvariantError/LayoutInvariantError report an engine self-check and
+# PlanError a plan with no layout for a parsed map, not a bad input, so they
+# deliberately don't share ValueError's "invalid input" base -- kept apart from
+# the ValueError-based authoring errors below.
 NOT_VALUE_ERRORS = (
     PhaseInvariantError,
     LayoutInvariantError,
+    PlanError,
     SettledRouteValidationError,
 )
 AUTHORING_ERROR_TYPES = [

@@ -26,6 +26,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Self, TypeVar
 
+from nf_metro.errors import PlanMisuseError
+
 if TYPE_CHECKING:
     from nf_metro.layout.corridor_order import CorridorRecord
     from nf_metro.layout.routing.common import Direction
@@ -128,7 +130,7 @@ class CorridorPlan:
         return self
 
 
-class CorridorPlanNotDecided(RuntimeError):
+class CorridorPlanNotDecided(PlanMisuseError):
     """A corridor path is read before its layout decides it: a defect in the
     stage order, never a routing failure to tolerate."""
 

@@ -72,6 +72,7 @@ from nf_metro.parser.route_topology import (
 )
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_order import SeatFault
     from nf_metro.layout.route_plan import ExitTurnPlanId
     from nf_metro.layout.routing.co_row import CoRowDiagonalGroup
     from nf_metro.layout.routing.convergences import ConvergencePlanExecutionQuery
@@ -577,7 +578,12 @@ def assert_seats_hold(
     travel its record states is checked where each route is seated.  Its
     neighbours are spaced against a builder-drawn leg's seat, so the
     builder's lane must be that seat."""
-    from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
+    from nf_metro.layout.corridor_order import (
+        SeatError,
+        SeatFault,
+        seat_faults,
+        seat_inputs,
+    )
     from nf_metro.layout.routing.centrelines import (
         bundle_routes,
         drawn_on_record,
@@ -601,11 +607,16 @@ def assert_seats_hold(
         crossed = section_crossed(graph, edge, mates[edge.line_id])
         if crossed is not None:
             faults.append(
-                f"{key} is seated through section {crossed}, which holds "
-                "neither of its ends"
+                SeatFault(
+                    key,
+                    f"{key} is seated through section {crossed}, which holds "
+                    "neither of its ends",
+                )
             )
         faults.extend(
-            f"{key} run {i} is shorter than two corners ({stretch:.1f} px)"
+            SeatFault(
+                key, f"{key} run {i} is shorter than two corners ({stretch:.1f} px)"
+            )
             for i, stretch, pinned in short_runs(
                 ctx, key, mates[edge.line_id], mates.values()
             )
@@ -617,17 +628,23 @@ def assert_seats_hold(
             continue
         faults.extend(_builder_seat_faults(ctx, key, route.points))
     if faults:
-        raise SeatError("; ".join(faults))
+        raise SeatError(
+            "; ".join(fault.text for fault in faults),
+            rule="seats hold",
+            subject=tuple(sorted({name for fault in faults for name in fault.subject})),
+        )
 
 
 def _builder_seat_faults(
     ctx: _RoutingCtx, key: _EdgeKey, points: list[tuple[float, float]]
-) -> list[str]:
+) -> list[SeatFault]:
     """A fault for each seated leg of builder-drawn connection *key* whose
     run's lateral *points* hold on no stretch at the leg's seat."""
+    from nf_metro.layout.corridor_order import SeatFault
+
     record = corridor_record_of(ctx.graph)
     assert record is not None and ctx.seats is not None
-    found: list[str] = []
+    found: list[SeatFault] = []
     for i, run in enumerate(record.runs[key]):
         laterals = [
             axis_split(run.axis, a)[0]
@@ -641,8 +658,11 @@ def _builder_seat_faults(
                 abs(lateral - seat) <= COORD_TOLERANCE for lateral in laterals
             ):
                 found.append(
-                    f"{key} run {i} leg {n} is drawn off its record seat "
-                    f"{run.axis}={seat:.1f}"
+                    SeatFault(
+                        key,
+                        f"{key} run {i} leg {n} is drawn off its record seat "
+                        f"{run.axis}={seat:.1f}",
+                    )
                 )
     return found
 

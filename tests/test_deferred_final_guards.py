@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from nf_metro.errors import PlanError
 from nf_metro.layout import engine
 from nf_metro.layout.phases.guards import (
     FoldThresholdError,
@@ -175,7 +176,12 @@ def test_every_self_check_the_render_defines_is_a_routing_abort() -> None:
 def test_deferred_route_guard_invariant_has_layout_boundary(
     monkeypatch, error_type
 ) -> None:
-    failure = error_type("settled route validation failed")
+    named = (
+        {"rule": "planted", "subject": ("planted",)}
+        if issubclass(error_type, PlanError)
+        else {}
+    )
+    failure = error_type("settled route validation failed", **named)
 
     def reject(*_args, **_kwargs) -> None:
         raise failure

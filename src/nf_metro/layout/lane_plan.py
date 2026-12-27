@@ -268,6 +268,7 @@ from itertools import combinations
 from types import MappingProxyType
 from typing import NamedTuple, Self, TypeVar
 
+from nf_metro.errors import PlanError, PlanMisuseError
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
@@ -1814,13 +1815,19 @@ class _Tracks:
                     continue
                 for key in keys:
                     if len({run_of[s] for s in key.sources}) != 1:
-                        raise RuntimeError(
+                        raise PlanError(
                             f"bypass helper {node!r} of {section_id!r} takes "
-                            f"{key.line!r} from {list(key.sources)}, not from one run"
+                            f"{key.line!r} from {list(key.sources)}, not from one run",
+                            plan="lane",
+                            rule="loops",
+                            subject=(section_id, node, key.line, *key.sources),
                         )
-                raise RuntimeError(
+                raise PlanError(
                     f"loop rider {node!r} of {section_id!r} carries loops "
-                    f"from runs {source_runs}"
+                    f"from runs {source_runs}",
+                    plan="lane",
+                    rule="loops",
+                    subject=(section_id, node, *source_runs),
                 )
             seated = riders.setdefault(source_runs[0], [])
             for key in keys:
@@ -2152,10 +2159,13 @@ class _Tracks:
                 if slot is None:
                     continue
                 if fixed.setdefault(lid, slot) != slot:
-                    raise RuntimeError(
+                    raise PlanError(
                         f"fan carriers on run {key!r} of {sec.id!r} give "
                         f"{lid!r} slots {fixed[lid]} and {slot}; a run holds "
-                        "one lane per line"
+                        "one lane per line",
+                        plan="lane",
+                        rule="lanes",
+                        subject=(sec.id, key, lid),
                     )
         pins = self._part_pins(run, fixed)
         for lid, lane in pins.items():
@@ -2231,10 +2241,17 @@ class _Tracks:
             return order
 
         def cycle(_left: AbstractSet[str]) -> None:
-            raise RuntimeError(
+            raise PlanError(
                 f"run of {led[0]!r} in {sec.id!r} takes orders {chains} from its "
                 "entries and the loops beside it into a perpendicular exit, "
-                "which cycle"
+                "which cycle",
+                plan="lane",
+                rule="perpendicular exits",
+                subject=(
+                    sec.id,
+                    led[0],
+                    *sorted({lid for chain in chains for lid in chain}),
+                ),
             )
 
         return _merge_chains(order, chains, cycle)
@@ -2270,9 +2287,12 @@ class _Tracks:
                     if len(shared) < 2 or sec.run_of[loop] == sec.run_of[n]:
                         continue
                     if any((loop, lid) not in self.lanes for lid in shared):
-                        raise RuntimeError(
+                        raise PlanError(
                             f"loop {loop!r} into {port_id!r} is undecided when "
-                            f"the run of {n!r} orders {shared}"
+                            f"the run of {n!r} orders {shared}",
+                            plan="lane",
+                            rule="perpendicular exits",
+                            subject=(sec.id, loop, port_id, n, *shared),
                         )
                     chains.append(
                         (n, sorted(shared, key=lambda lid: self.lanes[(loop, lid)]))
@@ -2287,9 +2307,12 @@ class _Tracks:
         for node, lid, sources in sec.riders.get(key, ()):
             held = sorted({lane_at(source, lid) for source in sources})
             if len(held) != 1:
-                raise RuntimeError(
+                raise PlanError(
                     f"loop rider {node!r} of {sec.id!r} takes {lid!r} from "
-                    f"{list(sources)} on lanes {held}"
+                    f"{list(sources)} on lanes {held}",
+                    plan="lane",
+                    rule="loops",
+                    subject=(sec.id, node, lid, *sources),
                 )
             lane = held[0]
             taken = [
@@ -2298,9 +2321,12 @@ class _Tracks:
                 if m != lid and self.lanes.get((node, m)) == lane
             ]
             if taken:
-                raise RuntimeError(
+                raise PlanError(
                     f"loop rider {node!r} of {sec.id!r} rides {lid!r} on "
-                    f"lane {lane} of {sources[0]!r}, which {taken[0]!r} holds there"
+                    f"lane {lane} of {sources[0]!r}, which {taken[0]!r} holds there",
+                    plan="lane",
+                    rule="loops",
+                    subject=(sec.id, node, lid, taken[0]),
                 )
             self.lanes[(node, lid)] = lane
 
@@ -2322,10 +2348,13 @@ class _Tracks:
                     ):
                         continue
                     if self.lanes[(m, lid)] != lane:
-                        raise RuntimeError(
+                        raise PlanError(
                             f"loop rider {node!r} of {sec.id!r} rides {lid!r} "
                             f"on lane {lane} level into {m!r}, which steps it to "
-                            f"lane {self.lanes[(m, lid)]}"
+                            f"lane {self.lanes[(m, lid)]}",
+                            plan="lane",
+                            rule="loops",
+                            subject=(sec.id, node, m, lid),
                         )
 
     def _close_up(
@@ -3681,7 +3710,7 @@ LANE_PLAN_STAGE = "6.12"
 """The section-layout stage at whose close each layout decides its record."""
 
 
-class LanePlanNotSealed(RuntimeError):
+class LanePlanNotSealed(PlanMisuseError):
     """The lane plan is read before its layout decides it."""
 
 
@@ -3713,7 +3742,7 @@ def seal_lane_plan(graph: MetroGraph, decided: LanePlan | None) -> None:
     """Seal *decided* as the layout's record: at the close of
     :data:`LANE_PLAN_STAGE`, or once a sectionless layout is placed."""
     if graph.sections and graph._stages_completed[-1:] != [LANE_PLAN_STAGE]:
-        raise RuntimeError(
+        raise PlanMisuseError(
             f"the lane plan is decided at the close of stage {LANE_PLAN_STAGE}, "
             f"not after {graph._stages_completed[-1:]}"
         )
@@ -3910,8 +3939,11 @@ def planned_offsets(
         for lid in graph.station_lines(node):
             lanes = held.get((node, lid))
             if lanes is None:
-                raise RuntimeError(
-                    f"the lane plan holds no lane for {lid!r} at {node!r}"
+                raise PlanError(
+                    f"the lane plan holds no lane for {lid!r} at {node!r}",
+                    plan="lane",
+                    rule="readers",
+                    subject=(node, lid),
                 )
             out[(node, lid)] = lanes * step
     return out
