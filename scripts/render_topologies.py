@@ -25,10 +25,10 @@ from nf_metro.api import (  # noqa: E402
     resolve_theme,
 )
 from nf_metro.layout import (  # noqa: E402
+    LAYOUT_REFUSALS,
     BackwardFlowError,
     FoldThresholdError,
     MixedEntryDirectionError,
-    PhaseInvariantError,
 )
 from nf_metro.parser import CyclicGraphError  # noqa: E402
 from nf_metro.render.raster import svg_to_png  # noqa: E402
@@ -42,7 +42,7 @@ _LAYOUT_ERRORS = (
     CyclicGraphError,
     FoldThresholdError,
     MixedEntryDirectionError,
-    PhaseInvariantError,
+    *LAYOUT_REFUSALS,
 )
 
 

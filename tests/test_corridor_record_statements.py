@@ -130,3 +130,4 @@ def test_a_builder_drawn_run_stands_on_its_record_seat(
         build_render_plan(graph, resolve_theme(graph))
     assert refused.value.rule == "seats hold"
     assert refused.value.subject == tuple(sorted(key))
+    assert "is drawn off its record seat" in refused.value.message
