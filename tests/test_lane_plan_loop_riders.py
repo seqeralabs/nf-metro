@@ -35,6 +35,7 @@ from nf_metro.api import prepare_graph, render_string
 from nf_metro.errors import PlanError
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import perpendicular_port_sides
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.routing.context import _section_lane_frame
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Station, is_bypass_v
 
@@ -190,7 +191,7 @@ def _planner(graph: MetroGraph) -> lane_plan_module._Tracks:
     """A planner over *graph* with no perpendicular port."""
     tracks = lane_plan_module._Tracks.__new__(lane_plan_module._Tracks)
     tracks.graph = graph
-    tracks.lanes = {}
+    tracks.lanes = lane_plan_module._Book()
     tracks.perpendicular = lambda port_id: False  # type: ignore[method-assign]
     return tracks
 
@@ -246,6 +247,10 @@ def _section(
 LOOP = "__bypass_b__a"
 
 
+def _fill(lane: int) -> LaneWhy:
+    return LaneWhy(LaneRule.RUN_FLOOR, (), lane)
+
+
 def test_a_loop_takes_its_sources_lanes_on_their_run() -> None:
     graph = _graph(
         ("a", LOOP, "l0"), ("a", LOOP, "l1"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
@@ -255,6 +260,7 @@ def test_a_loop_takes_its_sources_lanes_on_their_run() -> None:
     assert sec.run_of[LOOP] == "top"
     tracks._seat_riders(sec, "top", lambda node, lid: {"l0": 2, "l1": 3}[lid])
     assert tracks.lanes == {(LOOP, "l0"): 2, (LOOP, "l1"): 3}
+    assert tracks.lanes.why((LOOP, "l0")) == LaneWhy(LaneRule.LOOP_RIDER, ("a",), 2)
 
 
 def test_a_loop_only_flow_exit_rides_with_its_loop() -> None:
@@ -369,13 +375,13 @@ def test_a_riding_line_stepping_lanes_along_a_level_edge_raises() -> None:
         {"top": ["a"], "leg": [LOOP], "low": ["c"]},
         level={"a": 0.0, LOOP: 1.0, "c": 1.0},
     )
-    tracks.lanes[("c", "l0")] = 0
+    tracks.lanes.put(("c", "l0"), _fill(0))
     tracks._seat_riders(sec, "low", lambda node, lid: 0)
-    tracks.lanes[("c", "l0")] = 1
+    tracks.lanes.put(("c", "l0"), _fill(1))
     with pytest.raises(PlanError) as refused:
         tracks._check_rider_steps(sec)
     _assert_refused(refused, "loops", "s", LOOP, "c", "l0")
-    tracks.lanes[("c", "l0")] = 0
+    tracks.lanes.put(("c", "l0"), _fill(0))
     tracks._check_rider_steps(sec)
 
 
@@ -409,7 +415,7 @@ def _led_section(
     runs = {"low": [LED], "mid": mid} | ({} if source_on_mid else {"top": ["a"]})
     sec, _ = _section(graph, runs, tracks)
     for lid, lane in loop_lanes.items():
-        tracks.lanes[(LED, lid)] = lane
+        tracks.lanes.put((LED, lid), _fill(lane))
     return sec, tracks
 
 

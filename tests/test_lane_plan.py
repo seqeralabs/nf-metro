@@ -54,6 +54,7 @@ from nf_metro.layout.geometry import (
     perpendicular_port_sides,
 )
 from nf_metro.layout.lane_plan import LANE_PLAN_STAGE, LanePlan
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.port_order_plan import (
     Approach,
     ApproachKind,
@@ -249,8 +250,23 @@ def _perpendicular_seams(
     offsets are the ones the seam asks for."""
     return {
         port_id: offsets
-        for port_id, offsets in planner.perpendicular_seams().items()
-        if plan.tracks.perpendicular.get(port_id) == offsets
+        for port_id, seamed in planner.perpendicular_seams().items()
+        if plan.tracks.perpendicular.get(port_id)
+        == (offsets := {lid: s.offset for lid, s in seamed.items()})
+    }
+
+
+def recorded_seam_pins(plan: LanePlan | None) -> dict[tuple[str, str], str]:
+    """Each ``(entry, line)`` a straight seam pins in *plan*, with the exit
+    across the seam: the seam pin set its lane, agreed with the rule that
+    did, or was dropped for it."""
+    if plan is None:
+        return {}
+    return {
+        (node, lid): decision.read[0]
+        for (node, lid), why in plan.tracks.why.items()
+        for decision in why.decisions()
+        if decision.rule is LaneRule.SEAM_PIN and decision.read[1] == node
     }
 
 
@@ -331,7 +347,7 @@ def _every_sealed_record_is_total(path: Path) -> None:
         assert not _perpendicular(graph, entry_id) and graph.ports[entry_id].is_entry
         assert sorted(lanes) == graph.station_lines(entry_id)
         assert len(set(lanes.values())) == len(lanes)
-    for (entry_id, lid), exit_id in planner.seam_sources.items():
+    for (entry_id, lid), exit_id in recorded_seam_pins(plan).items():
         assert lid in planner.seam_lanes[entry_id]
         assert lid in graph.station_lines(exit_id)
         assert not graph.ports[exit_id].is_entry
@@ -509,31 +525,36 @@ def test_opposite_bundles_into_an_entry_are_a_forced_crossing(
     )
 
 
+def _pinned(**pins: int) -> lane_plan_module._Book[str]:
+    book: lane_plan_module._Book[str] = lane_plan_module._Book()
+    for lid, lane in pins.items():
+        book.put(lid, LaneWhy(LaneRule.SEAM_PIN, ("x", "e"), lane))
+    return book
+
+
 def test_a_free_line_between_adjacent_pins_keeps_its_bundle() -> None:
     """A free line ordered between two pins with no lane free between them
-    passes the pin it shares no bundle with."""
+    passes the pin it shares no bundle with, and names the pin it would have
+    passed."""
     fill = lane_plan_module._fill_round_pins
-    assert fill(["a", "f", "b"], {"a": 0, "b": 1}, [["f", "b"]]) == {
-        "a": 0,
-        "b": 1,
-        "f": -1,
-    }
-    assert fill(["a", "f", "b"], {"a": 0, "b": 1}, [["a", "f"]]) == {
-        "a": 0,
-        "b": 1,
-        "f": 2,
-    }
-    assert fill(["a", "c", "f", "b"], {"a": 0, "c": 2, "b": 3}, [["a", "f", "b"]]) == {
-        "a": 0,
-        "c": 2,
-        "b": 3,
-        "f": 1,
-    }
-    assert fill(["a", "f", "b"], {"a": 0, "b": 1}, [["a", "f"], ["f", "b"]]) == {
+    below = fill(["a", "f", "b"], _pinned(a=0, b=1), [["f", "b"]])
+    assert below == {"a": 0, "b": 1, "f": -1}
+    assert below.why("f") == LaneWhy(LaneRule.SEAM_FILL, ("a", "b"), -1)
+    assert below.why("b").rule is LaneRule.SEAM_PIN
+    past = fill(["a", "f", "b"], _pinned(a=0, b=1), [["a", "f"]])
+    assert past == {"a": 0, "b": 1, "f": 2}
+    assert past.why("f") == LaneWhy(LaneRule.SEAM_FILL, ("a",), 2)
+    between = fill(["a", "c", "f", "b"], _pinned(a=0, c=2, b=3), [["a", "f", "b"]])
+    assert between == {"a": 0, "c": 2, "b": 3, "f": 1}
+    assert between.why("f") == LaneWhy(LaneRule.SEAM_FILL, ("c", "b"), 1)
+    assert fill(["a", "f", "b"], _pinned(a=0, b=1), [["a", "f"], ["f", "b"]]) == {
         "a": 0,
         "b": 1,
         "f": 2,
     }
+    first = fill(["f", "g", "a"], _pinned(a=0))
+    assert first.why("f") == LaneWhy(LaneRule.SEAM_FILL, ("a",), -2)
+    assert first.why("g") == LaneWhy(LaneRule.SEAM_FILL, ("a",), -1)
 
 
 def test_an_undecided_seam_entry_fills_in_declaration_order() -> None:
@@ -1438,7 +1459,7 @@ def _lateral_orders(found: set[str]) -> Iterator[None]:
 
     def plan_port(self, port_id, port):  # type: ignore[no-untyped-def]
         ranked.append(None)
-        order = real_plan_port(self, port_id, port)
+        order, label = real_plan_port(self, port_id, port)
         ranks = ranked.pop()
         if (
             ranks is not None
@@ -1446,7 +1467,7 @@ def _lateral_orders(found: set[str]) -> Iterator[None]:
             and order.lines == tuple(sorted(ranks, key=ranks.__getitem__))
         ):
             found.add(port_id)
-        return order
+        return order, label
 
     def tolerance_ranks(values):  # type: ignore[no-untyped-def]
         ranks = real_ranks(values)
@@ -1610,7 +1631,7 @@ def test_a_turned_placement_plans_the_turned_record(path: Path, turn: _Turn) -> 
     if keeps_frames and (path.stem, turn.name) not in LANE_TURN_EXCEPTIONS:
         assert image.tracks.lanes == reference.tracks.lanes
         assert image_planner.seam_lanes == ref_planner.seam_lanes
-        assert image_planner.seam_sources == ref_planner.seam_sources
+        assert image.tracks.why == reference.tracks.why
         assert _perpendicular_seams(image_planner, image) == {
             port_id: {lid: flip * v for lid, v in offsets.items()}
             for port_id, offsets in _perpendicular_seams(ref_planner, reference).items()
@@ -2208,13 +2229,13 @@ BORN_AND_SEAM_SPIES = [
     (_TRACKS, "_born_lane", "born fill", lambda _v, *_a: True),
     (_TRACKS, "_breezes", "breeze", lambda v, *_a: v),
     (_TRACKS, "perpendicular_seams", "perpendicular seam", lambda v, *_a: bool(v)),
-    (_TRACKS, "_carry", "perpendicular carry", lambda v, *_a: len(v) > 1),
-    (_TRACKS, "_turn_merge", "turn merge", lambda v, *_a: len(v) > 1),
+    (_TRACKS, "_carry", "perpendicular carry", lambda v, *_a: len(v.lanes) > 1),
+    (_TRACKS, "_turn_merge", "turn merge", lambda v, *_a: len(v.lanes) > 1),
     (
         port_order_plan_module.PortOrderBuilder,
         "_depart",
         "bypass parts outermost",
-        lambda v, _b, _e, ordered, *_a: v != ordered,
+        lambda v, _b, _e, ordered, *_a: v[0] != ordered,
     ),
 ]
 
@@ -2374,9 +2395,10 @@ def test_a_multi_consumer_perpendicular_entry_keeps_each_turn_over_its_order() -
     across_ports = tracks._perpendicular_offsets(
         {**plan.port_orders.orders, entry_id: reversed_order}
     )
+    offsets = {lid: why.final for lid, why in across_ports[entry_id].items()}
     for chain in chains:
-        assert keeps(merged, chain)
-        assert keeps(across_ports[entry_id], chain)
+        assert keeps(merged.lanes, chain)
+        assert keeps(offsets, chain)
 
 
 def _parting_side(graph: MetroGraph, entry_id: str, line_id: str) -> int | None:

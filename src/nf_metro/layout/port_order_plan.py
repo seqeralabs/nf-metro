@@ -65,52 +65,26 @@ passes on the exit section's lane-fan side.  The exit's own record of the run,
 which the track plan reads to lay the exit's lanes, states that lane-fan side.
 Every such run has a record, on the entry's band or not.
 
-**Entry order**, as a sort key with the earlier field deciding:
-
-1. *lateral* - the line's reference source across the port's travel: its grid
-   lateral, or for a same-band source its approach (a bypass a quarter lane
-   out on its side, a U-turn three quarters out, nearer sources inner).  A line
-   fed from several sources rides the one most of the port's other lines come
-   from.  A perpendicular entry whose off-band sources all lie level with or
-   ahead of it is reached round its own side: within each side the nearer
-   source joins the channel later and lands outermost.
-2. *refined* - between lines tied on lateral: the source's placed lateral, then
-   the side the source joins the shared approach from (the one further along
-   the travel joins later on its own side; concentric U-turn loops put the
-   nearer source inner), then the line's rank in the source exit's order.
-3. *priority* - line declaration order.
-
-Every feeding exit's bundle keeps its order across the seam: the entry order is
-the merge of those orders, the key above deciding only between lines no bundle
-orders.
-
-**Exit order**: the exit's lines in the lanes its section's track plan gives
-them at the port, read across the exit's travel.  The builder asks the track
-plan for them (:data:`ExitOrder`); the track plan in turn reads its section's
-entry orders from the builder, so sections are decided upstream first.
-
-**Seam pins**: an entry some of whose lines cross a straight seam takes the
-order of the lanes the track plan keeps them on there, the entry's other
-lines filled round them in the order above (:data:`SeamOrder`).
-
-A port whose order needs an input the plan cannot supply (a reference node for
-one of an entry's lines, the grid cells either side of an entry's seam, a
-decided order for a reference port it inherits from, or an exit's lanes,
-including either round a section cycle) is undecided and names that input; it
-never takes a value a later phase wrote.
+**Port orders.**  An entry's order is its lines sorted by a key, the earlier
+field deciding, merged with the orders of the bundles feeding it; an exit's
+order is read from its section's track plan (:data:`ExitOrder`), which in turn
+reads its section's entry orders from the builder, so sections are decided
+upstream first.  Every rule that decides an order, or an adjacent pair of it,
+is a member of :class:`OrderRule`, stated once in its docstring, and every
+:class:`PortOrder` names them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
 from heapq import heapify, heappop, heappush
 from itertools import combinations, product
 from types import MappingProxyType
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, NamedTuple, TypeVar
 
 from nf_metro.errors import PlanError
 from nf_metro.layout.constants import (
@@ -271,6 +245,104 @@ class _CorridorHop:
         return self.right if side == 1 else self.left
 
 
+class OrderRule(Enum):
+    """Which rule decided a port's order, or one adjacent pair of it."""
+
+    SORT_KEY = "sort-key"
+    """An entry's lines sort by a key, the earlier field deciding: *lateral*
+    (:attr:`LATERAL`), then *refined* (:attr:`PLACED`, :attr:`JOINS`,
+    :attr:`UPSTREAM_RANK`) between lines tied on lateral, then *priority*
+    (:attr:`PRIORITY`), then line id (:attr:`LINE_ID`); the merge of its
+    feeding bundles (:attr:`BUNDLE`) and a parting (:attr:`PARTING`) override
+    the key."""
+
+    LATERAL = "lateral"
+    """The line's reference source across the port's travel: its grid
+    lateral, or for a same-band source its approach (a bypass a quarter lane
+    out on its side, a U-turn three quarters out, nearer sources inner).  A
+    line fed from several sources rides the one most of the port's other
+    lines come from.  A perpendicular entry whose off-band sources all lie
+    level with or ahead of it is reached round its own side: within each side
+    the nearer source joins the channel later and lands outermost.  Reads:
+    the two lines' reference sources."""
+
+    PLACED = "placed"
+    """Between lines tied on lateral, the reference source's placed lateral.
+    Reads: the two lines' reference sources."""
+
+    JOINS = "joins"
+    """Between lines tied on lateral and placed lateral, the side the source
+    joins the shared approach from: the one further along the travel joins
+    later on its own side; concentric U-turn loops put the nearer source
+    inner.  Reads: the two lines' reference sources."""
+
+    UPSTREAM_RANK = "upstream-rank"
+    """Between lines tied on lateral, placed lateral and joining side, the
+    line's rank in the source exit's order.  Reads: the two lines' reference
+    sources."""
+
+    PRIORITY = "priority"
+    """Between lines tied on every source field, line declaration order."""
+
+    LINE_ID = "line-id"
+    """Between lines tied on every other field, or on one lane, the line
+    id."""
+
+    BUNDLE = "bundle"
+    """Every feeding exit's bundle keeps its order across the seam: the entry
+    order is the merge of those orders, the key deciding only between lines
+    no bundle orders.  Reads: the feeding exits whose orders put the pair in
+    order."""
+
+    CYCLE = "cycle"
+    """Where feeding bundles order a pair both ways, or the merge of their
+    orders sticks on a cycle, the key breaks it and the pair lies as the key
+    puts it, against a bundle.  That is a crossing the plan does not record:
+    a gap against drawing rule 2, not intended behaviour."""
+
+    PARTING = "parting"
+    """A flow-side entry's line that parts at the entry for one side, and
+    arrives there by a same-band bypass on that side in no feeding bundle of
+    the entry's lines, lies outermost on that side, nearer consumers inside,
+    where the entry's other lines include some running on level."""
+
+    EXIT_LANES = "exit-lanes"
+    """An exit's order is its lines in the lanes its section's track plan
+    gives them at the port, read across the exit's travel."""
+
+    SEAM_LANES = "seam-lanes"
+    """An entry some of whose lines cross a straight seam takes the order of
+    the lanes the track plan keeps them on there, the entry's other lines
+    filled round them in the order :attr:`SORT_KEY` gives (:data:`SeamOrder`).
+    A pair it decides holds a pinned or slotted line, or lies against that
+    order."""
+
+    UNDECIDED = "undecided"
+    """A port whose order needs an input the plan cannot supply (a reference
+    node for one of an entry's lines, the grid cells either side of an
+    entry's seam, a decided order for a reference port it inherits from, or
+    an exit's lanes, including either round a section cycle) is undecided and
+    names that input; it never takes a value a later phase wrote."""
+
+
+@dataclass(frozen=True, slots=True)
+class PairWhy:
+    """The rule that put one adjacent pair of a port's order in order, and
+    the ids it read."""
+
+    rule: OrderRule
+    via: tuple[str, ...] = ()
+
+
+class SeamLanes(NamedTuple):
+    """An entry's lines in the lanes its straight seams pin, travel-left to
+    travel-right, those lanes, and the lines a pin or a carrier slot fixes."""
+
+    lines: tuple[str, ...]
+    lanes: tuple[int, ...]
+    fixed: frozenset[str]
+
+
 @dataclass(frozen=True, slots=True)
 class PortOrder:
     """One port's planned line order, or the input an undecided order lacks."""
@@ -281,6 +353,12 @@ class PortOrder:
     """Travel-left to travel-right; ``None`` when undecided."""
     missing: str | None = None
     """The input an undecided order lacks; ``None`` when decided."""
+    rule: OrderRule = field(kw_only=True, compare=False)
+    """The rule the order as a whole follows."""
+    pairs: tuple[PairWhy, ...] = field(default=(), kw_only=True, compare=False)
+    """Per adjacent pair of :attr:`lines`, the rule that ordered it."""
+    lanes: tuple[int, ...] = field(default=(), kw_only=True, compare=False)
+    """Per line of an order read from lanes, the lane it was read on."""
 
     @property
     def decided(self) -> bool:
@@ -539,14 +617,17 @@ def merge_relations(
     return out
 
 
-ExitOrder = Callable[[str], "tuple[str, ...] | None"]
-"""An exit's lines in its section's planned lanes, travel-left to travel-right;
-``None`` when the section's lanes are undecided."""
+ExitOrder = Callable[[str], "tuple[tuple[str, ...], tuple[int, ...]] | None"]
+"""An exit's lines in its section's planned lanes, travel-left to travel-right,
+and those lanes; ``None`` when the section's lanes are undecided."""
 
-SeamOrder = Callable[[str, "tuple[str, ...] | None"], "tuple[str, ...] | None"]
+SeamOrder = Callable[[str, "tuple[str, ...] | None"], "SeamLanes | None"]
 """Given an entry and its order by the sort key (``None`` when undecided), the
-entry's lines in the lanes its straight seams pin, travel-left to
-travel-right; ``None`` when no line is pinned."""
+entry's :class:`SeamLanes`; ``None`` when no line is pinned."""
+
+_PairRule = Callable[[str, str], PairWhy]
+"""The rule ordering two lines of one entry, the first ahead of the second in
+its order by the sort key."""
 
 
 class PortOrderBuilder:
@@ -758,9 +839,10 @@ class PortOrderBuilder:
             exit_id,
             entry_id,
         )
-        lines = self.exit_order(exit_id)
-        if lines is None:
+        held = self.exit_order(exit_id)
+        if held is None:
             return fan
+        lines, _lanes = held
         ends = [s for s, end in ((-1, lines[0]), (1, lines[-1])) if end in diverted]
         return ends[0] if len(ends) == 1 else fan
 
@@ -1264,9 +1346,10 @@ class PortOrderBuilder:
         heading = EXIT_SIDE_DIRECTION[source.side]
         travel = port_travel(self.graph.ports[entry_id])
         turn = _lateral(direction_vector(travel), _ORIGIN, heading)
-        lines = self.exit_order(source_id) if turn else None
-        if lines is None:
+        held = self.exit_order(source_id) if turn else None
+        if held is None:
             return None
+        lines, _lanes = held
         mine = [
             i
             for i, lid in enumerate(lines)
@@ -1389,11 +1472,18 @@ class PortOrderBuilder:
         if port_id in self.in_progress:
             return None
         self.in_progress.add(port_id)
-        order = self._plan_port(port_id, self.graph.ports[port_id])
+        order, label = self._plan_port(port_id, self.graph.ports[port_id])
         if order.is_entry:
             pinned = self.seam_order(port_id, order.lines)
             if pinned is not None:
-                order = PortOrder(port_id, True, pinned)
+                order = PortOrder(
+                    port_id,
+                    True,
+                    pinned.lines,
+                    rule=OrderRule.SEAM_LANES,
+                    pairs=self._seam_pairs(pinned, order.lines, label),
+                    lanes=pinned.lanes,
+                )
         self.in_progress.discard(port_id)
         self.decided[port_id] = order
         return order
@@ -1405,7 +1495,41 @@ class PortOrderBuilder:
             return None
         return held.lines.index(line_id) if line_id in held.lines else 0
 
-    def _plan_port(self, port_id: str, port: Port) -> PortOrder:
+    def _seam_pairs(
+        self,
+        pinned: SeamLanes,
+        keyed: tuple[str, ...] | None,
+        label: _PairRule | None,
+    ) -> tuple[PairWhy, ...]:
+        """Each adjacent pair of *pinned*'s order by :attr:`OrderRule.SEAM_LANES`
+        where it holds a fixed line or lies against *keyed*, the entry's order
+        by the sort key, else by the rule *label* gives it there (by
+        declaration order where *keyed* is undecided)."""
+        if keyed is None:
+            rank = {lid: (self.priority.get(lid, 0), lid) for lid in pinned.lines}
+        else:
+            rank = {lid: (i, lid) for i, lid in enumerate(keyed)}
+        out = []
+        for a, b in zip(pinned.lines, pinned.lines[1:]):
+            if a in pinned.fixed or b in pinned.fixed or rank[a] > rank[b]:
+                out.append(PairWhy(OrderRule.SEAM_LANES))
+            elif label is not None:
+                out.append(label(a, b))
+            else:
+                out.append(
+                    PairWhy(
+                        OrderRule.LINE_ID
+                        if rank[a][0] == rank[b][0]
+                        else OrderRule.PRIORITY
+                    )
+                )
+        return tuple(out)
+
+    def _plan_port(
+        self, port_id: str, port: Port
+    ) -> tuple[PortOrder, _PairRule | None]:
+        """*port_id*'s order by the sort key or its exit lanes, and for a
+        keyed entry the rule ordering any two of its lines."""
         graph = self.graph
         section = graph.section_for_port(port)
         origin = self.point(port_id)
@@ -1461,18 +1585,28 @@ class PortOrderBuilder:
                 kinds[lid] = approach.kind
                 placed[lid] = round(_lateral(self.point(ref), origin, travel), 1)
         make = partial(PortOrder, port_id, port.is_entry)
+        undecided = partial(make, None, rule=OrderRule.UNDECIDED)
 
         if not port.is_entry:
-            exit_lines = self.exit_order(port_id)
-            if exit_lines is None:
-                return make(None, "its section's lanes (on a section cycle)")
-            return make(exit_lines)
+            exit_lanes = self.exit_order(port_id)
+            if exit_lanes is None:
+                return undecided("its section's lanes (on a section cycle)"), None
+            held, at = exit_lanes
+            return make(
+                held,
+                rule=OrderRule.EXIT_LANES,
+                pairs=tuple(
+                    PairWhy(OrderRule.LINE_ID if a == b else OrderRule.EXIT_LANES)
+                    for a, b in zip(at, at[1:])
+                ),
+                lanes=at,
+            ), None
         if missing is not None:
-            return make(None, missing)
+            return undecided(missing), None
         if perpendicular and len(lines) >= 2:
             self._round_own_side(refs, laterals, kinds, here, travel)
         if len(lines) < 2:
-            return make(tuple(lines))
+            return make(tuple(lines), rule=OrderRule.SORT_KEY), None
 
         rank = _tolerance_ranks(laterals)
         refined: dict[str, tuple[float, ...]] = {}
@@ -1491,18 +1625,25 @@ class PortOrderBuilder:
                     why = (
                         "on a section cycle" if ref in self.in_progress else "undecided"
                     )
-                    return make(None, f"order of reference port {ref!r} ({why})")
+                    return undecided(f"order of reference port {ref!r} ({why})"), None
                 refined[lid] = (placed[lid], joins, upstream or 0)
         keys = {
             lid: (rank[lid], refined[lid], self.priority.get(lid, 0)) for lid in lines
         }
         keyed = sorted(lines, key=lambda lid: (keys[lid], lid))
-        ordered, bundled = self._keep_feeding_bundles(lines, sources, keyed)
+        ordered, chains = self._keep_feeding_bundles(lines, sources, keyed)
+        movers: frozenset[str] = frozenset()
         if not perpendicular:
-            parted = self._depart(port_id, ordered, bundled, laterals, kinds)
+            bundled = {lid for _node, chain in chains for lid in chain}
+            parted, moved = self._depart(port_id, ordered, bundled, laterals, kinds)
             if parted != ordered:
-                return make(tuple(parted))
-        return make(tuple(ordered))
+                ordered, movers = parted, moved
+        label = partial(_pair_rule, keys, refs, chains, movers)
+        return make(
+            tuple(ordered),
+            rule=OrderRule.SORT_KEY,
+            pairs=tuple(label(a, b) for a, b in zip(ordered, ordered[1:])),
+        ), label
 
     def _depart(
         self,
@@ -1511,11 +1652,8 @@ class PortOrderBuilder:
         bundled: set[str],
         laterals: Mapping[str, float],
         kinds: Mapping[str, ApproachKind],
-    ) -> list[str]:
-        """*ordered* with each line that parts at the entry for one side, and
-        arrives there by a same-band bypass on that side in no feeding bundle
-        of the entry's lines, outermost on that side, nearer consumers inside,
-        where the entry's other lines include some running on level."""
+    ) -> tuple[list[str], frozenset[str]]:
+        """*ordered* by :attr:`OrderRule.PARTING`, and the lines it moves."""
         graph = self.graph
         port = graph.ports[entry_id]
         origin, travel = self.point(entry_id), port_travel(port)
@@ -1528,7 +1666,7 @@ class PortOrderBuilder:
                 and graph.stations[e.target].section_id == port.section_id
             ]
             if not laterals_out:
-                return ordered
+                return ordered, frozenset()
             if all(abs(v) <= _PARTING for v in laterals_out):
                 sides[lid] = 0.0
             elif all(v > _PARTING for v in laterals_out):
@@ -1536,9 +1674,9 @@ class PortOrderBuilder:
             elif all(v < -_PARTING for v in laterals_out):
                 sides[lid] = max(laterals_out)
             else:
-                return ordered
+                return ordered, frozenset()
         if 0.0 not in sides.values() or set(sides.values()) == {0.0}:
-            return ordered
+            return ordered, frozenset()
         movers = [
             lid
             for lid in ordered
@@ -1555,7 +1693,10 @@ class PortOrderBuilder:
             (lid for lid in movers if sides[lid] > 0),
             key=lambda lid: (-sides[lid], ordered.index(lid)),
         )[::-1]
-        return left + [lid for lid in ordered if lid not in movers] + right
+        return (
+            left + [lid for lid in ordered if lid not in movers] + right,
+            frozenset(movers),
+        )
 
     def _round_own_side(
         self,
@@ -1565,8 +1706,8 @@ class PortOrderBuilder:
         here: _Point | None,
         travel: Direction,
     ) -> None:
-        """A perpendicular entry whose off-band sources all lie level with or
-        ahead of it along its travel: within each side, nearer outermost."""
+        """*laterals* reached round their own side, by
+        :attr:`OrderRule.LATERAL`."""
         off = {
             lid: refs[lid]
             for lid in laterals
@@ -1589,24 +1730,77 @@ class PortOrderBuilder:
         lines: Sequence[str],
         sources: Mapping[str, list[tuple[str, bool]]],
         ordered: list[str],
-    ) -> tuple[list[str], set[str]]:
-        """*ordered* keeping every feeding exit's bundle order, and the lines
-        those bundles carry."""
+    ) -> tuple[list[str], list[tuple[str, list[str]]]]:
+        """*ordered* merged by :attr:`OrderRule.BUNDLE`, and each feeding
+        exit's bundle order it kept."""
         by_source: dict[str, list[str]] = {}
         for lid in lines:
             for node, _via in sources[lid]:
                 by_source.setdefault(node, []).append(lid)
-        chains = []
+        chains: list[tuple[str, list[str]]] = []
         for node, carried in sorted(by_source.items()):
             if node not in self.graph.ports or len(carried) < 2:
                 continue
             held = self.order_of(node)
             if held is not None and held.lines is not None:
-                chains.append([lid for lid in held.lines if lid in carried])
-        bundled = {lid for chain in chains for lid in chain}
+                chains.append((node, [lid for lid in held.lines if lid in carried]))
         if not chains:
-            return ordered, bundled
-        return merge_with_plan(ordered, chains, lines), bundled
+            return ordered, chains
+        return merge_with_plan(ordered, [c for _n, c in chains], lines), chains
+
+
+_KEY_FIELDS = (OrderRule.PLACED, OrderRule.JOINS, OrderRule.UPSTREAM_RANK)
+
+
+def _pair_rule(
+    keys: Mapping[str, tuple[int, tuple[float, ...], int]],
+    refs: Mapping[str, str],
+    chains: Sequence[tuple[str, Sequence[str]]],
+    movers: AbstractSet[str],
+    a: str,
+    b: str,
+) -> PairWhy:
+    """The rule putting *a* ahead of *b* in an entry's order: a parting that
+    moved either, else the feeding bundles' orders (*chains*), else the sort
+    key's first field that differs (*keys*)."""
+    if a in movers or b in movers:
+        return PairWhy(OrderRule.PARTING)
+    ahead, behind = _chain_path(chains, a, b), _chain_path(chains, b, a)
+    if ahead is not None and behind is None:
+        return PairWhy(OrderRule.BUNDLE, ahead)
+    if ahead is not None or behind is not None or (keys[a], a) > (keys[b], b):
+        return PairWhy(OrderRule.CYCLE)
+    (rank_a, refined_a, priority_a), (rank_b, refined_b, priority_b) = keys[a], keys[b]
+    via = (refs[a], refs[b])
+    if rank_a != rank_b:
+        return PairWhy(OrderRule.LATERAL, via)
+    for rule, x, y in zip(_KEY_FIELDS, refined_a, refined_b, strict=False):
+        if x != y:
+            return PairWhy(rule, via)
+    if priority_a != priority_b:
+        return PairWhy(OrderRule.PRIORITY)
+    return PairWhy(OrderRule.LINE_ID)
+
+
+def _chain_path(
+    chains: Sequence[tuple[str, Sequence[str]]], a: str, b: str
+) -> tuple[str, ...] | None:
+    """The feeding exits whose bundle orders lead from *a* to *b*, in order,
+    or ``None`` where none does."""
+    steps = [(x, y, node) for node, chain in chains for x, y in zip(chain, chain[1:])]
+    seen = {a}
+    frontier: list[tuple[str, tuple[str, ...]]] = [(a, ())]
+    while frontier:
+        at, via = frontier.pop(0)
+        for x, y, node in steps:
+            if x != at or y in seen:
+                continue
+            path = via if via[-1:] == (node,) else (*via, node)
+            if y == b:
+                return path
+            seen.add(y)
+            frontier.append((y, path))
+    return None
 
 
 def _tolerance_ranks(values: Mapping[str, float]) -> dict[str, int]:

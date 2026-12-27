@@ -39,6 +39,7 @@ from test_lane_plan import (
     _abort,
     _corpus,
     _hold_every_property,
+    recorded_seam_pins,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -117,12 +118,6 @@ def _draw(path: Path) -> _Drawn:
     ``None`` and ``error`` names why when the map aborts."""
     settled: list[tuple[MetroGraph, svg._SettledRenderGeometry]] = []
     real = svg._settle_once_on_the_canvas
-    planners: list[lane_plan_module._Tracks] = []
-
-    class Kept(lane_plan_module._Tracks):
-        def __init__(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-            super().__init__(*args, **kwargs)
-            planners.append(self)
 
     def settle(
         *args: object, **kwargs: object
@@ -134,10 +129,9 @@ def _draw(path: Path) -> _Drawn:
     with warnings.catch_warnings(), pytest.MonkeyPatch.context() as mp:
         warnings.simplefilter("ignore")
         mp.setattr(svg, "_settle_once_on_the_canvas", settle)
-        mp.setattr(lane_plan_module, "_Tracks", Kept)
         try:
             source = prepare_graph(path.read_text(), source_dir=str(path.parent))
-            seam_pins = dict(planners[-1].seam_sources) if planners else {}
+            seam_pins = recorded_seam_pins(source._lane_plan)
             observed = svg.build_observed_render_plan(source, resolve_theme(source))
         except Exception as exc:
             return _Drawn(None, error=_abort(exc))

@@ -30,226 +30,27 @@ takes and the direction along the section's flow they turn to reach it.
 
 **The track plan.**  Sections are decided upstream first: a section's lanes
 need its entries' orders, and an exit's order is its lines' lanes at the port
-read across its travel.
+read across its travel.  A section's lines are ordered, the section's order
+first and then each level run's, and laned run by run: the lanes something
+fixes first, the free lines round them in run order, then end pins and the
+close-up.  Every rule that decides a lane, an offset, a crossing or an order
+the lanes are filled in is a member of
+:class:`~nf_metro.layout.lane_rules.LaneRule`, stated once in its docstring;
+every lane, offset and forced crossing in the record names the rule that set
+it (:class:`~nf_metro.layout.lane_rules.LaneWhy`).
 
-**Runs.**  A section's nodes joined by edges whose ends share the lane
-coordinate form level runs.  A run the flow leaves and re-enters is split
-at each re-entry node (a run node fed from outside the run by a node the
-run reaches, a bypass-V helper standing for the edge it splits): a node's
-part is the number of re-entry nodes it is, or lies downstream of.  Runs
-are decided in the order of the section's run graph, the nearest the flow
-start first among runs ready together or on a cycle.
+A perpendicular port's lines are offsets from the port across its travel.  A
+port's drawing reads offsets toward its travel's right, except across a TOP
+or BOTTOM edge of a section whose lanes run along y: an entry's travel's
+right-hand normal, a BOTTOM exit's reflected.  An entry's innermost line lies
+on the port, except where its column keeps its lane zero there
+(:attr:`~nf_metro.layout.lane_rules.LaneRule.PERPENDICULAR_COLUMN`).
 
-**Loops.**  A bypass helper is no station its line stops at.  One whose run
-holds a station, or a port other than the exit described below, lies on a
-straight with it and takes that run's lanes as a member, so its line keeps one
-lane along the straight and changes lane on the leg from its source.  A run of
-helpers alone is a loop's *leg*.  Per line, a leg helper's *loop sources* are
-the stations and ports the line runs level into along the leg, where there are
-any (the leg lies on their straight, on a part of its own), else the nodes the
-line reaches back from it through leg helpers.  A leg helper whose lines' loop
-sources all lie on one run *rides* that run instead of its own: each of its
-lines takes the lane the line holds at its sources there, once that run is
-placed, and the run graph counts it as theirs.  So does a flow-side exit port
-carrying one line that the helper alone feeds.  A leg helper on a straight
-whose loop sources lie on two runs is where a loop joins that straight, and
-its own part orders them, as at any re-entry of a straight.  Two lines riding a
-node take two lanes, a line's sources give it one lane, and a riding line
-steps no lane along a level edge.  Anything else, and a leg off every straight
-whose loop sources lie on two runs, fails closed.
-
-**Seams.**  A line reaching a flow-side entry through junctions only from a
-facing flow-side exit, the two ports on one lane coordinate with their grid
-cells level in one band and no section between, crosses a *straight seam*:
-it is pinned to the entry lane on its exit lane's coordinate, below lane zero
-too, when that lands on the entry's lane grid and its other straight seams
-agree.  A pin on a line another feeding bundle also carries holds only where
-every such bundle carries its pinned lines in its own lane order.  A fan
-plan's carrier slot at the entry fixes its line's lane as a pin does, and a
-pin on another line's slot lane is dropped.  The entry's other lines fill
-round the fixed lanes in its order (by line declaration order where that
-order is undecided): those before the first fixed line take the free lanes
-below it, nearest first, each later one the first free lane past the line
-before it, unless that passes a pinned line a feeding bundle carries it
-ahead of: then the nearest free lane below the line before it, when no
-feeding bundle carries a line it then passes ahead of it.  Two feeding
-bundles carrying lines in opposite orders cross at the entry whatever its
-order: a forced crossing.  A pinned line whose lane lies across a line of a
-feeding bundle that does not carry it from the side the entry's order puts it
-crosses that bundle at the entry: a forced crossing.  The entry's order is
-those lanes read across its travel.  A perpendicular port every line of which
-crosses a straight seam, past no section box, to a facing flow-side port
-centred on it takes each line's offset from the port on the flow-side
-port's lane, across the seam's travel, where those are the port's own offsets
-shifted by one constant.
-
-**Perpendicular ports.**  A perpendicular port's lines are offsets from the
-port across its travel.  Where they all turn into (an entry) or out of (an
-exit) one in-section node holding them on distinct lanes, the port carries
-that column's lanes, gaps kept, on the side its drawing reads offsets
-toward: the column's lane zero on the port, or its highest lane where the
-column's lanes run the other way.  An entry whose column holds no lane zero
-keeps that lane zero on the port; any other entry's innermost line lies on
-the port.  Otherwise the lines lie side by side in the port's order; an entry
-feeding several consumers lays them in the merge of each consumer's lines as
-they lie after turning into it.  A port's drawing reads offsets toward its
-travel's right, except across a TOP or BOTTOM edge of a section whose lanes
-run along y: an entry's travel's right-hand normal, a BOTTOM exit's
-reflected.  An entry a line drops into straight from a perpendicular exit
-upstream along its travel, past no section box, shifts its offsets to put the
-line on its drop's lane, where every such line agrees on the shift and it is
-less than the port's line count.  A line an entry hands a farther consumer,
-lying on the turn's side of lines turning the same way into a nearer one,
-crosses them there: a forced crossing at that turn.
-
-**Section order.**  The merge of every entry's order read up the lane
-index, line priority deciding between lines no entry orders.  A line on no
-entry of the section is *born* in it.  A born line that leaves a flow-side
-exit, on whose level run it is born, beside lines that entered the section
-moves past each of them whose nearest consumer lies, across the exit's
-travel, beyond its own: to the end of the order when that holds of all of
-them on one side, else just past the last it lies beyond.  A consumer's side
-is its grid cell's lateral from the exit (reversed for a far-side approach);
-one on the exit's band takes the approach the exit records to it, or the
-entry's own when it states a side across a parallel travel.  Where no
-consumer separates them, the born line lies on the side it joins its consumer
-entries from (level from the exit, else each other source's side in the
-entry's travel), when all its sides lie at or past all of theirs and differ;
-else, where the exit carries only it and them, they all head for one entry
-and nothing else, and no other node feeds that entry, on the side it *turns
-off* that entry's travel to, as the bundle keeps its sides from the exit to
-the entry (a second feeding bundle merges into the entry's order, and a second
-born line at the exit takes its own side of them, so either way the turn-offs
-of the exit's lines say nothing of the side the line lies there).  A line
-turns off a perpendicular entry where it turns into its consumer, toward that
-turn, and a flow-side entry at the last node it reaches on the port's lane
-coordinate, toward the side it then steps to; one ending on that coordinate
-turns off to no side at the node it ends at, and one leaving by a flow-side
-exit on it turns off nowhere, never nearer than another.  Paired with one of
-them, it lies on the side it turns to where it turns off nearer, and away
-from that line's turn where that line turns off nearer, so on its own turn's
-side of a line turning the other way whichever is nearer; the pair gives no
-side where the nearer of the two turns off to no side (one ending there is
-not crossed by the other turning off past it), or they turn off level.  It
-lies on the side every pairing
-gives where all agree, so a line turning off between two of them can still
-take a side; on neither where two pairings differ or one gives no side, or a
-turn-off is unknown (it forks, leaves the section, reaches a consumer level
-with a perpendicular entry, or a perpendicular exit first).
-With no side it keeps its place in the order.  The born lines of an exit
-opening one divergence fan take the fan's peel order, read in the section
-flow's frame; two or more other born lines leaving one exit take the order of
-the sides they head for where their bundle first parts, followed through
-sections each of them enters and leaves by single ports, unless one line
-forking right past that exit has sides straddling another's; of lines heading
-for one side, the one whose consumer lies further behind that exit turns
-further round and lies further to that side.  Lines tied on both that head for
-one flow-side entry where a fan plan's carrier gives each a slot take the
-order of those slots, read across the exit's lanes; a tie no carrier orders
-keeps the section order.  A line's *section slot* is one past the highest slot
-of an earlier line it coexists with in the section.
-
-**Run order.**  The run's lines sort by their arrival key: zero for a line
-riding an entry of the run or fed by nothing off it, else the lane-frame
-lateral (to 0.1, nearest first, node id breaking ties) of the nearest node
-off the run feeding its first node in its own travel along the run (a node
-of another part of the same level run, read through bypass-V helpers, is not
-off it), or for a line nothing feeds there, of the nearest consumer its last
-node leaves to.  A line a perpendicular entry of the section turns into the
-run upstream of its first node keeps a near-zero key on its port's side,
-unless the section's lanes follow line priority and the line bypasses: it
-leaves a station of the run for a node off it and rides back onto the level
-run downstream, where another of the run's lines carries on past that
-station.  It then ranks by the side it leaves to, outside the lines arriving
-there, so its lanes agree with the side placement opens the bypass toward.
-Lines arriving from one side at one lateral nest by where they leave their
-sources (read through bypass-V helpers): the farther upstream, the farther
-from that side.  A line that parts
-from the run to the side opposite the one it arrived from, where another of
-its lines carries on, ranks by the side it leaves to, outside the lines
-arriving there.  Ties fall to the source's lane, then the section slot.  A
-later part keeps every bundle entering it from an earlier part in that part's
-lane order; another bundle entering it that carries two of those lines the
-other way crosses them there.  A run moves its born lines and applies its
-section's peel and parting orders as the section order does.  An exit
-carries, on lines it shares with an upstream exit it descends from, that
-exit's order where both reach one entry, or where a U-turn from the upstream
-exit into an entry of the section passes it on the side the exit's lines head
-for, into the band next to it at or behind the exit: both then run back along
-the one gap as one trunk.
-
-**Perpendicular exits.**  Where a run node other than a helper feeds a
-perpendicular exit a loop riding another run also feeds, the run orders its
-lines by one merge of two partial orders: the lines the node shares with that
-loop, two or more, as the loop holds them (the loop took that order where it
-left its sources, so the merging run follows the fork), and the lines the node
-takes from an entry as the entry holds them (a bundle keeps its order across a
-section boundary).  A loop riding the run itself holds its sources' lanes
-there, so it already follows the run's order and adds none.  The merged lines
-keep the places they held in the run's order, which also breaks ties.  Orders
-that cycle, or a loop riding a run not yet placed, fail closed.
-
-**Lanes.**  A fan plan's carriers keep their slot, one per line on a run
-(carriers disagreeing on a line's slot along one run fail closed); a line
-riding a level edge into a part from an earlier part of its run keeps that
-lane, a run whose lines are one node's whole bundle keeps that node's lanes,
-and a line riding a seam-pinned entry of the run its entry lane, unless a
-carrier's slot differs or a line it conflicts with holds that lane (pins).
-A line none of those fixes that leaves the run by an exit whose connector
-runs straight across a straight seam to an entry where a fan plan's carrier
-slot fixes it takes the exit lane landing on that slot (a *fan seam*),
-where its exits agree on one such lane and no fixed line holds it.  The other
-lines take lanes in run order: one past the highest lane of an earlier line
-they coexist with; with none, the lane of an earlier
-line they hand over to at a shared station (on a side, the lowest or highest
-such lane, else the latest-ordered), else the run's floor (the lowest section
-slot among the run's lines; in a pinned run, the line's own slot).  A pinned
-run's floor drops below zero as far as a pin needs to fit the free lines
-ordered before it; a hand-over lane below that floor is not taken.  A free
-line in a pinned run stays below the next pinned line it coexists with, a
-lane left for each free line between.  Where bundles enter a pinned part, a
-pin ordered after a bundle-mate pinned no lower is dropped, unless a carrier's
-slot fixes it, and each free line takes its section slot among the part's
-lines, lifted past its bundle-mates laned before it and the free line before
-it, clamped below its pinned bundle-mates after it.  A free line never takes a
-lane a line it coexists with holds, nor one beside a line that runs from the
-run's entry port past one of its stations where the other stops (a *breeze*):
-it steps up past both.  A line its section pins to an end of the lane order
-(``Section.lane_ends``, which placement decides) and none of those fixes is
-*end-pinned* on each piece of it the run carries (nodes its edges join along
-the run) that it reaches wholly from the contenders that set the pin
-(``Section.lane_end_seeds``): there it takes the lane one past the lowest (a
-negative pin) or highest lane the piece's other lines hold, pieces sharing a
-node taken together, the furthest-out pin outermost and lines pinned as far in
-the order of their lanes; pieces with no other lines take lanes from 0 in that
-order.  The run's stations then hold no lane none of its
-lines rides: the lanes between their outermost close up in order about its
-lowest pinned or end-pinned lane (else its lowest), lanes beyond them keeping
-their distance, where that moves no pinned or end-pinned lane: a line a
-straight seam pins never steps lanes along the straight run.
-
-**Lines in a seam-pinned run.**  Outside a part entered by bundles, a line
-riding no entry of a run holding a seam-pinned entry lies beside the fixed
-lines it is born among that carry on past its first station: on the side,
-in lanes, it heads for, where all of them head for the other (where it
-leaves the run's coordinate; at a flow-side exit, its nearest consumer's side,
-a consumer level with the exit no side).  Where it or one of them forks
-right past an exit, within the exit's first grid step, it heads for every
-branch's side and lies past them only when all its sides lie at or past all
-of each one's and differ.  Where it and all of them head for one side
-through one flow-side exit, it lies on the side it turns off the entry
-beyond, as in the section order.  With no side, a line joining the run from
-an in-section source on one side takes that side of the fixed lines at the
-station it joins.  It then takes the first lane, past those lines on that
-side (below them, a lane left for each later line placed below the same
-lines), else, with no side at all, up from the lowest fixed lane, that no
-line it coexists with holds, stepping away from a breeze to the first free
-lane clear of it.
-
-Two lines *coexist* on a run when the flow spans of their connected pieces
-overlap; touching at one coordinate is a hand-over when one terminates
-there arriving from upstream and the other is born there leaving
-downstream.
+A line's *section slot* is one past the highest slot of an earlier line it
+coexists with in the section.  Two lines *coexist* on a run when the flow
+spans of their connected pieces overlap; touching at one coordinate is a
+hand-over when one terminates there arriving from upstream and the other is
+born there leaving downstream.
 
 **Readers.**  Offsets runs write the record's lanes (:func:`planned_offsets`);
 routing reads the approaches, far sides and fork lanes (:func:`recorded_lane_plan`).
@@ -262,7 +63,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import combinations
 from types import MappingProxyType
@@ -282,12 +83,14 @@ from nf_metro.layout.geometry import (
     perpendicular_port_sides,
     section_lanes_follow_line_priority,
 )
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy, Step
 from nf_metro.layout.level_runs import level_runs
 from nf_metro.layout.port_order_plan import (
     ApproachKind,
     PortOrder,
     PortOrderBuilder,
     PortOrderPlan,
+    SeamLanes,
     SideRule,
     approach_source,
     chain_successors,
@@ -332,12 +135,8 @@ class ConsumerTurn:
 
 @dataclass(frozen=True, slots=True)
 class ForcedCrossing:
-    """Lines whose bundles a section, a run or an entry cannot all keep in
-    order: the bundles' orders form a cycle, broken by the merge's tie-break;
-    two bundles into one entry carry the lines in opposite orders; or a line
-    whose lane a straight seam pins at an entry lies across lines of a feeding
-    bundle that does not carry it from the side the entry's order puts it,
-    passing those lines there."""
+    """Lines whose bundles a section, a run, an entry or a turn cannot all
+    keep in order, by :attr:`rule`."""
 
     section_id: str
     run: str | None
@@ -354,6 +153,9 @@ class ForcedCrossing:
     turn: str | None = None
     """The consumer the first of :attr:`lines` turns into from a perpendicular
     :attr:`port`, past the rest where they turn into nearer ones."""
+    rule: LaneRule = field(kw_only=True, compare=False)
+    """The rule that forces it, one of
+    :data:`~nf_metro.layout.lane_rules.CROSSING_RULES`."""
 
 
 def _frozen(mapping: Mapping[_K, _V]) -> Mapping[_K, _V]:
@@ -361,9 +163,64 @@ def _frozen(mapping: Mapping[_K, _V]) -> Mapping[_K, _V]:
 
 
 def _frozen_nested(
-    mapping: Mapping[str, Mapping[str, int]],
-) -> Mapping[str, Mapping[str, int]]:
+    mapping: Mapping[_K, Mapping[str, _V]],
+) -> Mapping[_K, Mapping[str, _V]]:
     return _frozen({k: _frozen(v) for k, v in mapping.items()})
+
+
+class _Book(Mapping[_K, int]):
+    """A lane store: each key's :class:`LaneWhy`, read as its final lane.  A
+    lane enters only with the rule that set it, and moves only by a rule."""
+
+    __slots__ = ("_whys",)
+
+    def __init__(self, whys: Mapping[_K, LaneWhy] | None = None) -> None:
+        self._whys: dict[_K, LaneWhy] = dict(whys or {})
+
+    def __getitem__(self, key: _K) -> int:
+        return self._whys[key].final
+
+    def __iter__(self) -> Iterator[_K]:
+        return iter(self._whys)
+
+    def __len__(self) -> int:
+        return len(self._whys)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._whys
+
+    def why(self, key: _K) -> LaneWhy:
+        return self._whys[key]
+
+    def whys(self) -> Mapping[_K, LaneWhy]:
+        return MappingProxyType(self._whys)
+
+    def put(self, key: _K, why: LaneWhy) -> None:
+        if not isinstance(why, LaneWhy):
+            raise TypeError(f"a lane enters a book with its LaneWhy, not {why!r}")
+        self._whys[key] = why
+
+    def fix(self, key: _K, why: LaneWhy) -> None:
+        """Enter *why*, or record it beside the decision already holding
+        *key* on the same lane."""
+        held = self._whys.get(key)
+        if held is None:
+            self.put(key, why)
+        elif why.final != held.final:
+            raise ValueError(f"{why!r} disagrees with {held!r}")
+        else:
+            self._whys[key] = replace(held, also=(*held.also, why))
+
+    def move(self, key: _K, step: Step) -> None:
+        if not isinstance(step, Step):
+            raise TypeError(f"a lane moves by a Step, not {step!r}")
+        self._whys[key] = self._whys[key].moved(step)
+
+    def drop(self, key: _K) -> LaneWhy:
+        return self._whys.pop(key)
+
+    def copy(self) -> _Book[_K]:
+        return _Book(self._whys)
 
 
 class _Sealed:
@@ -384,8 +241,8 @@ class TrackPlan(_Sealed):
     lanes: Mapping[tuple[str, str], int]
     """Lane index in the node's section lane frame: lane ``k`` lies ``k``
     offset steps along the frame's secondary sign from the node.  A junction
-    takes the lane its feeding exit gives the line.  A perpendicular port's
-    lines are in :attr:`perpendicular`."""
+    holds its line's lane (:attr:`~nf_metro.layout.lane_rules.LaneRule.JUNCTION`).
+    A perpendicular port's lines are in :attr:`perpendicular`."""
     perpendicular: Mapping[str, Mapping[str, int]]
     """Per perpendicular port, each line's offset from the port in offset
     steps to the right of the port's travel (see the module docstring)."""
@@ -396,12 +253,24 @@ class TrackPlan(_Sealed):
     lies on the port, the middle of the fan out to the rails."""
     fan_seams: Mapping[tuple[str, str], int] = field(default_factory=dict)
     """Each ``(node, line)`` whose lane a fan seam fixes, and that lane."""
+    why: Mapping[tuple[str, str], LaneWhy] = field(kw_only=True, compare=False)
+    """Per ``(node, line)`` the planner laned, the rule that set the lane:
+    every key of :attr:`lanes`, and each perpendicular port's lines' lanes in
+    its section's run, which its offsets may read."""
+    perpendicular_why: Mapping[str, Mapping[str, LaneWhy]] = field(
+        kw_only=True, compare=False
+    )
+    """Per perpendicular port and line, the rule that set its offset."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "lanes", _frozen(self.lanes))
         object.__setattr__(self, "fan_seams", _frozen(self.fan_seams))
         object.__setattr__(self, "perpendicular", _frozen_nested(self.perpendicular))
         object.__setattr__(self, "rail_origins", _frozen(self.rail_origins))
+        object.__setattr__(self, "why", _frozen(self.why))
+        object.__setattr__(
+            self, "perpendicular_why", _frozen_nested(self.perpendicular_why)
+        )
 
 
 @dataclass(frozen=True)
@@ -615,6 +484,23 @@ _TurnOff = tuple[float, int]
 across it (``+1`` the traveller's right)."""
 
 
+class _Drawn(NamedTuple):
+    """A perpendicular port's lanes along its draw axis, the rule that laid
+    them and what it read."""
+
+    lanes: dict[str, int]
+    rule: LaneRule
+    read: tuple[str, ...]
+
+
+class _Seamed(NamedTuple):
+    """A perpendicular port line's offset on a facing flow-side port's lane,
+    and those ports."""
+
+    offset: int
+    ends: tuple[str, ...]
+
+
 class _Rider(NamedTuple):
     """A ``(node, line)`` a loop carries on its sources' lane (the module
     docstring's loops)."""
@@ -674,15 +560,13 @@ class _Tracks:
         }
         self.step = graph_offset_step(graph)
         self.builder = PortOrderBuilder(graph, self.exit_order, self.seam_order)
-        self.lanes: dict[tuple[str, str], int] = {}
-        self.seam_lanes: dict[str, dict[str, int]] = {}
-        self.seam_sources: dict[tuple[str, str], str] = {}
+        self.lanes: _Book[tuple[str, str]] = _Book()
+        self.seam_lanes: dict[str, _Book[str]] = {}
         self.done: set[str] = set()
         self.busy: set[str] = set()
         self.forced: list[ForcedCrossing] = []
         self.descendants: dict[str, set[str]] = {}
         self.fan_slots: dict[tuple[str, str], int] = {}
-        self.fan_seams: dict[tuple[str, str], int] = {}
         for plan in graph.fan_plans:
             if plan.owns_geometry:
                 for carrier in plan.offset_carriers:
@@ -705,20 +589,28 @@ class _Tracks:
     def plan(self, orders: Mapping[str, PortOrder]) -> TrackPlan:
         """The track plan of the decided sections."""
         graph = self.graph
-        lanes = dict(self.lanes)
+        lanes = self.lanes.copy()
         for junction in sorted(graph.junction_ids):
             for edge in graph.edges_to(junction):
                 key = (edge.source, edge.line_id)
                 if key in self.lanes:
-                    lanes[(junction, edge.line_id)] = self.lanes[key]
-        across = self._perpendicular_offsets(orders)
+                    lanes.put(
+                        (junction, edge.line_id),
+                        LaneWhy(LaneRule.JUNCTION, (edge.source,), self.lanes[key]),
+                    )
+        perpendicular_why = self._perpendicular_offsets(orders)
+        across = {
+            port_id: {lid: why.final for lid, why in whys.items()}
+            for port_id, whys in perpendicular_why.items()
+        }
         for port_id in sorted(graph.ports):
             if graph.ports[port_id].is_entry and not self.perpendicular(port_id):
                 self._record_interleaves(port_id)
                 self._record_corridor_joins(port_id)
+        whys = lanes.whys()
         flat = {
-            key: lane
-            for key, lane in lanes.items()
+            key: why.final
+            for key, why in whys.items()
             if key[0] not in graph.ports or not self.perpendicular(key[0])
         }
         return TrackPlan(
@@ -726,18 +618,25 @@ class _Tracks:
             across,
             tuple(self.forced),
             _rail_origins(graph, flat, across),
-            self.fan_seams,
+            {
+                key: why.final
+                for key, why in whys.items()
+                if _decided_by(why, LaneRule.FAN_SEAM)
+            },
+            why=whys,
+            perpendicular_why=perpendicular_why,
         )
 
     # ---- perpendicular ports
 
     def _perpendicular_offsets(
         self, orders: Mapping[str, PortOrder]
-    ) -> dict[str, dict[str, int]]:
-        """Each perpendicular port's offsets (see :class:`TrackPlan`)."""
+    ) -> dict[str, dict[str, LaneWhy]]:
+        """Each perpendicular port's offsets (see :class:`TrackPlan`), with
+        the rule that set each."""
         graph = self.graph
         wanted = self.perpendicular_seams()
-        across: dict[str, dict[str, int]] = {}
+        across: dict[str, dict[str, LaneWhy]] = {}
         for port_id in sorted(graph.ports, key=lambda p: (graph.ports[p].is_entry, p)):
             lines = graph.station_lines(port_id)
             if not self.perpendicular(port_id) or any(
@@ -750,20 +649,41 @@ class _Tracks:
             consumers = [t for t in self.turns.get(port_id, ()) if t.lines]
             if port.is_entry and len(consumers) >= 2:
                 drawn = self._turn_merge(port_id, consumers, draw, orders.get(port_id))
-            own = {lid: draw * v for lid, v in drawn.items()}
+            own = {
+                lid: LaneWhy(drawn.rule, drawn.read, draw * v)
+                for lid, v in drawn.lanes.items()
+            }
             want = wanted.get(port_id)
-            if want is not None and len({want[lid] - own[lid] for lid in lines}) == 1:
-                own = dict(want)
-            elif port.is_entry:
-                shift = {
-                    k - own[lid]
-                    for lid in lines
-                    for k in self._drops(port_id, lid, across)
+            if (
+                want is not None
+                and len({want[lid].offset - own[lid].final for lid in lines}) == 1
+            ):
+                own = {
+                    lid: own[lid]
+                    if own[lid].final == seamed.offset
+                    else own[lid].moved(
+                        Step(LaneRule.PERPENDICULAR_SEAM, seamed.offset, seamed.ends)
+                    )
+                    for lid, seamed in want.items()
                 }
-                if len(shift) == 1 and abs(step := shift.pop()) < len(lines):
-                    own = {lid: k + step for lid, k in own.items()}
+            elif port.is_entry:
+                drops = {lid: self._drops(port_id, lid, across) for lid in lines}
+                shift = {k - own[lid].final for lid in lines for k, _x in drops[lid]}
+                if len(shift) == 1 and abs(step := shift.pop()) < len(lines) and step:
+                    own = {
+                        lid: why.moved(
+                            Step(
+                                LaneRule.PERPENDICULAR_DROP,
+                                why.final + step,
+                                tuple(dict.fromkeys(x for _k, x in drops[lid])),
+                            )
+                        )
+                        for lid, why in own.items()
+                    }
             if port.is_entry:
-                self._turn_crossings(port_id, consumers, own)
+                self._turn_crossings(
+                    port_id, consumers, {lid: why.final for lid, why in own.items()}
+                )
             across[port_id] = own
         return dict(sorted(across.items()))
 
@@ -796,6 +716,7 @@ class _Tracks:
                             (lid, *crossed),
                             port_id,
                             turn=far.consumer_id,
+                            rule=LaneRule.TURN_CROSSING,
                         )
                     )
 
@@ -843,17 +764,17 @@ class _Tracks:
         return self._along_travel(entry_id, node), side
 
     def _drops(
-        self, port_id: str, lid: str, across: Mapping[str, Mapping[str, int]]
-    ) -> set[int]:
+        self, port_id: str, lid: str, across: Mapping[str, Mapping[str, LaneWhy]]
+    ) -> list[tuple[int, str]]:
         """*lid*'s offsets at perpendicular entry *port_id* on the lane it drops
         in on straight from a perpendicular exit upstream along the entry's
-        travel, past no section box."""
+        travel, past no section box, each with that exit."""
         graph = self.graph
         travel = port_travel(graph.ports[port_id])
         (vx, vy), sign = direction_vector(travel), right_normal_axis_sign(travel)
         axis = "x" if vx == 0 else "y"
         here = graph.stations[port_id]
-        out: set[int] = set()
+        out: list[tuple[int, str]] = []
         for node, _via in self.builder.upstream_sources(port_id, lid):
             there = graph.stations[node]
             if (
@@ -863,18 +784,17 @@ class _Tracks:
             ):
                 continue
             base = there.x if axis == "x" else there.y
-            at = base + sign * across[node][lid] * self.step
+            at = base + sign * across[node][lid].final * self.step
             k = _on_grid(sign * (at - (here.x if axis == "x" else here.y)) / self.step)
             if k is not None and not _boxes_across(graph, port_id, node, at, axis):
-                out.add(k)
+                out.append((k, node))
         return out
 
-    def _carry(
-        self, port_id: str, draw: int, order: PortOrder | None
-    ) -> dict[str, int]:
-        """The port's lines along its draw axis, from the port: the one column
-        they turn into or out of carried with its gaps, else the port's order
-        side by side, else their own lanes."""
+    def _carry(self, port_id: str, draw: int, order: PortOrder | None) -> _Drawn:
+        """The port's lines along its draw axis, from the port, by
+        :attr:`LaneRule.PERPENDICULAR_COLUMN`, else
+        :attr:`LaneRule.PERPENDICULAR_ORDER`, else
+        :attr:`LaneRule.PERPENDICULAR_OWN`."""
         graph = self.graph
         port = graph.ports[port_id]
         lines = graph.station_lines(port_id)
@@ -899,31 +819,40 @@ class _Tracks:
             held = [self.lanes[(n, lid)] for n in ends if (n, lid) in self.lanes]
             lanes[lid] = min(held) if held else self.lanes[(port_id, lid)]
         sense = self.senses[port_id]
+        read: tuple[str, ...]
         if len(column) == 1 and len(set(lanes.values())) == len(lanes):
+            rule, read = LaneRule.PERPENDICULAR_COLUMN, (next(iter(column)),)
             if port.is_entry and min(lanes.values()) > 0:
-                return {lid: draw * sense * k for lid, k in lanes.items()}
+                return _Drawn(
+                    {lid: draw * sense * k for lid, k in lanes.items()}, rule, read
+                )
             top = max(lanes.values())
             drawn = {
                 lid: k if draw * sense > 0 else top - k for lid, k in lanes.items()
             }
         elif order is not None and order.lines is not None:
-            steps = self._fed_entry_steps(port_id, order.lines)
+            steps, entry = self._fed_entry_steps(port_id, order.lines)
+            rule = LaneRule.PERPENDICULAR_ORDER
+            read = (port_id,) if entry is None else (port_id, entry)
             top = steps[-1]
             drawn = {
                 lid: k if draw > 0 else top - k
                 for k, lid in zip(steps, order.lines, strict=True)
             }
         else:
+            rule, read = LaneRule.PERPENDICULAR_OWN, ()
             drawn = {lid: self.lanes[(port_id, lid)] for lid in lines}
         if port.is_entry:
             least = min(drawn.values())
             drawn = {lid: k - least for lid, k in drawn.items()}
-        return drawn
+        return _Drawn(drawn, rule, read)
 
-    def _fed_entry_steps(self, port_id: str, lines: Sequence[str]) -> list[int]:
+    def _fed_entry_steps(
+        self, port_id: str, lines: Sequence[str]
+    ) -> tuple[list[int], str | None]:
         """Each of an exit's *lines*, in its order, as a step from the first:
         the gaps the one flow-side entry they all cross into keeps between
-        them, else side by side."""
+        them, with that entry, else side by side."""
         graph = self.graph
         entries: set[str] = set()
         for edge in graph.edges_from(port_id):
@@ -944,13 +873,13 @@ class _Tracks:
             or self.perpendicular(entry)
             or any((entry, lid) not in self.lanes for lid in lines)
         ):
-            return list(range(len(lines)))
+            return list(range(len(lines))), None
         held = [self.lanes[(entry, lid)] for lid in lines]
         if held == sorted(held):
-            return [k - held[0] for k in held]
+            return [k - held[0] for k in held], entry
         if held == sorted(held, reverse=True):
-            return [held[0] - k for k in held]
-        return list(range(len(lines)))
+            return [held[0] - k for k in held], entry
+        return list(range(len(lines))), None
 
     def _turn_merge(
         self,
@@ -958,18 +887,16 @@ class _Tracks:
         consumers: Sequence[ConsumerTurn],
         draw: int,
         order: PortOrder | None,
-    ) -> dict[str, int]:
-        """A perpendicular entry's lines side by side along its draw axis:
-        each consumer's lines in the order they hold after turning into it,
-        the port's order deciding the rest."""
+    ) -> _Drawn:
+        """A perpendicular entry's lines side by side along its draw axis, by
+        :attr:`LaneRule.PERPENDICULAR_TURN_MERGE`."""
         graph = self.graph
         lines = graph.station_lines(port_id)
         sign = self.frames(graph.ports[port_id].section_id).secondary_sign
-        chains = [
-            self._after_turn(turn, sign)
-            for turn in consumers
-            if turn.turn is not None and len(turn.lines) >= 2
+        turning = [
+            turn for turn in consumers if turn.turn is not None and len(turn.lines) >= 2
         ]
+        chains = [self._after_turn(turn, sign) for turn in turning]
         base = (
             list(order.lines)
             if order is not None
@@ -979,7 +906,11 @@ class _Tracks:
         )
         merged = merge_with_plan(base, chains, lines)
         n = len(merged)
-        return {lid: i if draw > 0 else n - 1 - i for i, lid in enumerate(merged)}
+        return _Drawn(
+            {lid: i if draw > 0 else n - 1 - i for i, lid in enumerate(merged)},
+            LaneRule.PERPENDICULAR_TURN_MERGE,
+            tuple(turn.consumer_id for turn in turning),
+        )
 
     def _after_turn(self, turn: ConsumerTurn, sign: float) -> list[str]:
         """*turn*'s lines travel-left to travel-right after turning into its
@@ -990,21 +921,25 @@ class _Tracks:
             turn.lines, key=lambda lid: across * self.lanes[(turn.consumer_id, lid)]
         )
 
-    def exit_order(self, port_id: str) -> tuple[str, ...] | None:
-        """The exit's lines by lane, read across its travel."""
+    def exit_order(
+        self, port_id: str
+    ) -> tuple[tuple[str, ...], tuple[int, ...]] | None:
+        """The exit's lines by lane, read across its travel, and those lanes."""
         lines = self.graph.station_lines(port_id)
         if not self.section(self.graph.ports[port_id].section_id) or any(
             (port_id, lid) not in self.lanes for lid in lines
         ):
             return None
         lines = sorted(lines, key=lambda lid: (self.lanes[(port_id, lid)], lid))
-        return tuple(lines if self.senses[port_id] > 0 else reversed(lines))
+        if self.senses[port_id] < 0:
+            lines.reverse()
+        return tuple(lines), tuple(self.lanes[(port_id, lid)] for lid in lines)
 
     # ---- straight seams
 
     def seam_order(
         self, entry_id: str, order: tuple[str, ...] | None
-    ) -> tuple[str, ...] | None:
+    ) -> SeamLanes | None:
         """The entry's lines by the lanes its straight seams pin, read across
         its travel; ``None`` when no line is pinned."""
         graph = self.graph
@@ -1038,21 +973,33 @@ class _Tracks:
         }
         if not pins:
             return None
-        fixed = {lid: k for lid, (k, _x) in pins.items()} | slotted
+        fixed: _Book[str] = _Book()
+        for lid, k in slotted.items():
+            fixed.put(lid, LaneWhy(LaneRule.FAN_SLOT, (entry_id,), k))
+        for lid, (k, exit_id) in pins.items():
+            fixed.fix(lid, LaneWhy(LaneRule.SEAM_PIN, (exit_id, entry_id), k))
         bundles = self._feeding_bundles(entry_id)
         crossing = _opposed(bundles)
         if crossing:
             self.forced.append(
-                ForcedCrossing(entry.section_id, None, crossing, entry_id)
+                ForcedCrossing(
+                    entry.section_id,
+                    None,
+                    crossing,
+                    entry_id,
+                    rule=LaneRule.SEAM_OPPOSED_CROSSING,
+                )
             )
         lanes = _fill_round_pins(ascending, fixed, bundles)
         if order is not None:
             self._record_pinned_crossings(entry_id, ascending, pins, lanes)
         self.seam_lanes[entry_id] = lanes
-        for lid, (_lane, exit_id) in pins.items():
-            self.seam_sources[(entry_id, lid)] = exit_id
         by_lane = sorted(lines, key=lambda lid: (lanes[lid], lid))
-        return tuple(by_lane if self.senses[entry_id] > 0 else reversed(by_lane))
+        if self.senses[entry_id] < 0:
+            by_lane.reverse()
+        return SeamLanes(
+            tuple(by_lane), tuple(lanes[lid] for lid in by_lane), frozenset(fixed)
+        )
 
     def _record_pinned_crossings(
         self,
@@ -1081,7 +1028,12 @@ class _Tracks:
                 if crossed:
                     self.forced.append(
                         ForcedCrossing(
-                            section_id, None, (passing, *crossed), entry_id, source
+                            section_id,
+                            None,
+                            (passing, *crossed),
+                            entry_id,
+                            source,
+                            rule=LaneRule.SEAM_PIN_CROSSING,
                         )
                     )
 
@@ -1113,6 +1065,7 @@ class _Tracks:
                             (lid, *sorted(carried)),
                             entry_id,
                             node,
+                            rule=LaneRule.INTERLEAVE_CROSSING,
                         )
                     )
 
@@ -1139,7 +1092,16 @@ class _Tracks:
                 (lanes[(entry_id, lid)] - lanes[(entry_id, m)]) * side * td[0] * td[1]
             )
             if td == td2 and behind < ahead and past > 0:
-                self.forced.append(ForcedCrossing(sec, None, (lid, m), entry_id, a))
+                self.forced.append(
+                    ForcedCrossing(
+                        sec,
+                        None,
+                        (lid, m),
+                        entry_id,
+                        a,
+                        rule=LaneRule.CORRIDOR_JOIN_CROSSING,
+                    )
+                )
 
     def _feeding_bundles(self, entry_id: str) -> list[list[str]]:
         """Each feeding exit's bundle of *entry_id*'s lines, two or more, in
@@ -1228,14 +1190,14 @@ class _Tracks:
             return None
         return self._seam_lane(exit_id, entry_id, lane)
 
-    def _fan_seam_lanes(self, exit_id: str, line_id: str) -> set[int]:
+    def _fan_seam_lanes(self, exit_id: str, line_id: str) -> list[tuple[int, str]]:
         """The lanes at *exit_id* landing *line_id* on the slot a fan plan's
         carrier fixes at an entry its connector reaches straight across a
-        straight seam."""
+        straight seam, each with that entry."""
         graph = self.graph
         if exit_id not in graph.ports:
-            return set()
-        found: set[int] = set()
+            return []
+        found: list[tuple[int, str]] = []
         for edge in graph.edges_from(exit_id):
             if (
                 edge.line_id != line_id
@@ -1246,7 +1208,7 @@ class _Tracks:
                 continue
             lane = self._seam_lane(edge.target, exit_id, slot)
             if lane is not None:
-                found.add(lane)
+                found.append((lane, edge.target))
         return found
 
     def _pin_fits_bundles(
@@ -1591,33 +1553,33 @@ class _Tracks:
             return nearest
         return None
 
-    def perpendicular_seams(self) -> dict[str, dict[str, int]]:
-        """Per perpendicular port every line of which crosses a straight seam
-        to a facing flow-side port centred on it, each line's offset that
-        keeps it straight (see the module docstring)."""
+    def perpendicular_seams(self) -> dict[str, dict[str, _Seamed]]:
+        """Per perpendicular port :attr:`LaneRule.PERPENDICULAR_SEAM` holds
+        straight, each line's offset that keeps it straight."""
         graph = self.graph
-        out: dict[str, dict[str, int]] = {}
+        out: dict[str, dict[str, _Seamed]] = {}
         for port_id in sorted(graph.ports):
             lines = graph.station_lines(port_id)
             if not self.perpendicular(port_id) or any(
                 (port_id, lid) not in self.lanes for lid in lines
             ):
                 continue
-            straight: dict[str, int] = {}
+            straight: dict[str, _Seamed] = {}
             clash = False
             for lid in lines:
-                found = {
-                    k
-                    for flow_end in self._facing_ends(port_id, lid)
-                    if (k := self._seam_offset(port_id, flow_end, lid)) is not None
-                }
+                found: dict[int, list[str]] = {}
+                for flow_end in self._facing_ends(port_id, lid):
+                    k = self._seam_offset(port_id, flow_end, lid)
+                    if k is not None:
+                        found.setdefault(k, []).append(flow_end)
                 if len(found) == 1:
-                    straight[lid] = found.pop()
+                    ((k, ends),) = found.items()
+                    straight[lid] = _Seamed(k, tuple(ends))
                 clash |= len(found) > 1
             if (
                 not clash
                 and len(straight) == len(lines)
-                and len(set(straight.values())) == len(lines)
+                and len({s.offset for s in straight.values()}) == len(lines)
             ):
                 out[port_id] = straight
         return out
@@ -1730,10 +1692,7 @@ class _Tracks:
         return True
 
     def _rail_section(self, section_id: str) -> None:
-        """A rail section's lanes are its rails, read from the rail owner's
-        assignment: a station's line takes its rail's index, top rail first,
-        and a port's bundle takes its lines in rail order.  Every line in a
-        rail section has a rail, so a line without one is a broken lay."""
+        """Lanes *section_id* by :attr:`LaneRule.RAIL`."""
         graph = self.graph
         rails = graph._rail_y[section_id]
         rank = {
@@ -1745,7 +1704,8 @@ class _Tracks:
                 continue
             lines = sorted(graph.station_lines(node), key=rank.__getitem__)
             for k, lid in enumerate(lines):
-                self.lanes[(node, lid)] = k if node in graph.ports else rank[lid]
+                lane = k if node in graph.ports else rank[lid]
+                self.lanes.put((node, lid), LaneWhy(LaneRule.RAIL, (), lane))
 
     def _runs(self, section_id: str) -> _Section:
         graph = self.graph
@@ -2080,7 +2040,14 @@ class _Tracks:
         *run* in *section_id*."""
 
         def forced(left: AbstractSet[str]) -> None:
-            self.forced.append(ForcedCrossing(section_id, run, tuple(sorted(left))))
+            self.forced.append(
+                ForcedCrossing(
+                    section_id,
+                    run,
+                    tuple(sorted(left)),
+                    rule=LaneRule.MERGE_CYCLE_CROSSING,
+                )
+            )
 
         return merge_relations(lines, succ, key, on_cycle=forced)
 
@@ -2152,13 +2119,15 @@ class _Tracks:
                 ]
                 for i, lid in zip(sorted(order.index(lid) for lid in seq), seq):
                     order[i] = lid
-        fixed: dict[str, int] = {}
+        fixed: _Book[str] = _Book()
         for n in members:
             for lid in graph.station_lines(n):
                 slot = self.fan_slots.get((n, lid))
                 if slot is None:
                     continue
-                if fixed.setdefault(lid, slot) != slot:
+                if lid not in fixed:
+                    fixed.put(lid, LaneWhy(LaneRule.FAN_SLOT, (n,), slot))
+                elif fixed[lid] != slot:
                     raise PlanError(
                         f"fan carriers on run {key!r} of {sec.id!r} give "
                         f"{lid!r} slots {fixed[lid]} and {slot}; a run holds "
@@ -2167,9 +2136,10 @@ class _Tracks:
                         rule="lanes",
                         subject=(sec.id, key, lid),
                     )
-        pins = self._part_pins(run, fixed)
-        for lid, lane in pins.items():
-            fixed.setdefault(lid, lane)
+        kept = self._part_pins(run, fixed)
+        for lid, why in kept.items():
+            fixed.fix(lid, why)
+        pins = {lid: why.lane for lid, why in kept.items()}
         conflict = partial(
             self._conflict,
             spans=self._spans(sec.id, members, run.present),
@@ -2177,17 +2147,17 @@ class _Tracks:
             nodes=members,
         )
         for n in members:
-            for lid, lane in self.seam_lanes.get(n, {}).items():
+            seam = self.seam_lanes.get(n, _Book())
+            for lid, lane in seam.items():
                 if fixed.get(lid, lane) == lane and not any(
                     k == lane and m != lid and conflict(lid, m)
                     for m, k in fixed.items()
                 ):
-                    fixed[lid] = pins[lid] = lane
-                else:
-                    self.seam_sources.pop((n, lid), None)
-        fan_seamed = self._fan_seam_pins(members, fixed)
-        for lid, lane in fan_seamed.items():
-            fixed[lid] = pins[lid] = lane
+                    fixed.fix(lid, seam.why(lid))
+                    pins[lid] = lane
+        for lid, why in self._fan_seam_pins(members, fixed).items():
+            fixed.put(lid, why)
+            pins[lid] = why.lane
         if pins and chains:
             lanes = self._fill_bundled(
                 run, order, section_order, fixed, pins, mates, conflict
@@ -2200,18 +2170,19 @@ class _Tracks:
             members, lanes, self._end_pinned_lanes(run, lanes, fixed), fixed
         )
 
+        def why_at(n: str, lid: str) -> LaneWhy:
+            return ends.why((n, lid)) if (n, lid) in ends else lanes.why(lid)
+
         def lane_at(n: str, lid: str) -> int:
-            return ends.get((n, lid), lanes[lid])
+            return why_at(n, lid).final
 
         for n in members:
             if n in self.seam_lanes:
-                self.seam_lanes[n] = {
-                    lid: lane_at(n, lid) for lid in self.seam_lanes[n]
-                }
+                self.seam_lanes[n] = _Book(
+                    {lid: why_at(n, lid) for lid in self.seam_lanes[n]}
+                )
             for lid in graph.station_lines(n):
-                self.lanes[(n, lid)] = lane_at(n, lid)
-                if lid in fan_seamed:
-                    self.fan_seams[(n, lid)] = lane_at(n, lid)
+                self.lanes.put((n, lid), why_at(n, lid))
         self._seat_riders(sec, key, lane_at)
 
     def _loop_led_order(
@@ -2302,7 +2273,7 @@ class _Tracks:
     def _seat_riders(
         self, sec: _Section, key: str, lane_at: Callable[[str, str], int]
     ) -> None:
-        """Seat run *key*'s loop riders on their sources' lanes there."""
+        """Seat run *key*'s loop riders by :attr:`LaneRule.LOOP_RIDER`."""
         graph = self.graph
         for node, lid, sources in sec.riders.get(key, ()):
             held = sorted({lane_at(source, lid) for source in sources})
@@ -2328,7 +2299,7 @@ class _Tracks:
                     rule="loops",
                     subject=(sec.id, node, lid, taken[0]),
                 )
-            self.lanes[(node, lid)] = lane
+            self.lanes.put((node, lid), LaneWhy(LaneRule.LOOP_RIDER, sources, lane))
 
     def _check_rider_steps(self, sec: _Section) -> None:
         """Raise where a loop rider's line steps lanes along a level edge."""
@@ -2360,13 +2331,12 @@ class _Tracks:
     def _close_up(
         self,
         members: Sequence[str],
-        lanes: Mapping[str, int],
-        ends: dict[tuple[str, str], int],
+        lanes: _Book[str],
+        ends: _Book[tuple[str, str]],
         fixed: Mapping[str, int],
-    ) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
-        """*lanes* and *ends* with the lanes between the run's outermost
-        closed up about its lowest pinned lane (else its lowest), where that
-        moves no lane *fixed* or *ends* holds."""
+    ) -> tuple[_Book[str], _Book[tuple[str, str]]]:
+        """*lanes* and *ends* moved by :attr:`LaneRule.CLOSE_UP`, *fixed* the
+        pinned lanes."""
         graph = self.graph
 
         def lane_at(n: str, lid: str) -> int:
@@ -2408,27 +2378,17 @@ class _Tracks:
             return anchor - close(anchor) + close(v)
 
         if not all(pack(v) == v for v in pinned):
-            return dict(lanes), ends
-        return (
-            {lid: pack(v) for lid, v in lanes.items()},
-            {key: pack(v) for key, v in ends.items()},
+            return lanes, ends
+        return _moved(lanes, pack, LaneRule.CLOSE_UP), _moved(
+            ends, pack, LaneRule.CLOSE_UP
         )
 
     def _end_pinned_lanes(
-        self, run: _Run, lanes: Mapping[str, int], fixed: Mapping[str, int]
-    ) -> dict[tuple[str, str], int]:
-        """Each ``(node, line)`` of *run* a lane-end pin seats, with its lane.
-
-        A line its section pins to an end of the lane order
-        (``Section.lane_ends``) and no fixed lane holds is pinned on each piece
-        of it the run carries (nodes its edges join along the run) that it
-        reaches wholly from the contenders that set the pin
-        (``Section.lane_end_seeds``).  Pieces sharing a node form a cluster:
-        its pinned lines step past the lowest (a negative pin) or highest lane
-        the cluster's other lines hold, the furthest-out pin outermost and lines
-        pinned as far keeping the order of the lanes they were filled on.  A
-        cluster with no other lines takes lanes from 0 in that same order.
-        """
+        self, run: _Run, lanes: _Book[str], fixed: Mapping[str, int]
+    ) -> _Book[tuple[str, str]]:
+        """Each ``(node, line)`` of *run* :attr:`LaneRule.END_PIN` seats, each
+        over the run's own lane for the line.  Pieces sharing a node are taken
+        together as a cluster."""
         graph = self.graph
         section = graph.sections[run.sec.id]
         ends = {
@@ -2447,31 +2407,39 @@ class _Tracks:
             joined = [c for c in clusters if any(item[1] & other for _l, other in c)]
             merged = [item, *(x for c in joined for x in c)]
             clusters = [c for c in clusters if c not in joined] + [merged]
-        out: dict[tuple[str, str], int] = {}
+        out: _Book[tuple[str, str]] = _Book()
         for cluster in clusters:
             nodes = frozenset().union(*(piece for _lid, piece in cluster))
             pinned = {lid for lid, _piece in cluster}
-            others = [
-                lanes[m]
+            others = {
+                (lanes[m], m)
                 for n in nodes
                 for m in graph.station_lines(n)
                 if m not in pinned
-            ]
+            }
+            edges: tuple[tuple[int, int, tuple[str, ...]], ...]
             if others:
-                edges = ((-1, min(others)), (1, max(others)))
+                lo, hi = min(v for v, _m in others), max(v for v, _m in others)
+                edges = (
+                    (-1, lo, (min(m for v, m in others if v == lo),)),
+                    (1, hi, (min(m for v, m in others if v == hi),)),
+                )
             else:
                 below = sum(1 for lid in pinned if ends[lid] < 0)
-                edges = ((-1, below), (1, below - 1))
-            for toward, edge in edges:
+                edges = ((-1, below, ()), (1, below - 1, ()))
+            for toward, edge, holder in edges:
                 stack = sorted(
                     (lid for lid in pinned if ends[lid] * toward > 0),
                     key=lambda lid: (abs(ends[lid]), toward * lanes[lid], lid),
                 )
                 for k, lid in enumerate(stack, start=1):
+                    why = LaneWhy(
+                        LaneRule.END_PIN, holder, edge + toward * k, over=lanes.why(lid)
+                    )
                     for piece_lid, piece in cluster:
                         if piece_lid == lid:
                             for n in piece:
-                                out[(n, lid)] = edge + toward * k
+                                out.put((n, lid), why)
         return out
 
     def _line_pieces(self, run: _Run, lid: str) -> list[frozenset[str]]:
@@ -2498,19 +2466,21 @@ class _Tracks:
 
     def _fan_seam_pins(
         self, members: Sequence[str], fixed: Mapping[str, int]
-    ) -> dict[str, int]:
-        """Each line *fixed* lacks that a fan seam fixes on the run of
-        *members*, with its lane."""
-        found: dict[str, set[int]] = {}
+    ) -> dict[str, LaneWhy]:
+        """Each line *fixed* lacks that :attr:`LaneRule.FAN_SEAM` fixes on the
+        run of *members*."""
+        found: dict[str, dict[int, tuple[str, str]]] = {}
         for n in members:
             for lid in self.graph.station_lines(n):
                 if lid not in fixed:
-                    found.setdefault(lid, set()).update(self._fan_seam_lanes(n, lid))
+                    at = found.setdefault(lid, {})
+                    for lane, entry_id in self._fan_seam_lanes(n, lid):
+                        at.setdefault(lane, (n, entry_id))
         held = set(fixed.values())
-        out: dict[str, int] = {}
+        out: dict[str, LaneWhy] = {}
         for lid, lanes in sorted(found.items()):
             if len(lanes) == 1 and (lane := min(lanes)) not in held:
-                out[lid] = lane
+                out[lid] = LaneWhy(LaneRule.FAN_SEAM, lanes[lane], lane)
                 held.add(lane)
         return out
 
@@ -2553,7 +2523,10 @@ class _Tracks:
                         mates.append((a, b))
                         continue
                     crossing = ForcedCrossing(
-                        run.sec.id, run.key, tuple(sorted((a, b)))
+                        run.sec.id,
+                        run.key,
+                        tuple(sorted((a, b))),
+                        rule=LaneRule.LATER_PART_BUNDLES,
                     )
                     if crossing not in self.forced:
                         self.forced.append(crossing)
@@ -2746,10 +2719,10 @@ class _Tracks:
                         return lateral
         return None
 
-    def _part_pins(self, run: _Run, fixed: Mapping[str, int]) -> dict[str, int]:
-        """Lanes the run's lines keep from an earlier part of their level run,
-        or from a node whose whole bundle continues into the run as all of it,
-        unless it turns there into a perpendicular port."""
+    def _part_pins(self, run: _Run, fixed: Mapping[str, int]) -> dict[str, LaneWhy]:
+        """Lanes the run's lines keep by :attr:`LaneRule.BUNDLE_KEEP`, else
+        :attr:`LaneRule.PART_KEEP`, the first source to keep a line naming
+        it."""
         sec, sid = run.sec, run.sec.id
         into: dict[str, set[str]] = {}
         for (target, lid), sources in sec.ins.items():
@@ -2758,7 +2731,7 @@ class _Tracks:
             )
             for node in sources if onto else ():
                 into.setdefault(_edge_source(sec, node, lid), set()).add(lid)
-        pins: dict[str, int] = {}
+        pins: dict[str, LaneWhy] = {}
         for (target, lid), sources in sorted(sec.ins.items()):
             if target not in run.member_set:
                 continue
@@ -2780,10 +2753,11 @@ class _Tracks:
                         > SAME_Y_TOLERANCE
                     )
                     or fixed.get(lid, lane) != lane
-                    or pins.get(lid, lane) != lane
+                    or lid in pins
                 ):
                     continue
-                pins[lid] = lane
+                rule = LaneRule.BUNDLE_KEEP if whole else LaneRule.PART_KEEP
+                pins[lid] = LaneWhy(rule, (source,), lane)
         return pins
 
     def _bundles_into(self, run: _Run, earlier_only: bool = False) -> list[list[str]]:
@@ -2815,25 +2789,28 @@ class _Tracks:
         run: _Run,
         order: Sequence[str],
         section_order: Sequence[str],
-        fixed: dict[str, int],
+        fixed: _Book[str],
         pins: Mapping[str, int],
         mates: Sequence[tuple[str, str]],
         conflict: _Conflict,
-    ) -> dict[str, int]:
+    ) -> _Book[str]:
+        """Lanes *run* by :attr:`LaneRule.BUNDLED_PART`, dropping from *fixed*
+        the pins it drops."""
         present = run.present
         before: dict[str, set[str]] = {lid: set() for lid in present}
         for a, b in mates:
             before[b].add(a)
         slotted = {lid for n, lid in self.fan_slots if n in run.member_set}
+        dropped: dict[str, LaneWhy] = {}
         for lid in sorted(pins):
             if (
                 lid not in slotted
                 and fixed.get(lid) == pins[lid]
                 and any(m in pins and pins[m] >= pins[lid] for m in before[lid])
             ):
-                del fixed[lid]
+                dropped[lid] = fixed.drop(lid)
         taken = set(fixed.values())
-        lanes = dict(fixed)
+        lanes = fixed.copy()
         ranked = [lid for lid in section_order if lid in run.present]
         slot: dict[str, int] = {}
         for j, lid in enumerate(ranked):
@@ -2841,11 +2818,15 @@ class _Tracks:
                 (slot[m] for m in ranked[:j] if conflict(lid, m)), default=-1
             )
         last = -1
+        last_lid: str | None = None
         for lid in order:
             if lid in lanes:
                 continue
-            lo = max([lanes[m] + 1 for m in before[lid] if m in lanes] + [last + 1, 0])
-            hi = min(
+            lifts = [(lanes[m] + 1, m) for m in sorted(before[lid]) if m in lanes]
+            if last_lid is not None:
+                lifts.append((last + 1, last_lid))
+            lo = max([k for k, _m in lifts] + [last + 1, 0])
+            caps = [
                 (
                     fixed[m]
                     - 1
@@ -2856,14 +2837,18 @@ class _Tracks:
                         and x != lid
                         and lid in before[x]
                         and x in before[m]
-                    )
-                    for m in present
-                    if lid in before[m] and m in fixed
-                ),
-                default=None,
-            )
+                    ),
+                    m,
+                )
+                for m in present
+                if lid in before[m] and m in fixed
+            ]
+            hi = min((k for k, _m in caps), default=None)
             start = max(slot[lid], lo)
+            binds = lid if slot[lid] >= lo else next(m for k, m in lifts if k == lo)
             if hi is not None and hi >= lo:
+                if hi < start:
+                    binds = next(m for k, m in caps if k == hi)
                 start = min(start, hi)
             top = (
                 hi
@@ -2877,9 +2862,18 @@ class _Tracks:
                 lane = max(start, lo)
                 while lane in taken:
                     lane += 1
-            lanes[lid] = lane
+            lanes.put(
+                lid,
+                LaneWhy(
+                    LaneRule.BUNDLED_PART,
+                    (binds,),
+                    start,
+                    _then(LaneRule.STEP_CLEAR, start, lane),
+                    dropped.get(lid),
+                ),
+            )
             taken.add(lane)
-            last = lane
+            last, last_lid = lane, lid
         return lanes
 
     def _fill(
@@ -2887,14 +2881,20 @@ class _Tracks:
         run: _Run,
         order: Sequence[str],
         slots: Mapping[str, int],
-        fixed: Mapping[str, int],
+        fixed: _Book[str],
         pinned: bool,
         arrival: Mapping[str, float],
         conflict: _Conflict,
         riding: set[str],
         joins: Mapping[str, str],
-    ) -> dict[str, int]:
-        lanes = dict(fixed)
+    ) -> _Book[str]:
+        """Lanes *run*'s lines *fixed* lacks, in *order*: by
+        :attr:`LaneRule.SEAMED_SIDE` in a seam-pinned run, else by
+        :attr:`LaneRule.FILL_PAST`, :attr:`LaneRule.HAND_OVER` or
+        :attr:`LaneRule.RUN_FLOOR`, moved by :attr:`LaneRule.BELOW_PIN`,
+        :attr:`LaneRule.PINNED_FLOOR`, :attr:`LaneRule.STEP_CLEAR` and
+        :attr:`LaneRule.BREEZE`."""
+        lanes = fixed.copy()
         taken = set(fixed.values())
         base = self._pinned_floor(order, fixed) if pinned else 0
         seamed = pinned and any(n in self.seam_lanes for n in run.members)
@@ -2908,22 +2908,30 @@ class _Tracks:
                         joins.get(lid), arrival[lid], fixed
                     )
                 later = [m for m in order[i + 1 :] if m not in riding]
-                lane = self._born_lane(
+                why = self._born_lane(
                     run, lid, later, side, mates, lanes, fixed, conflict
                 )
-                lanes[lid] = self._clear_breeze(run, lid, lane, lanes, taken)
-                taken.add(lanes[lid])
+                lane = self._clear_breeze(run, lid, why.final, lanes, taken)
+                if lane != why.final:
+                    why = why.moved(Step(LaneRule.BREEZE, lane))
+                lanes.put(lid, why)
+                taken.add(lane)
                 continue
-            below = [lanes[m] for m in order[:i] if m in lanes and conflict(lid, m)]
-            floor = max(below) + 1 if below else base
-            lane = floor
-            if not below:
-                lane = slots[lid] if pinned else min(slots[x] for x in run.present)
+            below = [m for m in order[:i] if m in lanes and conflict(lid, m)]
+            if below:
+                past = max(below, key=lanes.__getitem__)
+                floor = lanes[past] + 1
+                why = LaneWhy(LaneRule.FILL_PAST, (past,), floor)
+            else:
+                floor = base
+                own = lid if pinned else min(run.present, key=slots.__getitem__)
+                why = LaneWhy(LaneRule.RUN_FLOOR, (own,), slots[own])
                 partner = self._partner_lane(
                     run, lid, order[:i], lanes, conflict, arrival[lid]
                 )
-                if partner is not None and (partner >= base or not pinned):
-                    lane = partner
+                if partner is not None and (partner[0] >= base or not pinned):
+                    why = LaneWhy(LaneRule.HAND_OVER, (partner[1],), partner[0])
+            lane = why.final
             if pinned:
                 after = next(
                     (
@@ -2939,12 +2947,29 @@ class _Tracks:
                         for x in order[i + 1 : after]
                         if x not in fixed and conflict(lid, x)
                     )
-                    lane = max(min(lane, fixed[order[after]] - room - 1), floor)
-            while any(
-                lanes[m] == lane and conflict(lid, m) for m in lanes
-            ) or self._breezes(run, lid, lane, lanes):
+                    cap = fixed[order[after]] - room - 1
+                    clamped = max(min(lane, cap), floor)
+                    if clamped != lane:
+                        why = why.moved(
+                            Step(LaneRule.PINNED_FLOOR, clamped)
+                            if cap < floor
+                            else Step(LaneRule.BELOW_PIN, clamped, (order[after],))
+                        )
+                        lane = clamped
+            while True:
+                if any(lanes[m] == lane and conflict(lid, m) for m in lanes):
+                    rule = LaneRule.STEP_CLEAR
+                elif self._breezes(run, lid, lane, lanes):
+                    rule = LaneRule.BREEZE
+                else:
+                    break
                 lane += 1
-            lanes[lid] = lane
+                why = (
+                    replace(why, then=(*why.then[:-1], Step(rule, lane)))
+                    if why.then and why.then[-1].rule is rule
+                    else why.moved(Step(rule, lane))
+                )
+            lanes.put(lid, why)
             taken.add(lane)
         return lanes
 
@@ -2974,10 +2999,9 @@ class _Tracks:
         lanes: Mapping[str, int],
         fixed: Mapping[str, int],
         conflict: _Conflict,
-    ) -> int:
-        """The first lane past *mates* on *side* (else from the lowest fixed
-        lane up) no line *lid* coexists with holds; below them, a lane is left
-        for each later line placed below the same mates."""
+    ) -> LaneWhy:
+        """*lid*'s lane by :attr:`LaneRule.SEAMED_SIDE` beside *mates* on
+        *side*, before any breeze moves it."""
 
         def held(lane: int) -> bool:
             return any(lanes[m] == lane and conflict(lid, m) for m in lanes)
@@ -2990,9 +3014,12 @@ class _Tracks:
             lane -= self._born_below(run, later, fixed, mates)
         else:
             lane = min(fixed.values())
+        start = lane
         while held(lane):
             lane += step
-        return lane
+        return LaneWhy(
+            LaneRule.SEAMED_SIDE, mates, start, _then(LaneRule.STEP_CLEAR, start, lane)
+        )
 
     def _born_below(
         self, run: _Run, later: Sequence[str], fixed: Mapping[str, int], mates: _Mates
@@ -3223,12 +3250,11 @@ class _Tracks:
         lanes: Mapping[str, int],
         conflict: _Conflict,
         side: float,
-    ) -> int | None:
-        """The lane of an earlier line *lid* hands over to at a shared station,
-        on the side *lid* arrives from (the lowest lane below, the highest
-        above, else the latest-ordered)."""
+    ) -> tuple[int, str] | None:
+        """The lane :attr:`LaneRule.HAND_OVER` gives *lid* arriving from
+        *side*, with the line handing over."""
         graph = self.graph
-        found: list[int] = []
+        found: list[tuple[int, str]] = []
         for m in reversed(earlier):
             if m not in lanes or m == lid or conflict(lid, m):
                 continue
@@ -3236,7 +3262,7 @@ class _Tracks:
                 lid in graph.station_lines(n) and m in graph.station_lines(n)
                 for n in run.members
             ) and not any(lanes[x] == lanes[m] and conflict(lid, x) for x in lanes):
-                found.append(lanes[m])
+                found.append((lanes[m], m))
         if not found:
             return None
         if side < 0:
@@ -3372,6 +3398,26 @@ class _Tracks:
         return found
 
 
+def _then(rule: LaneRule, start: int, lane: int) -> tuple[Step, ...]:
+    """A move by *rule* from *start* to *lane*, none where they agree."""
+    return () if lane == start else (Step(rule, lane),)
+
+
+def _moved(book: _Book[_K], place: Callable[[int], int], rule: LaneRule) -> _Book[_K]:
+    """*book* with each lane *place* moves moved by *rule*."""
+    out = book.copy()
+    for key, lane in book.items():
+        if (to := place(lane)) != lane:
+            out.move(key, Step(rule, to))
+    return out
+
+
+def _decided_by(why: LaneWhy, rule: LaneRule) -> bool:
+    """Whether *rule* set *why*'s value, agreed with it or set a value it
+    replaced."""
+    return any(d.rule is rule for d in why.decisions())
+
+
 def _reaches(succ: Mapping[str, set[str]], start: str, goal: str) -> bool:
     """Whether *goal* follows *start* through *succ*."""
     seen, stack = {start}, [start]
@@ -3460,35 +3506,37 @@ def _boxes_across(graph: MetroGraph, a: str, b: str, at: float, axis: str) -> bo
 
 def _fill_round_pins(
     order: Sequence[str],
-    pins: Mapping[str, int],
+    pins: _Book[str],
     bundles: Sequence[Sequence[str]] = (),
-) -> dict[str, int]:
-    """Lanes for an entry's lines ascending in *order*: pinned lines on their
-    pins, lines before the first pinned one on the free lanes below it nearest
-    first, and every later line on the first free lane past the line before,
-    unless that passes a pin one of *bundles* carries it ahead of: then on
-    the nearest free lane below the line before, when no bundle carries a
-    line that passes ahead of it."""
-    lanes = dict(pins)
+) -> _Book[str]:
+    """Lanes for an entry's lines ascending in *order*: *pins* kept, the rest
+    by :attr:`LaneRule.SEAM_FILL` round them, *bundles* the feeding bundles."""
+    lanes = pins.copy()
     taken = set(pins.values())
     first = next(i for i, lid in enumerate(order) if lid in pins)
-    lane = pins[order[first]]
+    anchor = order[first]
+    lane = pins[anchor]
     for lid in reversed(order[:first]):
         lane -= 1
         while lane in taken:
             lane -= 1
-        lanes[lid] = lane
+        lanes.put(lid, LaneWhy(LaneRule.SEAM_FILL, (anchor,), lane))
         taken.add(lane)
-    previous = pins[order[first]]
+    previous, beside = pins[anchor], anchor
     for lid in order[first:]:
         if lid in pins:
-            previous = max(previous, pins[lid])
+            if pins[lid] > previous:
+                previous, beside = pins[lid], lid
             continue
         lane = previous + 1
         while lane in taken:
             lane += 1
-        passed = [m for m, k in pins.items() if previous < k < lane]
-        if any(_carries_ahead(bundles, lid, m) for m in passed):
+        ahead = [
+            m
+            for m, k in pins.items()
+            if previous < k < lane and _carries_ahead(bundles, lid, m)
+        ]
+        if ahead:
             below = previous - 1
             while below in taken:
                 below -= 1
@@ -3497,12 +3545,12 @@ def _fill_round_pins(
                 for m, k in lanes.items()
                 if below < k <= previous
             ):
-                lanes[lid] = below
+                lanes.put(lid, LaneWhy(LaneRule.SEAM_FILL, (beside, ahead[0]), below))
                 taken.add(below)
                 continue
-        lanes[lid] = lane
+        lanes.put(lid, LaneWhy(LaneRule.SEAM_FILL, (beside,), lane))
         taken.add(lane)
-        previous = lane
+        previous, beside = lane, lid
     return lanes
 
 

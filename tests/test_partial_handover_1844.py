@@ -21,6 +21,7 @@ import pytest
 from nf_metro.layout import engine
 from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.lane_plan import ForcedCrossing
+from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.phases._common import _section_trunk_y
 from nf_metro.layout.phases.guards import (
     PhaseInvariantError,
@@ -190,10 +191,17 @@ def _cross(p, q) -> bool:
 
 def test_line_c_crosses_the_risers_where_the_record_says() -> None:
     graph, _offsets = _witness()
-    assert (
-        ForcedCrossing(REPORT, None, ("c", "a", "b"), REPORT_ENTRY, ALIGN_EXIT)
-        in graph._lane_plan.tracks.forced
+    forced = graph._lane_plan.tracks.forced
+    crossing = ForcedCrossing(
+        REPORT,
+        None,
+        ("c", "a", "b"),
+        REPORT_ENTRY,
+        ALIGN_EXIT,
+        rule=LaneRule.SEAM_PIN_CROSSING,
     )
+    assert crossing in forced
+    assert forced[forced.index(crossing)].rule is crossing.rule
     svg = _svg(graph)
     lo = graph.stations[CALL_EXIT].x
     hi = graph.stations[REPORT_ENTRY].x
@@ -207,7 +215,7 @@ def test_the_shallow_feeder_check_exempts_only_recorded_pairs() -> None:
     assert check_convergence_shallow_feeder_concentric(graph, offsets) == []
     plan = graph._lane_plan
     kept = tuple(
-        ForcedCrossing(REPORT, None, ("c", "a"), REPORT_ENTRY, ALIGN_EXIT)
+        ForcedCrossing(REPORT, None, ("c", "a"), REPORT_ENTRY, ALIGN_EXIT, rule=f.rule)
         if f.port == REPORT_ENTRY and f.across == ALIGN_EXIT
         else f
         for f in plan.tracks.forced

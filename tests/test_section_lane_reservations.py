@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 from corpus_sweep import corpus_check
+from test_lane_plan import recorded_seam_pins
 
 from nf_metro.api import render_string
 from nf_metro.layout import lane_plan as lane_plan_module
@@ -83,17 +84,11 @@ def _lane_graph(path: Path):
     settled: list = []
     real = svg._settle_render_geometry
     built: list[tuple[object, dict[tuple[str, str], str]]] = []
-    planners: list[lane_plan_module._Tracks] = []
     real_build = lane_plan_module.build_lane_plan
-
-    class Kept(lane_plan_module._Tracks):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            planners.append(self)
 
     def build(graph):
         plan = real_build(graph)
-        built.append((plan, planners[-1].seam_sources))
+        built.append((plan, recorded_seam_pins(plan)))
         return plan
 
     def settle(graph, *args, **kwargs):
@@ -105,7 +100,6 @@ def _lane_graph(path: Path):
     with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
         warnings.simplefilter("ignore")
         mp.setattr(svg, "_settle_render_geometry", settle)
-        mp.setattr(lane_plan_module, "_Tracks", Kept)
         mp.setattr(lane_plan_module, "build_lane_plan", build)
         with contextlib.suppress(Exception):
             render_string(

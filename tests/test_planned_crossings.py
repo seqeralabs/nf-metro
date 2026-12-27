@@ -25,6 +25,7 @@ from nf_metro.layout.lane_plan import (
     recorded_crossing_pairs,
     recorded_lane_plan,
 )
+from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.invariants import check_bundle_order_preserved
 from nf_metro.parser.model import MetroGraph
@@ -98,10 +99,16 @@ def test_an_entry_crossing_lies_in_the_bundles_last_bend() -> None:
     and exchanges the recorded pair there, nowhere else."""
     graph, _drawn, routes = _settled(CARRY_SANDWICH)
     assert graph._lane_plan is not None
-    assert (
-        ForcedCrossing("sec3", None, ("l0", "l1"), "sec3__entry_left")
-        in graph._lane_plan.tracks.forced
+    forced = graph._lane_plan.tracks.forced
+    crossing = ForcedCrossing(
+        "sec3",
+        None,
+        ("l0", "l1"),
+        "sec3__entry_left",
+        rule=LaneRule.SEAM_OPPOSED_CROSSING,
     )
+    assert crossing in forced
+    assert forced[forced.index(crossing)].rule is crossing.rule
     pair = [
         _route(routes, "__junction_sec0__exit_top", "sec3__entry_left", line)
         for line in ("l0", "l1")
@@ -122,6 +129,7 @@ def test_an_interleaved_entry_lane_records_its_crossing() -> None:
             ("l3", "l0", "l1", "l2"),
             "sec1__entry_left",
             turn="s1n1",
+            rule=LaneRule.TURN_CROSSING,
         ),
         ForcedCrossing(
             "sec2",
@@ -129,8 +137,13 @@ def test_an_interleaved_entry_lane_records_its_crossing() -> None:
             ("l0", "l2", "l3", "l4"),
             "sec2__entry_left",
             "sec1__exit_right",
+            rule=LaneRule.INTERLEAVE_CROSSING,
         ),
     )
+    assert [f.rule for f in graph._lane_plan.tracks.forced] == [
+        LaneRule.TURN_CROSSING,
+        LaneRule.INTERLEAVE_CROSSING,
+    ]
 
 
 def test_a_perpendicular_exit_takes_its_fed_entrys_gaps() -> None:
@@ -230,6 +243,7 @@ def test_a_later_corridor_joiner_past_the_earlier_records_its_crossing() -> None
             ("svvcf", "snvvcf"),
             "annotation__entry_right",
             "small_variants__exit_right",
+            rule=LaneRule.CORRIDOR_JOIN_CROSSING,
         ),
     )
 
