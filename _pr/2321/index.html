@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nf-metro-render-run" content="52108324446">
+<title>Render diff - PR #2321</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f5f7, #1e1e2e);
+    --surface: light-dark(#eaeaef, #2a2a3c);
+    --border: light-dark(#c9c9d4, #3a3a4c);
+    --text: light-dark(#1e1e2e, #e0e0e0);
+    --muted: light-dark(#666, #888);
+    --accent: light-dark(#1a8575, #4ec9b0);
+    --added: light-dark(rgba(46,160,67,.25), rgba(46,160,67,.44));
+    --removed: light-dark(rgba(218,54,52,.25), rgba(218,54,52,.44));
+  }
+  [data-scheme="dark"] { color-scheme: dark; }
+  [data-scheme="light"] { color-scheme: light; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 2rem;
+    line-height: 1.5;
+  }
+  .page-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  h1 {
+    font-size: 1.5rem;
+    color: var(--accent);
+  }
+  .scheme-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 0.35rem 0.75rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .scheme-btn:hover { background: var(--border); }
+  .summary {
+    color: var(--muted);
+    margin-bottom: 2rem;
+    font-size: 0.95rem;
+  }
+  .toc {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .toc h2 {
+    font-size: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--accent);
+  }
+  .toc h3 {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 0.5rem;
+    margin-bottom: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .toc ul {
+    list-style: none;
+    columns: 2;
+    column-gap: 2rem;
+  }
+  .toc li {
+    margin-bottom: 0.25rem;
+  }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .toc a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    margin-left: 0.4rem;
+    vertical-align: middle;
+  }
+  .badge-changed { background: var(--border); }
+  .badge-added { background: var(--added); }
+  .badge-removed { background: var(--removed); }
+  .section-header {
+    font-size: 1.3rem;
+    color: var(--accent);
+    margin-top: 2.5rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--border);
+  }
+  .diff-entry {
+    margin-bottom: 3rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .diff-entry h3 {
+    font-size: 1.1rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-entry .cv { padding: 0.75rem 1rem 1rem; }
+  .cv {
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
+  }
+.cv {
+  --cv-gap: 12px;
+  --cv-pad: 8px;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cv-views,
+.cv-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-bar button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--cv-ink);
+  background: var(--cv-bg);
+  color: var(--cv-ink);
+  cursor: pointer;
+}
+.cv-zoom button {
+  min-width: 52px;
+  border-width: 1px;
+}
+.cv-bar button[aria-checked="true"],
+.cv-bar button[aria-pressed="true"] {
+  background: var(--cv-ink);
+  color: var(--cv-bg);
+}
+.cv-bar button:focus-visible,
+.cv-port:focus-visible {
+  outline: 3px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+.cv-cap {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-ink);
+}
+.cv-cap span,
+.cv figcaption span {
+  font-weight: 400;
+  color: var(--cv-mute);
+}
+.cv-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cv-mute);
+}
+.cv-port {
+  overflow: auto;
+  cursor: pointer;
+  background: var(--cv-card);
+}
+.cv[data-zoomed] .cv-port {
+  max-height: 80vh;
+}
+.cv[data-mode="both"] .cv-port,
+.cv[data-mode="diff"] .cv-port {
+  cursor: default;
+}
+.cv-stage {
+  display: grid;
+  justify-content: start;
+  align-items: start;
+  padding: var(--cv-pad);
+  isolation: isolate;
+}
+.cv-fig {
+  margin: 0;
+  grid-area: 1/1;
+  visibility: hidden;
+}
+.cv-fig.on {
+  visibility: visible;
+}
+.cv-fig figcaption {
+  display: none;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--cv-ink);
+}
+.cv[data-mode="both"] .cv-stage {
+  gap: var(--cv-gap);
+}
+.cv[data-mode="both"] .cv-fig {
+  grid-area: auto;
+  visibility: visible;
+}
+.cv[data-mode="both"] figcaption {
+  display: block;
+}
+.cv[data-mode="diff"] .cv-fig.blend .cv-media {
+  mix-blend-mode: difference;
+}
+.cv-media {
+  overflow: hidden;
+}
+.cv-media img,
+.cv-media svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.cv-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--cv-warn);
+  border: 3px dashed var(--cv-warn);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 14px,
+    color-mix(in srgb, var(--cv-warn) 10%, transparent) 14px 28px
+  );
+}
+.cv-none span {
+  background: var(--cv-bg);
+  padding: 8px 12px;
+  max-width: 60ch;
+}
+
+  .intro {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+  .intro summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .intro p {
+    margin-top: 0.75rem;
+  }
+  .intro ul {
+    margin-top: 0.5rem;
+    padding-left: 1.5rem;
+  }
+  .intro li {
+    margin-bottom: 0.25rem;
+  }
+  .intro code {
+    background: var(--border);
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px;
+    font-size: 0.85em;
+  }
+  .intro a {
+    color: var(--accent);
+  }
+  .metrics {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .metrics h2 {
+    font-size: 1rem;
+    margin-bottom: 0.25rem;
+    color: var(--accent);
+  }
+  .metrics .caption {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-bottom: 0.75rem;
+  }
+  .metrics table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.82rem;
+  }
+  .metrics th, .metrics td {
+    padding: 0.3rem 0.6rem;
+    text-align: right;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .metrics th:first-child, .metrics td:first-child {
+    text-align: left;
+  }
+  .metrics th {
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.7rem;
+  }
+  .metrics td a { color: var(--text); text-decoration: none; }
+  .metrics td a:hover { color: var(--accent); }
+  .m-flat { color: var(--muted); }
+  .m-better { color: light-dark(#1a8575, #4ec9b0); font-weight: 600; }
+  .m-worse { color: light-dark(#c0392b, #f38ba8); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-header">
+  <h1>Render diff - PR #2321</h1>
+  <button id="scheme-toggle" class="scheme-btn">System</button>
+</div>
+<p class="summary">1 added out of 619 total renders. Generated 2026-12-27 12:31 UTC.</p>
+<details class="intro">
+<summary>What is this page?</summary>
+<p>
+<a href="https://github.com/seqeralabs/nf-metro">nf-metro</a>
+generates metro-map-style SVG diagrams from Mermaid graph definitions.
+This page is automatically generated for every pull request and shows
+<strong>only the renders that changed</strong> compared to the
+<code>main</code> branch.
+</p>
+<p>
+Use it to check that code changes produce the intended visual result
+without unexpected side-effects on other diagrams. Each entry shows
+the <strong>base</strong> (main) render on the left and the
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
+</p>
+<p><strong>What to look for:</strong></p>
+<ul>
+<li>Intended improvements in the PR column</li>
+<li>Unintended regressions (overlapping lines, shifted labels,
+    broken routing) in diagrams you did not mean to change</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
+</ul>
+</details>
+<div class="metrics">
+<h2>Layout-quality metrics</h2>
+<p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
+<table>
+<tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
+<tr><td><a href="#examples__topologies__packed_cell_right_exit_left_entry_wrap_y90">examples__topologies__packed_cell_right_exit_left_entry_wrap_y90</a></td><td class="m-flat">&ndash;&rarr;5</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;1.1</td><td class="m-flat">&ndash;&rarr;82</td><td class="m-flat">&ndash;&rarr;1.5</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;60.0</td><td class="m-flat">&ndash;&rarr;13</td><td class="m-flat">&ndash;&rarr;16%</td></tr>
+</table>
+</div>
+<div class="toc">
+<h2>Changed renders</h2>
+<h3><a href="#section-unlisted-fixtures">Unlisted Fixtures</a></h3>
+<ul>
+<li><a href="#examples__topologies__packed_cell_right_exit_left_entry_wrap_y90">examples__topologies__packed_cell_right_exit_left_entry_wrap_y90</a><span class="badge badge-added">added</span></li>
+</ul>
+</div>
+<h2 class="section-header" id="section-unlisted-fixtures">Unlisted Fixtures</h2>
+
+<div class="diff-entry" id="examples__topologies__packed_cell_right_exit_left_entry_wrap_y90">
+<h3>Examples  Topologies  Packed Cell Right Exit Left Entry Wrap Y90 <span class="badge badge-added">added</span></h3>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base code (map new in PR)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="examples__topologies__packed_cell_right_exit_left_entry_wrap_y90 render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media cv-none"><span>Aborts on base: CurveInvariantError: [packed-cell same-line handoff divergence] packed-cell same-line handoff diverges at __junction_input__exit_right: line &#x27;reference&#x27; opens up toward qc__entry_left but down toward annot__entry_left instead of sharing one corridor before splitting</span></div><figcaption>Base code (map new in PR)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="1721" data-h="827"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1721" height="827" viewBox="0 0 1721 827">
+<defs>
+</defs>
+<style>.nf-metro-bg--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-title--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
+.nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
+.nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-underline--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-legend-bg--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
+.nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-marker-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
+.nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { stroke: light-dark(#0570b0, #0579BF); }
+.nf-metro-line-paint-hifi-fill--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: light-dark(#0570b0, #0579BF); }
+.nf-metro-line-paint-qc-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { stroke: light-dark(#795548, #966959); }
+.nf-metro-line-paint-qc-fill--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr { fill: light-dark(#795548, #966959); }</style>
+<rect x="0" y="0" width="1721" height="827" fill="#f5f5f5" class="nf-metro-bg--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" />
+<text x="29.5" y="30.0" font-size="24.0" fill="#111111" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">nf-core/genomeassembler</text>
+<rect x="30.0" y="70.0" width="330.0" height="640.0" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="input" data-section-lines="hic,hifi,ont,reference,short" />
+<circle cx="41.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="input" />
+<text x="41.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="input">1</text>
+<text x="57.0" y="55.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="input">Inputs</text>
+<rect x="440.0" y="70.0" width="172.0" height="280.0" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="prep" data-section-lines="hic,hifi,ont,short" />
+<circle cx="451.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="prep" />
+<text x="451.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="prep">2</text>
+<text x="467.0" y="55.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="prep">Prepare</text>
+<rect x="662.0" y="70.0" width="322.5" height="280.8" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="assemble" data-section-lines="assembled,hifi,ont" />
+<circle cx="673.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="assemble" />
+<text x="673.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="assemble">3</text>
+<text x="689.0" y="55.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="assemble">Assemble</text>
+<rect x="410.0" y="523.0" width="472.5" height="190.0000000000001" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="polish" data-section-lines="assembled,short" />
+<circle cx="421.0" cy="508.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="polish" />
+<text x="421.0" y="508.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="polish">4</text>
+<text x="437.0" y="508.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="polish">Polish</text>
+<rect x="1065.5" y="523.0" width="404.0" height="280.0000000000002" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="scaffold" data-section-lines="assembled" />
+<circle cx="1076.5" cy="508.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="scaffold" />
+<text x="1076.5" y="508.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="scaffold">5</text>
+<text x="1092.5" y="508.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="scaffold">Scaffold</text>
+<rect x="1065.5" y="70.0" width="384.0" height="375.0" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="qc" data-section-lines="qc,reference,short" />
+<circle cx="1076.5" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="qc" />
+<text x="1076.5" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="qc">6</text>
+<text x="1092.5" y="55.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="qc">QC</text>
+<rect x="1499.5" y="70.0" width="162.0999999999999" height="190.0" rx="8" ry="8" fill="#ededed" stroke="#e6e6e6" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="annot" data-section-lines="annotation,reference" />
+<circle cx="1510.5" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="annot" />
+<text x="1510.5" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="annot">7</text>
+<text x="1526.5" y="55.0" font-size="16.0" fill="#666666" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-section-id="annot">Annotation</text>
+<path d="M1151.5,305.0 L1179.5,305.0 C1185.4719029059381,305.0,1190.7737961453543,301.1786115639376,1192.6622776601685,295.51316701949486 L1216.3377223398315,224.48683298050514 C1218.2262038546457,218.8213884360624,1223.5280970940619,215.0,1229.5,215.0 L1346.5,215.0" stroke="#795548" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-qc--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-qc-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="qc" data-route-id="fasta->kmer:qc" />
+<path d="M1151.5,305.0 L1346.5,305.0" stroke="#795548" stroke-width="3.0" stroke-linecap="round" class="metro-line-qc--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-qc-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="qc" data-route-id="fasta->quast:qc" />
+<path d="M1151.5,305.0 L1179.5,305.0 C1185.4719029059381,305.0,1190.7737961453543,308.8213884360624,1192.6622776601685,314.48683298050514 L1216.3377223398315,385.51316701949486 C1218.2262038546457,391.1786115639376,1223.5280970940619,395.0,1229.5,395.0 L1346.5,395.0" stroke="#795548" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-qc--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-qc-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="qc" data-route-id="fasta->busco:qc" />
+<path d="M1549.5,210.0 L1609.5,210.0" stroke="#ff9800" stroke-width="3.0" stroke-linecap="round" class="metro-line-annotation--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="annotation" data-route-id="liftoff_in->liftoff:annotation" />
+<path d="M124.0,675.0 L222.01652402291208,675.0 C227.70953916945038,675.0,232.4921509330611,670.7193578086589,233.12083928366056,665.0611626532639 L260.9122087621636,414.9388373467362 C261.54089711276305,409.2806421913412,266.32350887637375,405.0,272.01652402291205,405.0 L310.0,405.0" stroke="#f5c542" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hic--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic" data-route-id="hicreads->_input_out:hic" />
+<path d="M310.0,405.0 L360.0,405.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-hic--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic" data-route-id="_input_out->input__exit_right:hic" />
+<path d="M440.0,225.0 L440.98612181134,225.0 C447.33321295377056,225.0,453.36340338386714,227.77349516794828,457.4940355458997,232.59256602365298 L474.47820807678033,252.40743397634702 C478.6088402388129,257.2265048320517,484.63903066890947,260.0,490.98612181134,260.0 L526.0,260.0" stroke="#f5c542" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hic--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic" data-route-id="prep__entry_left->fastp:hic" />
+<path d="M360.0,405.0 L370.0,405.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-hic--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic" data-route-id="input__exit_right->__junction_input__exit_right:hic" />
+<path d="M370.0,405.0 L382.5,405.0 C396.30711874576986,405.0,407.5,393.80711874576986,407.5,380.0 L407.5,235.0 C407.5,229.47715250169207,411.97715250169205,225.0,417.5,225.0 L440.0,225.0" stroke="#f5c542" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hic--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic" data-route-id="__junction_input__exit_right->prep__entry_left:hic" />
+<path d="M496.0,662.9999999999999 L664.0,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="assembly_file_in->polish_ont:assembled" />
+<path d="M496.0,662.9999999999999 L558.0,662.9999999999999 C564.0150689624629,662.9999999999999,569.3992027003924,659.2687927989534,571.5112344158839,653.6367082243095 L594.4887655841161,592.3632917756903 C596.6007972996076,586.7312072010463,601.9849310375371,582.9999999999999,608.0,582.9999999999999 L664.0,582.9999999999999" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="assembly_file_in->polish_short:assembled" />
+<path d="M1128.0,663.0000000000001 L1176.5,663.0000000000001 C1182.4719029059381,663.0000000000001,1187.7737961453543,659.1786115639377,1189.6622776601685,653.513167019495 L1213.3377223398315,582.4868329805053 C1215.2262038546457,576.8213884360625,1220.5280970940619,573.0000000000001,1226.5,573.0000000000001 L1259.5,573.0000000000001" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaffolded_in->scaff_ref:assembled" />
+<path d="M1128.0,663.0000000000001 L1259.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaffolded_in->scaff_ont:assembled" />
+<path d="M1128.0,663.0000000000001 L1176.5,663.0000000000001 C1182.4719029059381,663.0000000000001,1187.7737961453543,666.8213884360625,1189.6622776601685,672.4868329805053 L1213.3377223398315,743.5131670194951 C1215.2262038546457,749.1786115639378,1220.5280970940619,753.0000000000002,1226.5,753.0000000000002 L1259.5,753.0000000000002" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaffolded_in->scaff_hic:assembled" />
+<path d="M755.5,125.0 L794.0,125.0 C799.7705527262567,125.0,804.6953168486648,129.17190109198884,805.6439898730536,134.86393923832145 L832.3560101269464,295.13606076167855 C833.3046831513352,300.82809890801116,838.2294472737433,305.0,844.0,305.0 L844.0,305.0" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="single->__converge_assembly_file_out_1:assembled" />
+<path d="M755.5,210.0 L794.0,210.0 C799.9528912764742,210.0,805.2187113861055,213.85925272266726,807.011313679371,219.5358266513414 L830.988686320629,295.46417334865856 C832.7812886138945,301.1407472773327,838.0471087235258,305.0,844.0,305.0 L844.0,305.0" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="hybrid->__converge_assembly_file_out_1:assembled" />
+<path d="M755.5,305.0 L844.0,305.0" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaff_ass->__converge_assembly_file_out_1:assembled" />
+<path d="M844.0,305.0 L904.0,305.0" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="__converge_assembly_file_out_1->assembly_file_out:assembled" />
+<path d="M664.0,662.9999999999999 L760.0,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="polish_ont->__converge_polished_file_1:assembled" />
+<path d="M664.0,582.9999999999999 L710.0,582.9999999999999 C716.0150689624629,582.9999999999999,721.3992027003924,586.7312072010463,723.5112344158839,592.3632917756903 L746.4887655841161,653.6367082243095 C748.6007972996076,659.2687927989534,753.9849310375371,662.9999999999999,760.0,662.9999999999999 L760.0,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="polish_short->__converge_polished_file_1:assembled" />
+<path d="M760.0,662.9999999999999 L820.0,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="__converge_polished_file_1->polished_file:assembled" />
+<path d="M1259.5,573.0000000000001 L1292.5,573.0000000000001 C1298.4719029059381,573.0000000000001,1303.7737961453543,576.8213884360625,1305.6622776601685,582.4868329805053 L1329.3377223398315,653.513167019495 C1331.2262038546457,659.1786115639377,1336.5280970940619,663.0000000000001,1342.5,663.0000000000001 L1342.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaff_ref->__converge_scaffolded_out_1:assembled" />
+<path d="M1259.5,663.0000000000001 L1342.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaff_ont->__converge_scaffolded_out_1:assembled" />
+<path d="M1259.5,753.0000000000002 L1292.5,753.0000000000002 C1298.4719029059381,753.0000000000002,1303.7737961453543,749.1786115639378,1305.6622776601685,743.5131670194951 L1329.3377223398315,672.4868329805053 C1331.2262038546457,666.8213884360625,1336.5280970940619,663.0000000000001,1342.5,663.0000000000001 L1342.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaff_hic->__converge_scaffolded_out_1:assembled" />
+<path d="M1342.5,663.0000000000001 L1402.5,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="__converge_scaffolded_out_1->scaffolded_out:assembled" />
+<path d="M904.0,305.0 L984.5,305.0" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="assembly_file_out->assemble__exit_right:assembled" />
+<path d="M410.0,573.0 L415.0,573.0 C420.971902905938,573.0,426.27379614535414,576.8213884360624,428.1622776601684,582.4868329805051 L451.8377223398316,653.5131670194947 C453.72620385464586,659.1786115639375,459.028097094062,662.9999999999999,465.0,662.9999999999999 L496.0,662.9999999999999" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="polish__entry_left->assembly_file_in:assembled" />
+<path d="M820.0,662.9999999999999 L882.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="polished_file->polish__exit_right:assembled" />
+<path d="M1065.5,663.0000000000001 L1128.0,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="scaffold__entry_left->scaffolded_in:assembled" />
+<path d="M984.5,305.0 L990.5,305.0 C996.0228474983079,305.0,1000.5,309.47715250169205,1000.5,315.0 L1000.5,427.0 C1000.5,432.52284749830795,996.0228474983079,437.0,990.5,437.0 L404.0,437.0 C398.47715250169205,437.0,394.0,441.47715250169205,394.0,447.0 L394.0,563.0 C394.0,568.5228474983079,398.47715250169205,573.0,404.0,573.0 L410.0,573.0" stroke="#00bcd4" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="assemble__exit_right->polish__entry_left:assembled" />
+<path d="M882.5,663.0000000000001 L1065.5,663.0000000000001" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" class="metro-line-assembled--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled" data-route-id="polish__exit_right->scaffold__entry_left:assembled" />
+<path d="M124.0,500.0 L226.20126536676023,500.0 C232.17316827269826,500.0,237.47506151211437,496.1786115639376,239.3635430269286,490.51316701949486 L262.9723859920963,419.68663812399177 C264.90064140414415,413.90187188784813,270.3141994680206,410.0,276.4118784806384,410.0 L310.0,410.0" stroke="#9b59b6" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="ref_genome->_input_out:reference" />
+<path d="M124.0,590.0 L226.4118784806384,590.0 C232.18243120689507,590.0,237.1071953293032,585.8280989080112,238.05586835369198,580.1360607616786 L264.76788860758484,419.86393923832145 C265.7165616319736,414.17190109198884,270.6413257543817,410.0,276.4118784806384,410.0 L310.0,410.0" stroke="#9b59b6" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="ref_anno->_input_out:reference" />
+<path d="M310.0,410.0 L360.0,410.0" stroke="#9b59b6" stroke-width="3.0" stroke-linecap="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="_input_out->input__exit_right:reference" />
+<path d="M1499.5,210.0 L1549.5,210.0" stroke="#9b59b6" stroke-width="3.0" stroke-linecap="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="annot__entry_left->liftoff_in:reference" />
+<path d="M1065.5,215.0 L1070.5,215.0 C1076.4719029059381,215.0,1081.7737961453543,218.8213884360624,1083.6622776601685,224.48683298050514 L1107.3377223398315,295.51316701949486 C1109.2262038546457,301.1786115639376,1114.5280970940619,305.0,1120.5,305.0 L1151.5,305.0" stroke="#9b59b6" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="qc__entry_left->fasta:reference" />
+<path d="M360.0,410.0 L370.0,410.0" stroke="#9b59b6" stroke-width="3.0" stroke-linecap="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="input__exit_right->__junction_input__exit_right:reference" />
+<path d="M370.0,410.0 L1012.5,410.0 C1018.0228474983079,410.0,1022.5,414.47715250169205,1022.5,420.0 L1022.5,461.0 C1022.5,466.52284749830795,1026.977152501692,471.0,1032.5,471.0 L1464.5,471.0 C1470.022847498308,471.0,1474.5,466.52284749830795,1474.5,461.0 L1474.5,220.0 C1474.5,214.47715250169207,1478.977152501692,210.0,1484.5,210.0 L1499.5,210.0" stroke="#9b59b6" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="__junction_input__exit_right->annot__entry_left:reference" />
+<path d="M370.0,410.0 L1034.5,410.0 C1042.784271247462,410.0,1049.5,403.2842712474619,1049.5,395.0 L1049.5,225.0 C1049.5,219.47715250169207,1053.977152501692,215.0,1059.5,215.0 L1065.5,215.0" stroke="#9b59b6" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-reference--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference" data-route-id="__junction_input__exit_right->qc__entry_left:reference" />
+<path d="M124.0,400.0 L310.0,400.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="hifireads->_input_out:hifi" />
+<path d="M310.0,400.0 L360.0,400.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="_input_out->input__exit_right:hifi" />
+<path d="M440.0,220.0 L443.66204060378004,220.0 C451.58125300650346,220.0,458.9765053639816,216.04218104835763,463.36929403772155,209.4529980377477 L480.7909574339677,183.32050294337844 C484.25641721299365,178.12231327483957,490.09051293305197,175.0,496.33795939622,175.0 L526.0,175.0" stroke="#0570b0" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="prep__entry_left->fastplong:hifi" />
+<path d="M526.0,175.0 L555.66204060378,175.0 C561.957186670441,175.0,567.8849529637835,177.96388314667115,571.66204060378,183.0 L588.1409303486872,204.9718529932096 C592.8755791126144,211.28471801177915,600.3061430890561,215.0,608.197224362268,215.0 L612.0,215.0" stroke="#0570b0" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="fastplong->prep__exit_right:hifi" />
+<path d="M662.0,215.0 L665.1981019498596,215.0 C673.3221568961651,215.0,680.5347443536124,209.80146108958368,683.1037961002805,202.0943058495791 L705.6396203899719,134.48683298050514 C707.5281019047861,128.82138843606242,712.8299951442023,125.0,718.8018980501403,125.0 L755.5,125.0" stroke="#0570b0" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="assemble__entry_left->single:hifi" />
+<path d="M662.0,215.0 L755.5,215.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="assemble__entry_left->hybrid:hifi" />
+<path d="M662.0,215.0 L665.1981019498597,215.0 C671.1700048557977,215.0,676.4718980952139,218.82138843606242,678.3603796100281,224.48683298050514 L700.8962038997195,292.0943058495791 C703.4652556463876,299.8014610895837,710.6778431038349,305.0,718.8018980501404,305.0 L755.5,305.0" stroke="#0570b0" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="assemble__entry_left->scaff_ass:hifi" />
+<path d="M360.0,400.0 L370.0,400.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="input__exit_right->__junction_input__exit_right:hifi" />
+<path d="M370.0,400.0 L382.5,400.0 C393.54569499661585,400.0,402.5,391.04569499661585,402.5,380.0 L402.5,235.0 C402.5,226.7157287525381,409.2157287525381,220.0,417.5,220.0 L440.0,220.0" stroke="#0570b0" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="__junction_input__exit_right->prep__entry_left:hifi" />
+<path d="M612.0,215.0 L622.0,215.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="prep__exit_right->__junction_prep__exit_right:hifi" />
+<path d="M622.0,215.0 L662.0,215.0" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="metro-line-hifi--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi" data-route-id="__junction_prep__exit_right->assemble__entry_left:hifi" />
+<path d="M124.0,305.0 L223.19810194985968,305.0 C229.1700048557977,305.0,234.47189809521382,308.8213884360624,236.36037961002805,314.48683298050514 L260.0358242896913,385.51316701949486 C261.92430580450554,391.1786115639376,267.22619904392167,395.0,273.1981019498597,395.0 L310.0,395.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="ontreads->_input_out:ont" />
+<path d="M310.0,395.0 L360.0,395.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="_input_out->input__exit_right:ont" />
+<path d="M440.0,215.0 L443.66204060378,215.0 C449.90948706694803,215.0,455.74358278700635,211.87768672516043,459.2090425660323,206.67949705662156 L476.63070596227845,180.5470019622523 C481.0234946360184,173.95781895164237,488.41874699349654,170.0,496.33795939621996,170.0 L526.0,170.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="prep__entry_left->fastplong:ont" />
+<path d="M526.0,170.0 L555.802775637732,170.0 C563.6938569109439,170.0,571.1244208873856,173.71528198822085,575.8590696513128,180.0281470067904 L592.33795939622,202.0 C596.1150470362165,207.03611685332885,602.042813329559,210.0,608.33795939622,210.0 L612.0,210.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="fastplong->prep__exit_right:ont" />
+<path d="M662.0,210.0 L665.1981019498597,210.0 C671.1700048557977,210.0,676.4718980952139,206.17861156393758,678.3603796100281,200.51316701949486 L700.8962038997195,132.9056941504209 C703.4652556463876,125.19853891041632,710.6778431038349,120.0,718.8018980501404,120.0 L755.5,120.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="assemble__entry_left->single:ont" />
+<path d="M662.0,210.0 L755.5,210.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="assemble__entry_left->hybrid:ont" />
+<path d="M662.0,210.0 L665.1981019498596,210.0 C673.3221568961651,210.0,680.5347443536124,215.19853891041632,683.1037961002805,222.9056941504209 L705.6396203899719,290.51316701949486 C707.5281019047861,296.1786115639376,712.8299951442023,300.0,718.8018980501403,300.0 L755.5,300.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="assemble__entry_left->scaff_ass:ont" />
+<path d="M360.0,395.0 L370.0,395.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="input__exit_right->__junction_input__exit_right:ont" />
+<path d="M370.0,395.0 L382.5,395.0 C390.7842712474619,395.0,397.5,388.2842712474619,397.5,380.0 L397.5,235.0 C397.5,223.95430500338412,406.45430500338415,215.0,417.5,215.0 L440.0,215.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="__junction_input__exit_right->prep__entry_left:ont" />
+<path d="M612.0,210.0 L622.0,210.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="prep__exit_right->__junction_prep__exit_right:ont" />
+<path d="M622.0,210.0 L662.0,210.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-ont--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont" data-route-id="__junction_prep__exit_right->assemble__entry_left:ont" />
+<path d="M124.0,210.0 L227.1178177209576,210.0 C232.88837044721427,210.0,237.8131345696224,214.17190109198884,238.76180759401117,219.86393923832145 L265.47382784790403,380.13606076167855 C266.4225008722928,385.82809890801116,271.3472649947009,390.0,277.1178177209576,390.0 L310.0,390.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="shortreads->_input_out:short" />
+<path d="M310.0,390.0 L360.0,390.0" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="_input_out->input__exit_right:short" />
+<path d="M440.0,210.0 L449.01387818866,210.0 C455.26132465182803,210.0,461.09542037188635,213.12231327483957,464.5608801509123,218.32050294337844 L483.4668762264077,246.67949705662156 C486.9323360054336,251.87768672516043,492.76643172549194,255.0,499.01387818866,255.0 L526.0,255.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="prep__entry_left->fastp:short" />
+<path d="M526.0,255.0 L557.0,255.0 C563.3470911424305,255.0,569.3772815725271,252.22650483205172,573.5079137345597,247.40743397634702 L590.4920862654403,227.59256602365298 C594.6227184274729,222.77349516794828,600.6529088575695,220.0,607.0,220.0 L612.0,220.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="fastp->prep__exit_right:short" />
+<path d="M1065.5,210.0 L1346.5,210.0" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="qc__entry_left->kmer:short" />
+<path d="M410.0,578.0 L664.0,577.9999999999999" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="polish__entry_left->polish_short:short" />
+<path d="M360.0,390.0 L370.0,390.0" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="input__exit_right->__junction_input__exit_right:short" />
+<path d="M370.0,390.0 L382.5,390.0 C388.02284749830795,390.0,392.5,385.52284749830795,392.5,380.0 L392.5,235.0 C392.5,221.19288125423017,403.69288125423014,210.0,417.5,210.0 L440.0,210.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="__junction_input__exit_right->prep__entry_left:short" />
+<path d="M612.0,220.0 L622.0,220.0" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="prep__exit_right->__junction_prep__exit_right:short" />
+<path d="M622.0,220.0 L627.0,220.0 C632.5228474983079,220.0,637.0,224.47715250169207,637.0,230.0 L637.0,395.0 C637.0,400.52284749830795,641.4771525016921,405.0,647.0,405.0 L1034.5,405.0 C1040.022847498308,405.0,1044.5,400.52284749830795,1044.5,395.0 L1044.5,225.0 C1044.5,216.7157287525381,1051.215728752538,210.0,1059.5,210.0 L1065.5,210.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="__junction_prep__exit_right->qc__entry_left:short" />
+<path d="M622.0,220.0 L627.0,220.0 C632.5228474983079,220.0,637.0,224.47715250169207,637.0,230.0 L637.0,422.0 C637.0,427.52284749830795,632.5228474983079,432.0,627.0,432.0 L404.0,432.0 C395.7157287525381,432.0,389.0,438.7157287525381,389.0,447.0 L389.0,563.0 C389.0,571.2842712474619,395.7157287525381,578.0,404.0,578.0 L410.0,578.0" stroke="#e63946" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-short--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short" data-route-id="__junction_prep__exit_right->polish__entry_left:short" />
+<rect x="119.0" y="300.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="ontreads" data-station-lines="ont" data-station-label="ONT reads" data-section-id="input" data-section-name="Inputs" />
+<rect x="119.0" y="395.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="hifireads" data-station-lines="hifi" data-station-label="HiFi reads" data-section-id="input" data-section-name="Inputs" />
+<rect x="119.0" y="670.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="hicreads" data-station-lines="hic" data-station-label="HiC reads" data-section-id="input" data-section-name="Inputs" />
+<rect x="119.0" y="205.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="shortreads" data-station-lines="short" data-station-label="short reads" data-section-id="input" data-section-name="Inputs" />
+<rect x="119.0" y="495.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="ref_genome" data-station-lines="reference" data-station-label="Reference genome" data-section-id="input" data-section-name="Inputs" />
+<rect x="119.0" y="585.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="ref_anno" data-station-lines="reference" data-station-label="Reference annotation" data-section-id="input" data-section-name="Inputs" />
+<rect x="521.0" y="165.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="fastplong" data-station-lines="hifi,ont" data-station-label="fastplong" data-section-id="prep" data-section-name="Prepare" />
+<rect x="521.0" y="250.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="fastp" data-station-lines="hic,short" data-station-label="fastp" data-section-id="prep" data-section-name="Prepare" />
+<rect x="750.5" y="115.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="single" data-station-lines="assembled,hifi,ont" data-station-label="hifiasm
+flye" data-section-id="assemble" data-section-name="Assemble" />
+<rect x="750.5" y="205.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="hybrid" data-station-lines="assembled,hifi,ont" data-station-label="hifiasm_ul" data-section-id="assemble" data-section-name="Assemble" />
+<rect x="750.5" y="295.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaff_ass" data-station-lines="assembled,hifi,ont" data-station-label="Scaffold:
+ONT / HiFi" data-section-id="assemble" data-section-name="Assemble" />
+<rect x="899.0" y="300.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="assembly_file_out" data-station-lines="assembled" data-station-label="assembly_file_out" data-section-id="assemble" data-section-name="Assemble" />
+<g data-station-id="assembly_file_out">
+<path d="M917.0,289.0 L935.0,289.0 L943.0,297.0 L943.0,319.0 Q943.0,321.0,941.0,321.0 L917.0,321.0 Q915.0,321.0,915.0,319.0 L915.0,291.0 Q915.0,289.0,917.0,289.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M935.0,289.0 L935.0,297.0 L943.0,297.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M935.0,289.0 L935.0,297.0 L943.0,297.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="929.0" y="306.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="929.0" y="325.0" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">assembly</text>
+</g>
+<rect x="491.0" y="657.9999999999999" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="assembly_file_in" data-station-lines="assembled" data-station-label="assembly_file_in" data-section-id="polish" data-section-name="Polish" />
+<g data-station-id="assembly_file_in">
+<path d="M509.0,646.9999999999999 L527.0,646.9999999999999 L535.0,654.9999999999999 L535.0,676.9999999999999 Q535.0,678.9999999999999,533.0,678.9999999999999 L509.0,678.9999999999999 Q507.0,678.9999999999999,507.0,676.9999999999999 L507.0,648.9999999999999 Q507.0,646.9999999999999,509.0,646.9999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M527.0,646.9999999999999 L527.0,654.9999999999999 L535.0,654.9999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M527.0,646.9999999999999 L527.0,654.9999999999999 L535.0,654.9999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="521.0" y="664.1999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="521.0" y="682.9999999999999" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">assembly</text>
+</g>
+<rect x="659.0" y="657.9999999999999" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="polish_ont" data-station-lines="assembled" data-station-label="medaka
+dorado" data-section-id="polish" data-section-name="Polish" />
+<rect x="659.0" y="572.9999999999999" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="polish_short" data-station-lines="assembled,short" data-station-label="pilon" data-section-id="polish" data-section-name="Polish" />
+<rect x="815.0" y="657.9999999999999" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="polished_file" data-station-lines="assembled" data-station-label="polished_file" data-section-id="polish" data-section-name="Polish" />
+<g data-station-id="polished_file">
+<path d="M833.0,646.9999999999999 L851.0,646.9999999999999 L859.0,654.9999999999999 L859.0,676.9999999999999 Q859.0,678.9999999999999,857.0,678.9999999999999 L833.0,678.9999999999999 Q831.0,678.9999999999999,831.0,676.9999999999999 L831.0,648.9999999999999 Q831.0,646.9999999999999,833.0,646.9999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M851.0,646.9999999999999 L851.0,654.9999999999999 L859.0,654.9999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M851.0,646.9999999999999 L851.0,654.9999999999999 L859.0,654.9999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="845.0" y="664.1999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="844.035" y="682.9999999999999" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">polished assembly</text>
+</g>
+<rect x="1123.0" y="658.0000000000001" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaffolded_in" data-station-lines="assembled" data-station-label="scaffolded_in" data-section-id="scaffold" data-section-name="Scaffold" />
+<g data-station-id="scaffolded_in">
+<path d="M1141.0,647.0000000000001 L1159.0,647.0000000000001 L1167.0,655.0000000000001 L1167.0,677.0000000000001 Q1167.0,679.0000000000001,1165.0,679.0000000000001 L1141.0,679.0000000000001 Q1139.0,679.0000000000001,1139.0,677.0000000000001 L1139.0,649.0000000000001 Q1139.0,647.0000000000001,1141.0,647.0000000000001 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M1159.0,647.0000000000001 L1159.0,655.0000000000001 L1167.0,655.0000000000001 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M1159.0,647.0000000000001 L1159.0,655.0000000000001 L1167.0,655.0000000000001" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="1153.0" y="664.2000000000002" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="1153.0" y="683.0000000000001" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">(polished) assembly</text>
+</g>
+<rect x="1254.5" y="568.0000000000001" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaff_ref" data-station-lines="assembled" data-station-label="Ref:
+RagTag" data-section-id="scaffold" data-section-name="Scaffold" />
+<rect x="1254.5" y="658.0000000000001" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaff_ont" data-station-lines="assembled" data-station-label="longstitch
+LINKS" data-section-id="scaffold" data-section-name="Scaffold" />
+<rect x="1254.5" y="748.0000000000002" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaff_hic" data-station-lines="assembled" data-station-label="HiC:
+yahs" data-section-id="scaffold" data-section-name="Scaffold" />
+<rect x="1397.5" y="657.9999999999999" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="scaffolded_out" data-station-lines="assembled" data-station-label="scaffolded_out" data-section-id="scaffold" data-section-name="Scaffold" />
+<g data-station-id="scaffolded_out">
+<path d="M1415.5,646.9999999999999 L1433.5,646.9999999999999 L1441.5,654.9999999999999 L1441.5,676.9999999999999 Q1441.5,678.9999999999999,1439.5,678.9999999999999 L1415.5,678.9999999999999 Q1413.5,678.9999999999999,1413.5,676.9999999999999 L1413.5,648.9999999999999 Q1413.5,646.9999999999999,1415.5,646.9999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M1433.5,646.9999999999999 L1433.5,654.9999999999999 L1441.5,654.9999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M1433.5,646.9999999999999 L1433.5,654.9999999999999 L1441.5,654.9999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="1427.5" y="664.1999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="1426.745" y="682.9999999999999" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">scaffolded assembly</text>
+</g>
+<rect x="1146.5" y="300.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="fasta" data-station-lines="qc,reference" data-station-label="fasta" data-section-id="qc" data-section-name="QC" />
+<g data-station-id="fasta">
+<path d="M1164.5,289.0 L1182.5,289.0 L1190.5,297.0 L1190.5,319.0 Q1190.5,321.0,1188.5,321.0 L1164.5,321.0 Q1162.5,321.0,1162.5,319.0 L1162.5,291.0 Q1162.5,289.0,1164.5,289.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M1182.5,289.0 L1182.5,297.0 L1190.5,297.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M1182.5,289.0 L1182.5,297.0 L1190.5,297.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="1176.5" y="306.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="1176.5" y="325.0" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">fasta</text>
+</g>
+<rect x="1341.5" y="205.0" width="10.0" height="15.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="kmer" data-station-lines="qc,short" data-station-label="k-mer: meryl / merqury" data-section-id="qc" data-section-name="QC" />
+<rect x="1341.5" y="300.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="quast" data-station-lines="qc" data-station-label="QUAST" data-section-id="qc" data-section-name="QC" />
+<rect x="1341.5" y="390.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="busco" data-station-lines="qc" data-station-label="BUSCO" data-section-id="qc" data-section-name="QC" />
+<rect x="1544.5" y="205.0" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="liftoff_in" data-station-lines="annotation,reference" data-station-label="liftoff_in" data-section-id="annot" data-section-name="Annotation" />
+<g data-station-id="liftoff_in">
+<path d="M1562.5,194.0 L1580.5,194.0 L1588.5,202.0 L1588.5,224.0 Q1588.5,226.0,1586.5,226.0 L1562.5,226.0 Q1560.5,226.0,1560.5,224.0 L1560.5,196.0 Q1560.5,194.0,1562.5,194.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M1580.5,194.0 L1580.5,202.0 L1588.5,202.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M1580.5,194.0 L1580.5,202.0 L1588.5,202.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="1574.5" y="211.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">FASTA</text>
+<text x="1574.5" y="230.0" font-size="7.8" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">assembly</text>
+</g>
+<rect x="1604.5" y="205.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-station-id="liftoff" data-station-lines="annotation" data-station-label="liftoff" data-section-id="annot" data-section-name="Annotation" />
+<text x="124.0" y="196.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto">short reads</text>
+<text x="124.0" y="196.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="shortreads" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">short reads</text>
+<text x="124.0" y="316.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">ONT reads</text>
+<text x="124.0" y="316.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="ontreads" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">ONT reads</text>
+<text x="124.0" y="411.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">HiFi reads</text>
+<text x="124.0" y="411.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="hifireads" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">HiFi reads</text>
+<text x="755.5" y="136.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging"><tspan x="755.5" dy="0em">hifiasm</tspan><tspan x="755.5" dy="1.2em">flye</tspan></text>
+<text x="755.5" y="136.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="single" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="755.5" dy="0em">hifiasm</tspan><tspan x="755.5" dy="1.2em">flye</tspan></text>
+<text x="124.0" y="511.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">Reference genome</text>
+<text x="124.0" y="511.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="ref_genome" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">Reference genome</text>
+<text x="124.0" y="601.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">Reference annotation</text>
+<text x="124.0" y="601.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="ref_anno" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">Reference annotation</text>
+<text x="755.5" y="226.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">hifiasm_ul</text>
+<text x="755.5" y="226.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="hybrid" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">hifiasm_ul</text>
+<text x="124.0" y="686.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">HiC reads</text>
+<text x="124.0" y="686.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="hicreads" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">HiC reads</text>
+<text x="755.5" y="316.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging"><tspan x="755.5" dy="0em">Scaffold:</tspan><tspan x="755.5" dy="1.2em">ONT / HiFi</tspan></text>
+<text x="755.5" y="316.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="scaff_ass" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="755.5" dy="0em">Scaffold:</tspan><tspan x="755.5" dy="1.2em">ONT / HiFi</tspan></text>
+<text x="526.0" y="156.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto">fastplong</text>
+<text x="526.0" y="156.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="fastplong" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">fastplong</text>
+<text x="526.0" y="271.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">fastp</text>
+<text x="526.0" y="271.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="fastp" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">fastp</text>
+<text x="664.0" y="593.9999999999999" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">pilon</text>
+<text x="664.0" y="593.9999999999999" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="polish_short" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">pilon</text>
+<text x="1346.5" y="196.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto">k-mer: meryl / merqury</text>
+<text x="1346.5" y="196.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="kmer" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">k-mer: meryl / merqury</text>
+<text x="664.0" y="673.9999999999999" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging"><tspan x="664.0" dy="0em">medaka</tspan><tspan x="664.0" dy="1.2em">dorado</tspan></text>
+<text x="664.0" y="673.9999999999999" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="polish_ont" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="664.0" dy="0em">medaka</tspan><tspan x="664.0" dy="1.2em">dorado</tspan></text>
+<text x="1259.5" y="543.4000000000001" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto"><tspan x="1259.5" dy="0em">Ref:</tspan><tspan x="1259.5" dy="1.2em">RagTag</tspan></text>
+<text x="1259.5" y="543.4000000000001" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="scaff_ref" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="1259.5" dy="0em">Ref:</tspan><tspan x="1259.5" dy="1.2em">RagTag</tspan></text>
+<text x="1259.5" y="633.4000000000001" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto"><tspan x="1259.5" dy="0em">longstitch</tspan><tspan x="1259.5" dy="1.2em">LINKS</tspan></text>
+<text x="1259.5" y="633.4000000000001" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="scaff_ont" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="1259.5" dy="0em">longstitch</tspan><tspan x="1259.5" dy="1.2em">LINKS</tspan></text>
+<text x="1626.1" y="196.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto">liftoff</text>
+<text x="1626.1" y="196.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="liftoff" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">liftoff</text>
+<text x="1346.5" y="291.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto">QUAST</text>
+<text x="1346.5" y="291.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="quast" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">QUAST</text>
+<text x="1259.5" y="723.4000000000002" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="auto"><tspan x="1259.5" dy="0em">HiC:</tspan><tspan x="1259.5" dy="1.2em">yahs</tspan></text>
+<text x="1259.5" y="723.4000000000002" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="scaff_hic" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr"><tspan x="1259.5" dy="0em">HiC:</tspan><tspan x="1259.5" dy="1.2em">yahs</tspan></text>
+<text x="1346.5" y="406.0" font-size="13.0" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" text-anchor="middle" dominant-baseline="hanging">BUSCO</text>
+<text x="1346.5" y="406.0" font-size="13.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="busco" class="nf-metro-station-label--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr">BUSCO</text>
+<circle cx="568.0" cy="662.9999999999999" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="598.0" cy="582.9999999999999" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1186.5" cy="663.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1216.5" cy="573.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1186.5" cy="663.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1216.5" cy="753.0000000000002" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1189.5" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1219.5" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1189.5" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1219.5" cy="395.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="233.19810194985968" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="263.1981019498597" cy="395.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="232.01652402291208" cy="675.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="262.01652402291205" cy="405.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="237.1178177209576" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="267.1178177209576" cy="390.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="236.20126536676023" cy="500.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="266.2012653667602" cy="410.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="236.4118784806384" cy="590.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="266.4118784806384" cy="410.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="804.0" cy="125.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="834.0" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="804.0" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="834.0" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="720.0" cy="582.9999999999999" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="750.0" cy="662.9999999999999" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1302.5" cy="573.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1332.5" cy="663.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1302.5" cy="753.0000000000002" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1332.5" cy="663.0000000000001" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="453.66204060378" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="483.66204060378" cy="170.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="456.33795939622" cy="220.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="486.33795939622" cy="175.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="450.98612181134" cy="225.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="480.98612181134" cy="260.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="459.01387818866" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="489.01387818866" cy="255.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="568.33795939622" cy="170.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="598.33795939622" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="675.1981019498597" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="705.1981019498597" cy="120.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="565.66204060378" cy="175.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="595.66204060378" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="678.8018980501403" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="708.8018980501403" cy="125.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="678.8018980501403" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="708.8018980501403" cy="300.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="675.1981019498597" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="705.1981019498597" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="567.0" cy="255.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="597.0" cy="220.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="425.0" cy="573.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="455.0" cy="662.9999999999999" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1080.5" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1110.5" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="397.5" cy="395.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="397.5" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="402.5" cy="400.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="402.5" cy="220.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="407.5" cy="405.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="407.5" cy="225.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="392.5" cy="390.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="392.5" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="637.0" cy="220.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="637.0" cy="405.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1044.5" cy="405.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1044.5" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="637.0" cy="220.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="637.0" cy="432.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="389.0" cy="432.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="389.0" cy="578.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1000.5" cy="305.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1000.5" cy="437.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="394.0" cy="437.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="394.0" cy="573.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1022.5" cy="410.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1022.5" cy="471.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1474.5" cy="471.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1474.5" cy="210.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1049.5" cy="410.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<circle cx="1049.5" cy="215.0" r="3.0" fill="rgba(200, 80, 0, 0.8)" />
+<path d="M360.0,385.0 L365.0,390.0 L360.0,395.0 L355.0,390.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="360.0" y="382.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">input__exit_right (right)</text>
+<path d="M612.0,205.0 L617.0,210.0 L612.0,215.0 L607.0,210.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="612.0" y="202.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">prep__exit_right (right)</text>
+<path d="M984.5,295.0 L989.5,300.0 L984.5,305.0 L979.5,300.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="984.5" y="292.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">assemble__exit_right (right)</text>
+<path d="M882.5,658.0000000000001 L887.5,663.0000000000001 L882.5,668.0000000000001 L877.5,663.0000000000001 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="882.5" y="655.0000000000001" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">polish__exit_right (right)</text>
+<path d="M440.0,205.0 L445.0,210.0 L440.0,215.0 L435.0,210.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="440.0" y="202.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">prep__entry_left (left)</text>
+<path d="M662.0,205.0 L667.0,210.0 L662.0,215.0 L657.0,210.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="662.0" y="202.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">assemble__entry_left (left)</text>
+<path d="M1065.5,205.0 L1070.5,210.0 L1065.5,215.0 L1060.5,210.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="1065.5" y="202.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">qc__entry_left (left)</text>
+<path d="M410.0,568.0 L415.0,573.0 L410.0,578.0 L405.0,573.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="410.0" y="565.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">polish__entry_left (left)</text>
+<path d="M1065.5,658.0000000000001 L1070.5,663.0000000000001 L1065.5,668.0000000000001 L1060.5,663.0000000000001 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="1065.5" y="655.0000000000001" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">scaffold__entry_left (left)</text>
+<path d="M1499.5,205.0 L1504.5,210.0 L1499.5,215.0 L1494.5,210.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="1499.5" y="202.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">annot__entry_left (left)</text>
+<path d="M370.0,385.0 L375.0,390.0 L370.0,395.0 L365.0,390.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="370.0" y="382.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_input__exit_right (?)</text>
+<path d="M622.0,205.0 L627.0,210.0 L622.0,215.0 L617.0,210.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="622.0" y="202.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_prep__exit_right (?)</text>
+<path d="M385.0,50.0 L385.0,823.0000000000002" stroke="rgba(0, 100, 200, 0.7)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="385.0" y="46.0" font-size="7" fill="rgba(0, 100, 200, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M1025.0,50.0 L1025.0,823.0000000000002" stroke="rgba(0, 100, 200, 0.7)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="1025.0" y="46.0" font-size="7" fill="rgba(0, 100, 200, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
+<path d="M410.0,436.9 L984.5,436.9" stroke="rgba(0, 100, 200, 0.7)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="6.0" y="436.9" font-size="7" fill="rgba(0, 100, 200, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
+<path d="M20.0,120.0 L1671.6,120.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="16.0" y="120.0" font-size="7" fill="rgba(0, 140, 90, 0.8)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M20.0,165.0 L1671.6,165.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,210.0 L1671.6,210.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,255.0 L1671.6,255.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,300.0 L1671.6,300.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,390.0 L1671.6,390.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,480.0 L1671.6,480.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,570.0 L1671.6,570.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,660.0 L1671.6,660.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M400.0,573.0 L1479.5,573.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="396.0" y="573.0" font-size="7" fill="rgba(0, 140, 90, 0.8)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M400.0,663.0 L1479.5,663.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M400.0,753.0 L1479.5,753.0" stroke="rgba(0, 140, 90, 0.8)" stroke-width="0.75" stroke-dasharray="4,6" />
+<circle cx="310.0" cy="390.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="310.0" y="382.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">_input_out</text>
+<circle cx="844.0" cy="300.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="844.0" y="292.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__converge_assembly_file_out_1</text>
+<circle cx="760.0" cy="662.9999999999999" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="760.0" y="654.9999999999999" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__converge_polished_file_1</text>
+<circle cx="1342.5" cy="663.0000000000001" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="1342.5" y="655.0000000000001" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__converge_scaffolded_out_1</text>
+<rect x="1491.5" y="577.0000000000002" width="160.10000000000002" height="216.0" rx="6" ry="6" fill="rgba(255, 255, 255, 0.8)" class="nf-metro-legend-bg--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" />
+<path d="M1503.5,601.0000000000002 L1527.5,601.0000000000002" stroke="#e63946" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="601.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="short">short genomic</text>
+<path d="M1503.5,625.0000000000002 L1527.5,625.0000000000002" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="625.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="ont">ONT</text>
+<path d="M1503.5,649.0000000000002 L1527.5,649.0000000000002" stroke="#0570b0" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-hifi-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" />
+<text x="1539.5" y="649.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hifi">HiFi</text>
+<path d="M1503.5,673.0000000000002 L1527.5,673.0000000000002" stroke="#9b59b6" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="673.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="reference">refs</text>
+<path d="M1503.5,697.0000000000002 L1527.5,697.0000000000002" stroke="#00bcd4" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="697.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="assembled">assembly</text>
+<path d="M1503.5,721.0000000000002 L1527.5,721.0000000000002" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="721.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="hic">HiC</text>
+<path d="M1503.5,745.0000000000002 L1527.5,745.0000000000002" stroke="#ff9800" stroke-width="3.0" stroke-linecap="round" />
+<text x="1539.5" y="745.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="annotation">annotation</text>
+<path d="M1503.5,769.0000000000002 L1527.5,769.0000000000002" stroke="#795548" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-qc-stroke--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" />
+<text x="1539.5" y="769.0000000000002" font-size="14.0" fill="#333333" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__packed_cell_right_exit_left_entry_wrap_y90-pr" data-line-id="qc">QC</text>
+<text x="1691.0" y="819.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
+<script>
+(function() {
+  const root = document.documentElement;
+  const btn = document.getElementById('scheme-toggle');
+  const schemes = ['auto', 'dark', 'light'];
+  const labels = {'auto': 'System', 'dark': 'Dark', 'light': 'Light'};
+  let idx = 0;
+  function apply() {
+    const s = schemes[idx];
+    if (s === 'auto') {
+      root.removeAttribute('data-scheme');
+    } else {
+      root.setAttribute('data-scheme', s);
+    }
+    btn.textContent = labels[s];
+  }
+  apply();
+  btn.addEventListener('click', function() {
+    idx = (idx + 1) % schemes.length;
+    apply();
+  });
+})();
+(() => {
+  const ZMAX = 8;
+  const state = new WeakMap();
+  const all = (el, q) => [...el.querySelectorAll(q)];
+
+  const radios = (group) => {
+    const items = () => all(group, "[role=radio]");
+    const sync = () => {
+      const list = items();
+      const on =
+        list.find((b) => b.getAttribute("aria-checked") === "true") || list[0];
+      list.forEach((b) => {
+        b.tabIndex = b === on ? 0 : -1;
+      });
+    };
+    group.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        e.key
+      ];
+      if (!step) return;
+      e.preventDefault();
+      const list = items();
+      const next =
+        list[
+          (list.indexOf(document.activeElement) + step + list.length) %
+            list.length
+        ];
+      next.focus();
+      next.click();
+    });
+    group.addEventListener("click", () => setTimeout(sync));
+    sync();
+    return sync;
+  };
+
+  const size = (fig) => {
+    const m = fig.querySelector(".cv-media");
+    if (m.dataset.w) return [+m.dataset.w, +m.dataset.h];
+    const img = m.querySelector("img");
+    return img && img.naturalWidth
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
+  };
+  const caption = (fig) => fig.querySelector("figcaption").innerHTML;
+
+  const layout = (root) => {
+    const s = state.get(root);
+    const sizes = s.figs.map(size);
+    const known = sizes.filter(Boolean);
+    if (!known.length) return;
+    const W = Math.max(...known.map((d) => d[0]));
+    const H = Math.max(...known.map((d) => d[1]));
+    const pad = 2 * parseFloat(getComputedStyle(s.stage).paddingLeft);
+    const gap =
+      parseFloat(getComputedStyle(root).getPropertyValue("--cv-gap")) || 12;
+    const avail = s.port.clientWidth - pad;
+    const cols =
+      s.mode === "both"
+        ? Math.max(1, Math.min(s.figs.length, Math.floor((avail + gap) / 420)))
+        : 1;
+    const k = ((avail - gap * (cols - 1)) / cols / W) * s.zoom;
+    s.stage.style.gridTemplateColumns =
+      s.mode === "both" ? `repeat(${cols}, ${W * k}px)` : "";
+    s.figs.forEach((f, i) => {
+      const [w, h] = sizes[i] || [W, H];
+      const m = f.querySelector(".cv-media");
+      m.style.width = `${w * k}px`;
+      m.style.height = `${h * k}px`;
+    });
+  };
+
+  const render = (root) => {
+    const s = state.get(root);
+    const { mode, figs } = s;
+    root.dataset.mode = mode === "both" || mode === "diff" ? mode : "one";
+    all(root, ".cv-views [role=radio]").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.v === mode)),
+    );
+    if (s.syncRadios) s.syncRadios();
+    const pair = diffPair(s);
+    figs.forEach((f) => {
+      const k = f.dataset.v;
+      f.classList.toggle("on", mode === "diff" ? pair.includes(f) : k === mode);
+      f.classList.toggle("blend", mode === "diff" && f === pair[1]);
+    });
+    let cap;
+    let hint;
+    if (mode === "both") {
+      cap = "Side by side";
+      hint =
+        "Every view is drawn at one scale. Zoom with the buttons or Ctrl/⌘ + scroll.";
+    } else if (mode === "diff") {
+      cap = `Difference: ${caption(pair[0])} <span>vs</span> ${caption(pair[1])}`;
+      hint =
+        "Black means the two renders are identical there; anything bright differs.";
+    } else {
+      cap = caption(figs.find((f) => f.dataset.v === mode));
+      hint =
+        figs.length > 1
+          ? "Click the map or press Space to show the next view. Zoom with the buttons or Ctrl/⌘ + scroll."
+          : "Zoom with the buttons or Ctrl/⌘ + scroll.";
+    }
+    s.cap.innerHTML = cap;
+    s.hint.textContent = hint;
+    layout(root);
+  };
+
+  // The difference blends the first render against the last other one shown.
+  const diffPair = (s) => {
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    const base = drawn[0];
+    const other = drawn.find((f) => f.dataset.v === s.lastOther) || drawn[1];
+    return [base, other];
+  };
+
+  const setView = (root, key) => {
+    const s = state.get(root);
+    if (
+      !s ||
+      !(
+        key === "both" ||
+        key === "diff" ||
+        s.figs.some((f) => f.dataset.v === key)
+      )
+    )
+      return;
+    s.mode = key;
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    if (
+      drawn.length &&
+      key !== drawn[0].dataset.v &&
+      drawn.some((f) => f.dataset.v === key)
+    )
+      s.lastOther = key;
+    render(root);
+  };
+
+  const step = (root) => {
+    const s = state.get(root);
+    if (s.mode === "both" || s.mode === "diff" || s.figs.length < 2) return;
+    const keys = s.figs.map((f) => f.dataset.v);
+    setView(root, keys[(keys.indexOf(s.mode) + 1) % keys.length]);
+  };
+
+  const setZoom = (root, z, cx, cy) => {
+    const s = state.get(root);
+    z = Math.min(ZMAX, Math.max(1, z));
+    const { port } = s;
+    const x = cx ?? port.clientWidth / 2;
+    const y = cy ?? port.clientHeight / 2;
+    const r = z / s.zoom;
+    const left = (port.scrollLeft + x) * r - x;
+    const top = (port.scrollTop + y) * r - y;
+    s.zoom = z;
+    if (z > 1) root.dataset.zoomed = "";
+    else delete root.dataset.zoomed;
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Math.abs(+b.dataset.z - z) < 0.01)),
+    );
+    layout(root);
+    port.scrollLeft = left;
+    port.scrollTop = top;
+  };
+
+  const init = (root) => {
+    const s = {
+      port: root.querySelector(".cv-port"),
+      stage: root.querySelector(".cv-stage"),
+      cap: root.querySelector(".cv-cap"),
+      hint: root.querySelector(".cv-hint"),
+      figs: all(root, ".cv-fig"),
+      zoom: 1,
+      mode: null,
+    };
+    state.set(root, s);
+    const group = root.querySelector(".cv-views");
+    if (group) {
+      all(group, "[role=radio]").forEach((b) =>
+        b.addEventListener("click", () => setView(root, b.dataset.v)),
+      );
+      s.syncRadios = radios(group);
+    }
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.addEventListener("click", () => setZoom(root, +b.dataset.z)),
+    );
+    s.port.addEventListener("click", () => step(root));
+    s.port.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        step(root);
+      } else if (e.key === "+" || e.key === "=") setZoom(root, s.zoom * 2);
+      else if (e.key === "-") setZoom(root, s.zoom / 2);
+      else if (e.key === "0") setZoom(root, 1);
+    });
+    s.port.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const box = s.port.getBoundingClientRect();
+        setZoom(
+          root,
+          s.zoom * Math.exp(-e.deltaY * 0.01),
+          e.clientX - box.left,
+          e.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
+    all(root, ".cv-media img").forEach((img) =>
+      img.addEventListener("load", () => layout(root)),
+    );
+    new ResizeObserver(() => layout(root)).observe(s.port);
+    setZoom(root, 1);
+    setView(root, root.dataset.default);
+    if (!s.mode) setView(root, s.figs[0].dataset.v);
+  };
+
+  document.querySelectorAll(".cv").forEach(init);
+  window.CompareViewer = { setView, radios };
+})();
+
+</script>
+</body>
+</html>
