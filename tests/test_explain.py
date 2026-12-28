@@ -33,7 +33,12 @@ ABORTED_MMD = (
     / "regressions"
     / "perp_entry_column_opposite_side_fan.mmd"
 )
-PLANNED_ASPECTS = ("lane", "perpendicular", "crossing", "port_order")
+CORRIDOR_MMD = (
+    ROOT / "tests" / "fixtures" / "regressions" / "cohort_line_split_branches.mmd"
+)
+RAIL_MMD = EXAMPLES_DIR / "rail_section.mmd"
+CORRIDOR_ASPECTS = ("corridor_order", "corridor_crossing", "corridor_seat")
+PLANNED_ASPECTS = ("lane", "perpendicular", "crossing", "port_order", *CORRIDOR_ASPECTS)
 
 
 def _parsed(path: Path) -> MetroGraph:
@@ -79,7 +84,7 @@ def test_explain_decision_schema():
             "synthetic",
             "planned",
         )
-        assert d["subject_type"] in ("section", "station", "layout")
+        assert d["subject_type"] in ("section", "station", "layout", "corridor")
         assert (d["source"] == "planned") == (d["aspect"] in PLANNED_ASPECTS)
 
 
@@ -273,7 +278,12 @@ def test_explain_empty_graph_has_no_section_decision(tmp_path):
     data = build_explain(graph)
     assert data["decisions"] == []
     assert data["summary"] == {"inferred": 0, "synthetic": 0, "planned": 0}
-    assert data["plans"] == {"lane_plan": "none", "error": None}
+    assert data["plans"] == {
+        "lane_plan": "none",
+        "corridor_record": "none",
+        "error": None,
+    }
+    assert "Corridor record: none" in format_explain_text(data)
 
 
 def test_explain_summary_counts():
@@ -410,6 +420,13 @@ def test_explain_all_fixtures_no_crash(mmd_path):
     _ = format_explain_text(data)
     _ = format_explain_json(data)
     assert data["plans"]["lane_plan"] in ("sealed", "none", "refused", "aborted")
+    assert data["plans"]["corridor_record"] in (
+        "recorded",
+        "no corridors",
+        "none",
+        "refused",
+        "aborted",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -417,8 +434,8 @@ def test_explain_all_fixtures_no_crash(mmd_path):
 # ---------------------------------------------------------------------------
 
 
-def _snapshot() -> tuple[str, str]:
-    data = build_explain(_parsed(SNAPSHOT_MMD))
+def _snapshot(path: Path = SNAPSHOT_MMD) -> tuple[str, str]:
+    data = build_explain(_parsed(path))
     return format_explain_text(data) + "\n", format_explain_json(data) + "\n"
 
 
@@ -466,7 +483,9 @@ def test_explain_reports_a_refused_plan_and_keeps_the_parse_decisions():
     assert (error["plan"], error["rule"]) == ("lane", "loops")
     assert error["subject"] == ["sec0", "__bypass_s0n3__s0n1", "s0n1", "s0n2"]
     assert not any(d["source"] == "planned" for d in data["decisions"])
+    assert data["plans"]["corridor_record"] == "refused"
     assert "Lane plan: refused" in format_explain_text(data)
+    assert "Corridor record: refused with the lane plan" in format_explain_text(data)
 
 
 def test_explain_reports_an_aborted_layout_and_keeps_the_parse_decisions():
@@ -475,7 +494,9 @@ def test_explain_reports_an_aborted_layout_and_keeps_the_parse_decisions():
     assert data["plans"]["error"]["class"] == "ExitTurnInvariantError"
     assert not any(d["source"] == "planned" for d in data["decisions"])
     assert any(d["source"] != "planned" for d in data["decisions"])
+    assert data["plans"]["corridor_record"] == "aborted"
     assert "Lane plan: aborted" in format_explain_text(data)
+    assert "Corridor record: aborted with the lane plan" in format_explain_text(data)
 
 
 def test_explain_reports_a_map_its_layout_rejects(tmp_path: Path):
@@ -493,6 +514,7 @@ def test_explain_reports_a_map_its_layout_rejects(tmp_path: Path):
     data = build_explain(_parsed(mmd))
     assert data["plans"]["lane_plan"] == "aborted"
     assert data["plans"]["error"]["class"] == "CyclicGraphError"
+    assert data["plans"]["corridor_record"] == "aborted"
     assert "Lane plan: aborted (CyclicGraphError" in format_explain_text(data)
 
 
@@ -544,8 +566,10 @@ def test_explain_reports_a_logo_it_cannot_find_as_an_aborted_layout(
     data = build_explain(parse_metro_mermaid(relative.read_text()))
     assert data["plans"]["lane_plan"] == "aborted"
     assert data["plans"]["error"]["class"] == "ValueError"
+    assert data["plans"]["corridor_record"] == "aborted"
     assert any(d["source"] == "inferred" for d in data["decisions"])
-    assert build_explain(_parsed(relative))["plans"]["lane_plan"] == "sealed"
+    found = build_explain(_parsed(relative))["plans"]
+    assert (found["lane_plan"], found["corridor_record"]) == ("sealed", "no corridors")
     result = CliRunner().invoke(cli, ["explain", str(relative)])
     assert result.exit_code == 0, result.output
     assert "Lane plan: sealed" in result.output
@@ -609,8 +633,51 @@ def test_a_section_level_crossing_is_a_section_row():
     assert row["sections"] == ["sec"]
 
 
+# ---------------------------------------------------------------------------
+# The corridor record's decisions
+# ---------------------------------------------------------------------------
+
+
+def test_explain_names_the_rule_of_every_corridor_decision():
+    """The corridor record's orders, low sides, crossings and seats of a map
+    whose lines part and cross in corridors, each with the rule that decided
+    it, what it read and what it rests on, as text and as JSON.  Regenerate
+    with ``python tests/test_explain.py`` only when a change to them is
+    intended."""
+    text, as_json = _snapshot(CORRIDOR_MMD)
+    assert text == (SNAPSHOTS / "cohort_line_split_branches.txt").read_text()
+    assert as_json == (SNAPSHOTS / "cohort_line_split_branches.json").read_text()
+    rows = [
+        d for d in json.loads(as_json)["decisions"] if d["aspect"] in CORRIDOR_ASPECTS
+    ]
+    assert {d["aspect"] for d in rows} == set(CORRIDOR_ASPECTS)
+    assert all(d["rule"] == d["why"]["rule"] for d in rows)
+    blocks = [d for d in rows if d["decision"].startswith("block ")]
+    assert blocks
+    assert all("(membership not recorded)" in d["decision"] for d in blocks)
+
+
+def test_explain_tells_a_record_with_no_corridors_from_none():
+    """A map with a rail panel whose corridor record holds no corridors
+    reports that apart from a layout with no record."""
+    data = build_explain(_parsed(RAIL_MMD))
+    assert data["plans"]["corridor_record"] == "no corridors"
+    text = format_explain_text(data)
+    assert "Corridor record: recorded, no corridors" in text
+    assert not any(d["aspect"] in CORRIDOR_ASPECTS for d in data["decisions"])
+
+
+def test_explain_reports_no_corridor_record_where_the_layout_holds_none():
+    laid_out = _laid_out(SNAPSHOT_MMD).graph
+    laid_out._corridor_plan = None
+    data = build_explain(_parsed(SNAPSHOT_MMD), laid_out=laid_out)
+    assert data["plans"]["corridor_record"] == "none"
+    assert "Corridor record: none" in format_explain_text(data)
+
+
 if __name__ == "__main__":
     SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-    text, as_json = _snapshot()
-    (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.txt").write_text(text)
-    (SNAPSHOTS / "bottom_entry_two_feeders_own_lanes.json").write_text(as_json)
+    for path in (SNAPSHOT_MMD, CORRIDOR_MMD):
+        text, as_json = _snapshot(path)
+        (SNAPSHOTS / f"{path.stem}.txt").write_text(text)
+        (SNAPSHOTS / f"{path.stem}.json").write_text(as_json)

@@ -984,15 +984,484 @@
         0,
         1
       ]
+    },
+    {
+      "subject": "x:trim|normalize:D",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "counts before bam",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "normalize",
+        "trim"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:classify|margin:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "cluster before bam",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at stats__exit_right -> classify__entry_bottom (cluster) leg 1 start, turn-together for at __junction_normalize__exit_right -> classify__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "classify"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "stats__exit_right -> classify__entry_bottom (cluster) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_normalize__exit_right -> classify__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|trim:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "counts before bam",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "trim"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:normalize|margin:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "counts before bam",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "normalize"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|trim group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "counts lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "trim"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|trim group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `counts`",
+      "sections": [
+        "trim"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "counts"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|trim group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block counts+bam (membership not recorded) high",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `high`, `trim`",
+      "sections": [
+        "trim"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "high",
+          "trim"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:trim|normalize group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "counts lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "normalize",
+        "trim"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:trim|normalize group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `counts`",
+      "sections": [
+        "normalize",
+        "trim"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "counts"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:trim|normalize group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block counts+bam (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `trim`, `high`, `normalize`",
+      "sections": [
+        "normalize",
+        "trim"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "trim",
+          "high",
+          "normalize"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:normalize|margin group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "counts lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "normalize"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:normalize|margin group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `counts`",
+      "sections": [
+        "normalize"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "counts"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:normalize|margin group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block counts+bam (membership not recorded) low",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `low`, `normalize`",
+      "sections": [
+        "normalize"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "low",
+          "normalize"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:normalize|stats group 3",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "normalize",
+        "stats"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:normalize|stats group 3",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block bam (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `normalize`, `high`, `stats`",
+      "sections": [
+        "normalize",
+        "stats"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "normalize",
+          "high",
+          "stats"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:classify|margin group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "cluster lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:classify|margin group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `cluster`",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "cluster"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:classify|margin group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block cluster+bam (membership not recorded) low",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `low`, `classify`, `stats`",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "low",
+          "classify",
+          "stats"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:stats|classify group 5",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "cluster lane 0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:stats|classify group 5",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block cluster (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `stats`, `high`, `classify`",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "stats",
+          "high",
+          "classify"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
     }
   ],
   "summary": {
     "inferred": 10,
     "synthetic": 1,
-    "planned": 39
+    "planned": 59
   },
   "plans": {
     "lane_plan": "sealed",
+    "corridor_record": "recorded",
     "error": null
   },
   "filter": {

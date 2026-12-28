@@ -434,8 +434,11 @@ Explain _why_ nf-metro made each layout decision.
 It names the rule that fired for each inferred choice, covering section direction, port sides, and fold and row layout.
 It does the same for each synthetic element the engine inserted, such as fan-out junctions and bypass-V stations.
 It then lists the lane plan's decisions: every lane, perpendicular port offset, forced crossing and port order, each with the rule that decided it and the stations, ports or lines that rule read.
+After them come the corridor record's decisions, for the runs between sections: the order of the lines in each corridor, the side each two-way strip's low lanes travel, each crossing in a corridor, and each lane index, block side, block order and spacing of the seats, each with the rule that decided it, what that rule read and the reasons it rests on.
+Which lanes form one block is not recorded, so a block row names its lines without a reason for that grouping.
+A layout whose record holds no corridors says so, apart from one with no record at all.
 These come from the map's layout with no render options, the one `nf-metro render` draws when given none.
-A map whose layout the lane plan refuses, or that aborts, reports that state and its error in their place.
+A map whose layout the lane plan refuses, or that aborts, reports that state and its error in place of both.
 Explain never lays a map out in permissive mode, so it can report an abort for a map that `nf-metro render --permissive` (or `%%metro permissive: true`) draws with a warning.
 The JSON output carries the error's full message; the text output shows its first line.
 It pairs with `nf-metro info`, which shows _what_ was built.

@@ -1,0 +1,139 @@
+Explain: Cohort Line Split Branches
+
+Lane plan: sealed (each row names the rule that decided it)
+Corridor record: recorded (each row names the rule that decided it)
+(17 inferred, 1 synthetic, 96 planned)
+
+Section directions (inferred):
+  [sec2] -> LR [inferred]: Section 'Summarise 2' has no upstream predecessors; LR is the default flow direction for pipeline heads.
+  [sec3] -> LR [inferred]: Predecessor(s) '' (col 1), 'Summarise 2' (col 0) are to the left; LR is the default downstream flow direction.
+  [__implicit__] -> LR [inferred]: Predecessor(s) 'Assemble_Export 0' (col 3) are to the left; LR is the default downstream flow direction.
+
+Entry port sides (inferred):
+  [sec1] -> right [inferred]: Connector l0 (s0n4 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.
+  [sec1] -> right [inferred]: Connector l3 (s0n4 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.
+  [__implicit__] -> left [inferred]: Connector l0 (s0n3 -> s3n1): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.
+  [__implicit__] -> left [inferred]: Connector l1 (s0n4 -> s1n3): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.
+  [sec1] -> right [inferred]: Connector l2 (s0n0 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.
+  [sec3] -> top [inferred]: Connector l2 (s1n3 -> s3n0) uses TOP after endpoint resolution replaced AN INFERRED SIDE; the effective side is engine-owned.
+  [__implicit__] -> left [inferred]: Connector l2 (s0n0 -> s2n0): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.
+
+Exit port sides (inferred):
+  [sec0] -> left [inferred]: Connector l0 (s0n4 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+  [sec0] -> left [inferred]: Connector l3 (s0n4 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+  [sec0] -> left [inferred]: Connector l0 (s0n3 -> s3n1): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+  [sec0] -> left [inferred]: Connector l1 (s0n4 -> s1n3): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+  [sec0] -> left [inferred]: Connector l2 (s0n0 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+  [__implicit__] -> right [inferred]: Connector l2 (s1n3 -> s3n0): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.
+  [sec0] -> left [inferred]: Connector l2 (s0n0 -> s2n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.
+
+Fan-out junctions (synthetic):
+  __junction_sec0__exit_left: Fan-out junction: lines [l0, l1, l2, l3] leave 'sec0' and diverge to 2 section(s): [__implicit__, sec1].
+
+Lane plan (planned):
+  [__bypass_s0n4_s0n3_a1] l0 -> 0: loop-rider (reads `s0n3`)
+  [__implicit____entry_left] l0 -> 2: fill-past (one past `l1`; after `l1` in run order (order not recorded))
+  [__implicit____entry_left] l1 -> 1: fill-past (one past `l2`; after `l2` in run order (order not recorded))
+  [__implicit____entry_left] l2 -> 0: run-floor (its own section slot)
+  [__implicit____exit_right] l2 -> 0: hand-over (reads `l1`)
+  [__junction_sec0__exit_left] l0 -> 0: junction (reads `sec0__exit_left`)
+  [__junction_sec0__exit_left] l1 -> 1: junction (reads `sec0__exit_left`)
+  [__junction_sec0__exit_left] l2 -> 3: junction (reads `sec0__exit_left`)
+  [__junction_sec0__exit_left] l3 -> 2: junction (reads `sec0__exit_left`)
+  [s0n0] l2 -> 2: run-floor (its own section slot)
+  [s0n3] l0 -> 0: run-floor (its own section slot)
+  [s0n3] l3 -> 2: fill-past (one past `l1`; after `l1` in run order (order not recorded))
+  [s0n4] l0 -> 0: run-floor (its own section slot)
+  [s0n4] l1 -> 1: fill-past (one past `l0`; after `l0` in run order (order not recorded))
+  [s0n4] l3 -> 2: fill-past (one past `l1`; after `l1` in run order (order not recorded))
+  [s1n0] l0 -> 0: run-floor (its own section slot)
+  [s1n0] l2 -> 2: fill-past (one past `l3`; after `l3` in run order (order not recorded))
+  [s1n0] l3 -> 1: fill-past (one past `l0`; after `l0` in run order (order not recorded))
+  [s1n1] l2 -> 2: fill-past (one past `l3`; after `l3` in run order (order not recorded))
+  [s1n3] l1 -> 0: run-floor (`l2`'s section slot)
+  [s1n3] l2 -> 0: hand-over (reads `l1`)
+  [s2n0] l2 -> 0: run-floor (its own section slot)
+  [s2n4] l3 -> 0: run-floor (its own section slot)
+  [s3n0] l2 -> 1: bundle-keep (reads `sec3__entry_top`)
+  [s3n0] l3 -> 0: bundle-keep (reads `sec3__entry_top`)
+  [s3n1] l0 -> 2: fill-past (one past `l1`; after `l1` in run order (order not recorded))
+  [sec0__exit_left] l0 -> 0: run-floor (its own section slot)
+  [sec0__exit_left] l1 -> 1: fill-past (one past `l0`; after `l0` in run order (order not recorded))
+  [sec0__exit_left] l2 -> 3: fill-past (one past `l3`; after `l3` in run order (order not recorded))
+  [sec0__exit_left] l3 -> 2: fill-past (one past `l1`; after `l1` in run order (order not recorded))
+  [sec1__entry_right] l0 -> 0: run-floor (its own section slot)
+  [sec1__entry_right] l2 -> 2: fill-past (one past `l3`; after `l3` in run order (order not recorded))
+  [sec1__entry_right] l3 -> 1: fill-past (one past `l0`; after `l0` in run order (order not recorded))
+  [sec2__exit_bottom] l3 -> 0: run-floor (its own section slot)
+  [sec3__entry_top] l2 -> 1: fill-past (one past `l3`; after `l3` in run order (order not recorded))
+  [sec3__entry_top] l3 -> 0: run-floor (its own section slot)
+
+Perpendicular port offsets (planned):
+  [sec2__exit_bottom] l3 -> 0: perpendicular-column (reads `s2n4`)
+  [sec3__entry_top] l2 -> 1: perpendicular-column (reads `s3n0`)
+  [sec3__entry_top] l3 -> 0: perpendicular-column (reads `s3n0`)
+
+Port orders (planned):
+  [__implicit____entry_left] -> l2 < l1 < l0: sort-key (l2 before l1: bundle reading sec0__exit_left; l1 before l0: bundle reading sec0__exit_left)
+  [__implicit____exit_right] -> l2: exit-lanes (on lanes 0)
+  [sec0__exit_left] -> l2 < l3 < l1 < l0: exit-lanes (l2 before l3: exit-lanes; l3 before l1: exit-lanes; l1 before l0: exit-lanes; on lanes 3, 2, 1, 0)
+  [sec1__entry_right] -> l2 < l3 < l0: sort-key (l2 before l3: bundle reading sec0__exit_left; l3 before l0: bundle reading sec0__exit_left)
+  [sec2__exit_bottom] -> l3: exit-lanes (on lanes 0)
+  [sec3__entry_top] -> l3 < l2: sort-key (l3 before l2: lateral reading sec2__exit_bottom, __implicit____exit_right)
+
+Corridor orders (planned):
+  [x:sec1|sec0:D] -> l2 before l3: majority (votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end)
+  [x:sec1|sec0:D] -> l3 before l0: majority (votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end)
+  [x:sec1|sec0:U] -> l2 before l1: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end)
+  [x:sec1|sec0:U] -> l1 before l0: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end)
+  [x:sec2|__implicit__:D] -> l2 before l1: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end)
+  [x:sec2|__implicit__:D] -> l1 before l0: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end)
+  [y:margin|__implicit__:L] -> l2 before l1: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end)
+  [y:margin|__implicit__:L] -> l1 before l0: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end)
+  [y:margin|sec0:R] -> l3 before l2: majority (votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end)
+  [y:margin|sec1:L] -> l2 before l1: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end)
+  [y:margin|sec1:L] -> l1 before l0: majority (votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end)
+  [y:margin|sec1:R] -> l3 before l2: majority (votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end)
+  [y:margin|sec3:R] -> l3 before l2: majority (votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end)
+  [x:sec1|sec0] -> low side travels U: low-lead (reads `l0`)
+  [x:sec2|__implicit__] -> low side travels U: low-weighed (reads `l0`, `l1`, `l2`, `l3`)
+  [y:margin|__implicit__] -> low side travels R: low-weighed (reads `l0`, `l1`, `l2`, `l3`)
+  [y:margin|sec1] -> low side travels R: low-weighed (reads `l0`, `l1`, `l2`, `l3`)
+
+Corridor crossings (planned):
+  [y:margin|sec1:L] -> l0 x l2: unmet-vote (votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start)
+  [y:margin|sec1:L] -> l1 x l2: unmet-vote (votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start)
+  [y:margin|sec1:L] -> l2 x l2: unmet-vote (votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start)
+
+Corridor seats (planned):
+  [x:sec1|sec0 group 0] -> l2 lane 0: lane-floor
+  [x:sec1|sec0 group 0] -> l3 lane 1: lane-past (reads `l2`)
+  [x:sec1|sec0 group 0] -> l0 lane 2: lane-past (reads `l3`)
+  [x:sec1|sec0 group 0] -> block l2+l3+l0 (membership not recorded) centred: centre (reads `low`, `sec1`, `high`, `sec0`)
+  [x:sec1|sec0 group 0] -> l2 lane 0: lane-floor
+  [x:sec1|sec0 group 0] -> l1 lane 1: lane-past (reads `l2`)
+  [x:sec1|sec0 group 0] -> l0 lane 2: lane-past (reads `l1`)
+  [x:sec1|sec0 group 0] -> block l2+l1+l0 (membership not recorded) centred: centre (reads `low`, `sec1`, `high`, `sec0`)
+  [x:sec1|sec0 group 0] -> l2+l3+l0 below l2+l1+l0: node-tie-declared (reads `__junction_sec0__exit_left -> sec1__entry_right (l0)`)
+  [x:sec1|sec0 group 0] -> l2+l3+l0 to l2+l1+l0 spaced 22: corner
+  [y:margin|__implicit__ group 1] -> l3 lane 0: lane-floor
+  [y:margin|__implicit__ group 1] -> l2 lane 1: lane-past (reads `l3`)
+  [y:margin|__implicit__ group 1] -> block l3+l2 (membership not recorded) high: against (reads `high`, `__implicit__`, `sec0`, `sec1`, `sec3`)
+  [y:margin|__implicit__ group 1] -> l2 lane 0: lane-floor
+  [y:margin|__implicit__ group 1] -> l1 lane 1: lane-past (reads `l2`)
+  [y:margin|__implicit__ group 1] -> l0 lane 2: lane-past (reads `l1`)
+  [y:margin|__implicit__ group 1] -> block l2+l1+l0 (membership not recorded) high: against (reads `high`, `__implicit__`, `sec1`)
+  [y:margin|__implicit__ group 1] -> l3+l2 below l2+l1+l0: low-travel (reads `y:margin|sec1`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`))
+  [y:margin|__implicit__ group 1] -> l3+l2 to l2+l1+l0 spaced 12: bundle
+  [x:sec2|__implicit__ group 2] -> l3 lane 0: lane-floor
+  [x:sec2|__implicit__ group 2] -> block l3 (membership not recorded) centred: centre (reads `low`, `sec2`, `high`, `__implicit__`)
+  [x:sec2|__implicit__ group 2] -> l2 lane 0: lane-floor
+  [x:sec2|__implicit__ group 2] -> l1 lane 1: lane-past (reads `l2`)
+  [x:sec2|__implicit__ group 2] -> l0 lane 2: lane-past (reads `l1`)
+  [x:sec2|__implicit__ group 2] -> block l2+l1+l0 (membership not recorded) high: hug (reads `high`, `__implicit__`)
+  [x:sec2|__implicit__ group 2] -> l3 below l2+l1+l0: low-travel (reads `x:sec2|__implicit__`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`))
+  [x:sec2|__implicit__ group 2] -> l3 to l2+l1+l0 spaced 12: bundle
+  [y:sec2|margin group 3] -> l3 lane 0: lane-floor
+  [y:sec2|margin group 3] -> block l3 (membership not recorded) low: against (reads `low`, `sec2`)
+  [x:__implicit__|sec1 group 4] -> l2 lane 0: lane-floor
+  [x:__implicit__|sec1 group 4] -> block l2 (membership not recorded) centred: centre (reads `low`, `__implicit__`, `high`, `sec1`)
