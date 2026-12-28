@@ -62,7 +62,7 @@ from nf_metro.layout.corridor_rules import (
 from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.lane_plan import lane_plan_of
 from nf_metro.layout.pass_metrics import bypass_clearance, column_edge_clearance
-from nf_metro.layout.port_order_plan import STALL, merge_relations
+from nf_metro.layout.port_order_plan import STALL, merge_relations, reaches
 from nf_metro.layout.routing.common import Direction
 from nf_metro.parser.model import FORK_JUNCTION_PREFIX
 
@@ -1057,18 +1057,6 @@ def edge_name(edge: EdgeKey) -> str:
 _Lane = TypeVar("_Lane", bound=Hashable)
 
 
-def _reaches(succ: Mapping[_Lane, AbstractSet[_Lane]], a: _Lane, b: _Lane) -> bool:
-    seen, todo = {a}, [a]
-    while todo:
-        for nxt in succ[todo.pop()]:
-            if nxt == b:
-                return True
-            if nxt not in seen:
-                seen.add(nxt)
-                todo.append(nxt)
-    return False
-
-
 def merge_why(
     x: _Lane,
     y: _Lane,
@@ -1089,11 +1077,11 @@ def merge_why(
         return direct(x, y)
     if y in stalled:
         return CorridorWhy(CorridorRule.CYCLE, stalled[y])
-    if x in stalled and _reaches(succ, y, x):
+    if x in stalled and reaches(succ, y, x):
         over = (direct(y, x).rule,) if x in succ[y] else ()
         return CorridorWhy(CorridorRule.CYCLE, stalled[x], over=over)
     by = released[y]
-    if _reaches(succ, x, y) or (by is not None and place[by] > place[x]):
+    if reaches(succ, x, y) or (by is not None and place[by] > place[x]):
         return CorridorWhy(CorridorRule.HELD, (name(y), name(by)))
     return keyed
 
@@ -1162,10 +1150,9 @@ class _Rule:
         return entries_overlap(a, b, touch)
 
     def items(self) -> list[Item]:
-        """Each entry's item: a line's entries in one key that overlap or
-        touch along it, do not part again (:func:`parts`) and hold one lane
-        (:func:`share_lane`), ordered by where they start: the order's unit
-        is the seat's."""
+        """Each entry's item (:attr:`~CorridorRule.ITEMS`, by :func:`parts`
+        and :func:`share_lane`), ordered by where they start: the order's
+        unit is the seat's."""
         entries = self.entries
         by_key_line: dict[tuple[CorridorKey, str], list[int]] = defaultdict(list)
         for i, e in enumerate(entries):
@@ -1568,10 +1555,11 @@ class _Rule:
         (*chain_why*), and what the merge recorded.  Per two-way strip, its
         low side's travel and what decided it."""
         lane = {it: rigid.lane.get(it, it) for its in items.values() for it in its}
-        lanes = sorted(
-            set(lane.values()),
-            key=lambda r: min(map(self.item_key, (it for it in lane if lane[it] == r))),
-        )
+        lowest: dict[Hashable, Item] = {}
+        for it, r in lane.items():
+            if r not in lowest or self.item_key(it) < self.item_key(lowest[r]):
+                lowest[r] = it
+        lanes = sorted(set(lane.values()), key=lambda r: self.item_key(lowest[r]))
         at = {r: n for n, r in enumerate(lanes)}
         channel = _UnionFind(len(lanes))
         for its in items.values():
@@ -1640,7 +1628,9 @@ class _Rule:
             for key, its in items.items()
         }
 
-        whys = _item_whys(orders, lane, succ, released, place, stalled, chains, forced)
+        whys = _item_whys(
+            orders, lane, lowest, succ, released, place, stalled, chains, forced
+        )
         low: dict[Strip, Direction] = {}
         low_why: dict[Strip, CorridorWhy] = {}
         by_strip: dict[Strip, list[CorridorKey]] = defaultdict(list)
@@ -1752,6 +1742,7 @@ class _Rule:
 def _item_whys(
     orders: Mapping[CorridorKey, list[Item]],
     lane: Mapping[Item, Hashable],
+    lowest: Mapping[Hashable, Item],
     succ: Mapping[Hashable, AbstractSet[Hashable]],
     released: Mapping[Hashable, Any],
     place: Mapping[Hashable, int],
@@ -1761,7 +1752,8 @@ def _item_whys(
 ) -> dict[Item, CorridorWhy | None]:
     """Per item of *orders*, what put it after the item before it in its key
     (:func:`merge_why`): a relation between their lanes names the chains that
-    weigh it, or what *forced* it over them."""
+    weigh it, or what *forced* it over them; else the order of each lane's
+    *lowest* item, the merge's key."""
 
     def direct(ra: Hashable, rb: Hashable) -> CorridorWhy:
         ahead = [*chains.get((ra, rb), {}).values()]
@@ -1778,14 +1770,12 @@ def _item_whys(
             over=tuple(w.rule for w in behind),
         )
 
-    lowest: dict[Hashable, Item] = {}
-    for it, r in lane.items():
-        if r not in lowest or it[2] < lowest[r][2]:
-            lowest[r] = it
+    def visit_name(it: Item) -> str:
+        return f"{it[1]} visit {it[2]}"
 
     def visits(x: Item, y: Item) -> CorridorWhy:
         rule = CorridorRule.VISIT if x[1] == y[1] else CorridorRule.LINE_ORDER
-        return CorridorWhy(rule, (f"{x[1]} visit {x[2]}", f"{y[1]} visit {y[2]}"))
+        return CorridorWhy(rule, (visit_name(x), visit_name(y)))
 
     whys: dict[Item, CorridorWhy | None] = {}
     for seq in orders.values():
@@ -1804,7 +1794,7 @@ def _item_whys(
                     stalled,
                     direct,
                     visits(lowest[rx], lowest[ry]),
-                    lambda r: "{} visit {}".format(*lowest[r][1:]),
+                    lambda r: visit_name(lowest[r]),
                 )
             )
     return whys
@@ -2229,10 +2219,9 @@ class SeatGroup:
     seated: tuple[tuple[int, int], ...] = ()
     """Pairs of blocks whose order the stage took from their own seats."""
     joins: tuple[tuple[int, int, float, tuple[tuple[PinLane, PinLane], ...]], ...] = ()
-    """``(low, high, length, offsets)``: blocks reaching one port together
-    that lie one pitch apart, as one bundle, wherever each of the *offsets*
-    (the lanes a run leaves and reaches) is at least *length* long, so that
-    both its corners nest with its neighbour's."""
+    """``(low, high, length, offsets)``: blocks one pitch apart by
+    :attr:`~CorridorRule.JOINED_BUNDLE`, wherever each of the *offsets* (the
+    lanes a run leaves and reaches) is at least *length* long."""
     order_why: tuple[CorridorWhy, ...] = field(default=(), compare=False)
     """What put each block after the block before it."""
     spacing_why: tuple[CorridorWhy, ...] = field(default=(), compare=False)
@@ -2322,6 +2311,11 @@ class SeatFault(NamedTuple):
 
     subject: tuple[str, ...]
     text: str
+
+
+def block_name(block: SeatBlock) -> str:
+    """*block* as a why reads it: its lanes' lines in lane order."""
+    return "+".join(lane.line for lane in block.lanes)
 
 
 def _lines_of(*blocks: SeatBlock) -> tuple[str, ...]:
@@ -3513,8 +3507,8 @@ class _Seating:
 
     def lane_joins(self) -> Iterator[tuple[Entry, Entry]]:
         """A leg of each merge branch whose last run holds a sibling's run's
-        lane (:func:`lane_join`), with a leg of that run: one line into one
-        junction joins where the two first meet, so the two hold one lane."""
+        lane (:attr:`~CorridorRule.LANE_JOIN`, by :func:`lane_join`), with a
+        leg of that run."""
         into: dict[tuple[str, str], list[EdgeKey]] = defaultdict(list)
         for edge in self.folded:
             into[(edge[1], edge[2])].append(edge)
@@ -3592,12 +3586,12 @@ class _Seating:
     ) -> Iterator[tuple[CorridorKey, SeatBlock, Interval]]:
         """The channel's blocks, each lane at its index.
 
-        Two lanes may lie in one block (:meth:`belong`) by a statement about
-        the two alone.  Each such pair has a strength (:meth:`together`): a
-        lane lies with the lane it travels with longest.  The pairs are
-        joined from the strongest down, equal ones in the declared order of
-        the two lanes' first connections.  A join is made only where the
-        joined set holds no line twice side by side, no lane that crosses
+        Lanes join by :attr:`~CorridorRule.BLOCK_JOIN`: two may lie in one
+        block (:meth:`belong`) by a statement about the two alone, a pair's
+        strength (:meth:`together`) is how long the two travel together, and
+        equal pairs join in the declared order of the two lanes' first
+        connections.  A join is made only where the joined set holds no line
+        twice side by side, no lane that crosses
         another at a corner, stretches that meet (:meth:`lane_span`) and, where a
         lane stands between walls no widening moves, one seat: one place of
         its first lane puts every lane, each at its own pitch offset, inside
@@ -3973,14 +3967,7 @@ class _Seating:
         def below(a: int, b: int) -> bool:
             """Whether the statements so far put *a* below *b*, through
             any blocks between them."""
-            seen, todo = {a}, [a]
-            while todo:
-                for nxt in before[todo.pop()] - seen:
-                    if nxt == b:
-                        return True
-                    seen.add(nxt)
-                    todo.append(nxt)
-            return False
+            return a != b and reaches(before, a, b)
 
         outside = self.outside_pins(blocks, members, spans, pinned)
         for i, j in combinations(range(n), 2):
@@ -4044,14 +4031,14 @@ class _Seating:
         # A tie speaks only for a pair the statements leave unordered: two
         # blocks ordered through a third are not tied.
         for i, j, is_low, why in ties:
-            through = below(i, j) or below(j, i)
-            low = i if below(i, j) or (is_low and not below(j, i)) else j
+            ab, ba = below(i, j), below(j, i)
+            low = i if ab or (is_low and not ba) else j
             forks.add((i, j))
             sets.union(i, j)
             state(
                 low,
                 j if low == i else i,
-                CorridorWhy(CorridorRule.THROUGH) if through else why,
+                CorridorWhy(CorridorRule.THROUGH) if ab or ba else why,
             )
         for i, j in combinations(range(n), 2):
             if below(i, j) or below(j, i):
@@ -4146,7 +4133,7 @@ class _Seating:
                         {},
                         lambda x, y: stated.why[(x, y)],
                         CorridorWhy(CorridorRule.SPAN_MIDDLE),
-                        lambda k: "+".join(_lines_of(blocks[k][1])),
+                        lambda k: block_name(blocks[k][1]),
                     )
                     for a, b in pairwise(order)
                 ),
@@ -4215,9 +4202,9 @@ class _Seating:
         widths = [b.width_steps * self.pitch for _k, b, _s in blocks]
 
         def gap(low: int, high: int) -> float:
-            return self.gap(
+            return self.gap_why(
                 blocks[low][1], members[low], blocks[high][1], members[high]
-            )
+            )[0]
 
         out: dict[tuple[int, int], tuple[int, CorridorWhy]] = {}
         for u, (key, block, _s) in enumerate(blocks):
@@ -4473,17 +4460,6 @@ class _Seating:
             x.strip == y.strip and entries_overlap(x, y, False) for x in a for y in b
         )
 
-    def gap(
-        self,
-        low: SeatBlock,
-        low_members: Sequence[Entry],
-        high: SeatBlock,
-        high_members: Sequence[Entry],
-    ) -> float:
-        """What two neighbouring blocks owe each other before their turns
-        (:meth:`gap_why`)."""
-        return self.gap_why(low, low_members, high, high_members)[0]
-
     def gap_why(
         self,
         low: SeatBlock,
@@ -4491,8 +4467,9 @@ class _Seating:
         high: SeatBlock,
         high_members: Sequence[Entry],
     ) -> tuple[float, CorridorWhy]:
-        """:meth:`gap` and the rule of the term that binds:
-        :attr:`~CorridorRule.BUNDLE`, :attr:`~CorridorRule.OWN_STROKES`
+        """What two neighbouring blocks owe each other before their turns,
+        and the rule of the term that binds: :attr:`~CorridorRule.BUNDLE`,
+        :attr:`~CorridorRule.OWN_STROKES`
         (whose split clearance is
         :func:`~nf_metro.layout.routing.invariants.check_no_same_line_parallel_descents`'s),
         :attr:`~CorridorRule.OWN_RETURN`
@@ -4600,7 +4577,7 @@ class _Seating:
     ) -> bool | None:
         """Whether *a* lies low of *b* by :attr:`~CorridorRule.ROOM`
         (:meth:`room_middle`), ``None`` where the rooms state no order: only
-        blocks :meth:`gap` owes one spacing whichever lies low, those that
+        blocks :meth:`gap_why` owes one spacing whichever lies low, those that
         travel the same way or share no line."""
         if a.right != b.right and not {e.line for e in a_members}.isdisjoint(
             e.line for e in b_members

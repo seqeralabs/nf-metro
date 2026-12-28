@@ -1110,7 +1110,7 @@
       "subject": "y:margin|trim group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "counts lane 0",
+      "decision": "counts lane 0 of counts+bam",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1129,7 +1129,37 @@
       "subject": "y:margin|trim group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "bam lane 1",
+      "decision": "bam lane 1 of counts+bam after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "trim"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|trim group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1 of counts+bam",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `counts`",
@@ -1172,7 +1202,7 @@
       "subject": "x:trim|normalize group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "counts lane 0",
+      "decision": "counts lane 0 of counts+bam",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1192,7 +1222,38 @@
       "subject": "x:trim|normalize group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "bam lane 1",
+      "decision": "bam lane 1 of counts+bam after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "normalize",
+        "trim"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:trim|normalize group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1 of counts+bam",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `counts`",
@@ -1239,7 +1300,7 @@
       "subject": "y:normalize|margin group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "counts lane 0",
+      "decision": "counts lane 0 of counts+bam",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1258,7 +1319,37 @@
       "subject": "y:normalize|margin group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "bam lane 1",
+      "decision": "bam lane 1 of counts+bam after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "normalize"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "trim__exit_top -> normalize__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:normalize|margin group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1 of counts+bam",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `counts`",
@@ -1301,7 +1392,7 @@
       "subject": "x:normalize|stats group 3",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "bam lane 0",
+      "decision": "bam lane 0 of bam",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1346,7 +1437,7 @@
       "subject": "y:classify|margin group 4",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "cluster lane 0",
+      "decision": "cluster lane 0 of cluster+bam",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1366,7 +1457,38 @@
       "subject": "y:classify|margin group 4",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "bam lane 1",
+      "decision": "bam lane 1 of cluster+bam after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at stats__exit_right -> classify__entry_bottom (cluster) leg 1 start, turn-together for at __junction_normalize__exit_right -> classify__entry_bottom (bam) leg 2 end",
+      "sections": [
+        "classify",
+        "stats"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "stats__exit_right -> classify__entry_bottom (cluster) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_normalize__exit_right -> classify__entry_bottom (bam) leg 2 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:classify|margin group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "bam lane 1 of cluster+bam",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `cluster`",
@@ -1412,7 +1534,7 @@
       "subject": "x:stats|classify group 5",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "cluster lane 0",
+      "decision": "cluster lane 0 of cluster",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1457,7 +1579,7 @@
   "summary": {
     "inferred": 10,
     "synthetic": 1,
-    "planned": 59
+    "planned": 63
   },
   "plans": {
     "lane_plan": "sealed",

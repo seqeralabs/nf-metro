@@ -1317,6 +1317,7 @@ RECORD_USES = {
         "STALL",
         "lane_plan_of",
         "merge_relations",
+        "reaches",
     },
     "parser/model.py": {"LanePlan"},
 }

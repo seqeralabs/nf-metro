@@ -10,7 +10,8 @@ its witness is a necessary condition only.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator, Mapping
+import re
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 import networkx as nx
@@ -358,3 +359,32 @@ def read_cycles(
         for lid, why in laid.items():
             add(("offset", port_id, lid), why, lid)
     return [list(cycle) for cycle in nx.simple_cycles(reads)]
+
+
+def rule_sentences(text: str) -> list[str]:
+    """*text*'s statements: the drawing rules served and the facts read are
+    citations, which members may share."""
+    flat = " ".join(text.split()).split(" Reads: ")[0]
+    return [
+        s
+        for s in re.split(r"(?<=[.;:])\s+", flat)
+        if len(s.split()) >= 5 and not s.startswith("Serves drawing")
+    ]
+
+
+def repeated_statements(
+    enums: Iterable[tuple[Path, str]], elsewhere: str
+) -> list[tuple[str, str, str]]:
+    """Each sentence of a member of *enums* that *elsewhere* or an earlier
+    member repeats."""
+    seen: dict[str, str] = {}
+    repeated = []
+    for path, name in enums:
+        for member, doc in member_docstrings(path, name).items():
+            for sentence in rule_sentences(doc):
+                if sentence in elsewhere:
+                    repeated.append((member, "a docstring", sentence))
+                if sentence in seen:
+                    repeated.append((member, seen[sentence], sentence))
+                seen[sentence] = member
+    return repeated

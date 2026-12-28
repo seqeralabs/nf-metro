@@ -566,6 +566,21 @@ STALL = object()
 picked."""
 
 
+def reaches(
+    succ: Mapping[_Item, AbstractSet[_Item]], start: _Item, goal: _Item
+) -> bool:
+    """Whether *goal* follows *start* through *succ*."""
+    seen, stack = {start}, [start]
+    while stack:
+        for nxt in succ[stack.pop()]:
+            if nxt == goal:
+                return True
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return False
+
+
 def merge_relations(
     items: Sequence[_Item],
     succ: Mapping[_Item, AbstractSet[_Item]],

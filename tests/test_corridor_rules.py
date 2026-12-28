@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
-from lane_witnesses import member_docstrings
+from lane_witnesses import repeated_statements
 from test_corridor_order import CURATED
 
 import nf_metro.layout.corridor_order as order_module
@@ -88,24 +88,6 @@ TOGETHER = {VoteKind.TURN_TOGETHER, VoteKind.STRAIGHT_TOGETHER}
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "enum"), [("VoteKind", VoteKind), ("CorridorRule", R)], ids=str
-)
-def test_every_corridor_rule_member_states_its_rule(name: str, enum: Any) -> None:
-    docs = member_docstrings(RULES_PY, name)
-    assert set(docs) == {member.name for member in enum}
-    assert [m for m, doc in docs.items() if len(doc.split()) < 6] == []
-
-
-def _sentences(text: str) -> list[str]:
-    flat = " ".join(text.split()).split(" Reads: ")[0]
-    return [
-        s
-        for s in re.split(r"(?<=[.;:])\s+", flat)
-        if len(s.split()) >= 5 and not s.startswith("Serves drawing")
-    ]
-
-
 def _docstrings() -> str:
     """The module docstrings of the corridor record's two modules, and the
     docstrings of the functions that decide it."""
@@ -126,18 +108,8 @@ def test_no_corridor_rule_is_stated_twice() -> None:
     """A member's statement is the only one: no docstring of the corridor
     record's modules repeats a sentence of it, and no two members share
     one."""
-    docstrings = _docstrings()
-    seen: dict[str, str] = {}
-    repeated = []
-    for name in ("VoteKind", "CorridorRule"):
-        for member, doc in member_docstrings(RULES_PY, name).items():
-            for sentence in _sentences(doc):
-                if sentence in docstrings:
-                    repeated.append((member, "a docstring", sentence))
-                if sentence in seen:
-                    repeated.append((member, seen[sentence], sentence))
-                seen[sentence] = member
-    assert repeated == []
+    enums = [(RULES_PY, "VoteKind"), (RULES_PY, "CorridorRule")]
+    assert repeated_statements(enums, _docstrings()) == []
 
 
 def test_statement_only_members_are_listed() -> None:

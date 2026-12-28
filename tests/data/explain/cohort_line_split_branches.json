@@ -3,1231 +3,6 @@
   "warnings": [],
   "decisions": [
     {
-      "subject": "sec2",
-      "subject_type": "section",
-      "aspect": "direction",
-      "decision": "LR",
-      "source": "inferred",
-      "rule": "source-section",
-      "detail": "Section 'Summarise 2' has no upstream predecessors; LR is the default flow direction for pipeline heads.",
-      "sections": [
-        "sec2"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-direction",
-      "authored_values": []
-    },
-    {
-      "subject": "sec3",
-      "subject_type": "section",
-      "aspect": "direction",
-      "decision": "LR",
-      "source": "inferred",
-      "rule": "flow-aligned-default",
-      "detail": "Predecessor(s) '' (col 1), 'Summarise 2' (col 0) are to the left; LR is the default downstream flow direction.",
-      "sections": [
-        "sec3"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-direction",
-      "authored_values": []
-    },
-    {
-      "subject": "__implicit__",
-      "subject_type": "section",
-      "aspect": "direction",
-      "decision": "LR",
-      "source": "inferred",
-      "rule": "flow-aligned-default",
-      "detail": "Predecessor(s) 'Assemble_Export 0' (col 3) are to the left; LR is the default downstream flow direction.",
-      "sections": [
-        "__implicit__"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-direction",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l0 (s0n4 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec1",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "right",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l0 (s0n4 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "sec1"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l3 (s0n4 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec1",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "right",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l3 (s0n4 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "sec1"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l0 (s0n3 -> s3n1): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "__implicit__",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l0 (s0n3 -> s3n1): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "__implicit__"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l1 (s0n4 -> s1n3): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "__implicit__",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l1 (s0n4 -> s1n3): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "__implicit__"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l2 (s0n0 -> s1n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec1",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "right",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l2 (s0n0 -> s1n0): Section flows RL; entry placed on RIGHT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "sec1"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "__implicit__",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "right",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l2 (s1n3 -> s3n0): Section flows LR; exit placed on RIGHT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "__implicit__"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "sec3",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "top",
-      "source": "inferred",
-      "rule": "resolution-side-selection",
-      "detail": "Connector l2 (s1n3 -> s3n0) uses TOP after endpoint resolution replaced AN INFERRED SIDE; the effective side is engine-owned.",
-      "sections": [
-        "sec3"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "resolution-side-selection",
-      "authored_values": []
-    },
-    {
-      "subject": "sec0",
-      "subject_type": "section",
-      "aspect": "exit_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-exit",
-      "detail": "Connector l2 (s0n0 -> s2n0): Section flows RL; exit placed on LEFT (the trailing edge) toward downstream sections.",
-      "sections": [
-        "sec0"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-exit-side",
-      "authored_values": []
-    },
-    {
-      "subject": "__implicit__",
-      "subject_type": "section",
-      "aspect": "entry_side",
-      "decision": "left",
-      "source": "inferred",
-      "rule": "flow-aligned-entry",
-      "detail": "Connector l2 (s0n0 -> s2n0): Section flows LR; entry placed on LEFT (the leading edge) to receive the incoming flow.",
-      "sections": [
-        "__implicit__"
-      ],
-      "state": "inferred",
-      "locked": false,
-      "provenance_reason": "auto-entry-side",
-      "authored_values": []
-    },
-    {
-      "subject": "__junction_sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "junction",
-      "decision": "fan-out-junction",
-      "source": "synthetic",
-      "rule": "fan-out-junction",
-      "detail": "Fan-out junction: lines [l0, l1, l2, l3] leave 'sec0' and diverge to 2 section(s): [__implicit__, sec1].",
-      "sections": [
-        "__implicit__",
-        "sec0",
-        "sec1"
-      ]
-    },
-    {
-      "subject": "__bypass_s0n4_s0n3_a1",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "loop-rider",
-      "detail": "reads `s0n3`",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l0",
-      "read": [
-        "s0n3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__implicit____entry_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l1`; after `l1` in run order (order not recorded)",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l0",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__implicit____entry_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l2`; after `l2` in run order (order not recorded)",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l1",
-      "read": [
-        "l2"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__implicit____entry_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l2",
-      "read": [
-        "l2"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__implicit____exit_right",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "hand-over",
-      "detail": "reads `l1`",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l2",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__junction_sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "junction",
-      "detail": "reads `sec0__exit_left`",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l0",
-      "read": [
-        "sec0__exit_left"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__junction_sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "junction",
-      "detail": "reads `sec0__exit_left`",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l1",
-      "read": [
-        "sec0__exit_left"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__junction_sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "3",
-      "source": "planned",
-      "rule": "junction",
-      "detail": "reads `sec0__exit_left`",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l2",
-      "read": [
-        "sec0__exit_left"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__junction_sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "junction",
-      "detail": "reads `sec0__exit_left`",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l3",
-      "read": [
-        "sec0__exit_left"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l2",
-      "read": [
-        "l2"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n3",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l0",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n3",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l1`; after `l1` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l3",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n4",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l0",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n4",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l0`; after `l0` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l1",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s0n4",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l1`; after `l1` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l3",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l0",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l3`; after `l3` in run order (order not recorded)",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l2",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l0`; after `l0` in run order (order not recorded)",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l3",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n1",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l3`; after `l3` in run order (order not recorded)",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l2",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n3",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "`l2`'s section slot",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l1",
-      "read": [
-        "l2"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s1n3",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "hand-over",
-      "detail": "reads `l1`",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l2",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s2n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l2",
-      "read": [
-        "l2"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s2n4",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec2"
-      ],
-      "line": "l3",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s3n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "bundle-keep",
-      "detail": "reads `sec3__entry_top`",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l2",
-      "read": [
-        "sec3__entry_top"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s3n0",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "bundle-keep",
-      "detail": "reads `sec3__entry_top`",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l3",
-      "read": [
-        "sec3__entry_top"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "s3n1",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l1`; after `l1` in run order (order not recorded)",
-      "sections": [
-        "__implicit__"
-      ],
-      "line": "l0",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l0",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l0`; after `l0` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l1",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "3",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l3`; after `l3` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l2",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l1`; after `l1` in run order (order not recorded)",
-      "sections": [
-        "sec0"
-      ],
-      "line": "l3",
-      "read": [
-        "l1"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec1__entry_right",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l0",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec1__entry_right",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "2",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l3`; after `l3` in run order (order not recorded)",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l2",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec1__entry_right",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l0`; after `l0` in run order (order not recorded)",
-      "sections": [
-        "sec1"
-      ],
-      "line": "l3",
-      "read": [
-        "l0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec2__exit_bottom",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec2"
-      ],
-      "line": "l3",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec3__entry_top",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "1",
-      "source": "planned",
-      "rule": "fill-past",
-      "detail": "one past `l3`; after `l3` in run order (order not recorded)",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l2",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec3__entry_top",
-      "subject_type": "station",
-      "aspect": "lane",
-      "decision": "0",
-      "source": "planned",
-      "rule": "run-floor",
-      "detail": "its own section slot",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l3",
-      "read": [
-        "l3"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec2__exit_bottom",
-      "subject_type": "station",
-      "aspect": "perpendicular",
-      "decision": "0",
-      "source": "planned",
-      "rule": "perpendicular-column",
-      "detail": "reads `s2n4`",
-      "sections": [
-        "sec2"
-      ],
-      "line": "l3",
-      "read": [
-        "s2n4"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec3__entry_top",
-      "subject_type": "station",
-      "aspect": "perpendicular",
-      "decision": "1",
-      "source": "planned",
-      "rule": "perpendicular-column",
-      "detail": "reads `s3n0`",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l2",
-      "read": [
-        "s3n0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "sec3__entry_top",
-      "subject_type": "station",
-      "aspect": "perpendicular",
-      "decision": "0",
-      "source": "planned",
-      "rule": "perpendicular-column",
-      "detail": "reads `s3n0`",
-      "sections": [
-        "sec3"
-      ],
-      "line": "l3",
-      "read": [
-        "s3n0"
-      ],
-      "steps": [],
-      "agreed": [],
-      "replaced": null
-    },
-    {
-      "subject": "__implicit____entry_left",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l2 < l1 < l0",
-      "source": "planned",
-      "rule": "sort-key",
-      "detail": "l2 before l1: bundle reading sec0__exit_left; l1 before l0: bundle reading sec0__exit_left",
-      "sections": [
-        "__implicit__"
-      ],
-      "lines": [
-        "l2",
-        "l1",
-        "l0"
-      ],
-      "pairs": [
-        {
-          "lines": [
-            "l2",
-            "l1"
-          ],
-          "rule": "bundle",
-          "via": [
-            "sec0__exit_left"
-          ]
-        },
-        {
-          "lines": [
-            "l1",
-            "l0"
-          ],
-          "rule": "bundle",
-          "via": [
-            "sec0__exit_left"
-          ]
-        }
-      ],
-      "lanes": []
-    },
-    {
-      "subject": "__implicit____exit_right",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l2",
-      "source": "planned",
-      "rule": "exit-lanes",
-      "detail": "on lanes 0",
-      "sections": [
-        "__implicit__"
-      ],
-      "lines": [
-        "l2"
-      ],
-      "pairs": [],
-      "lanes": [
-        0
-      ]
-    },
-    {
-      "subject": "sec0__exit_left",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l2 < l3 < l1 < l0",
-      "source": "planned",
-      "rule": "exit-lanes",
-      "detail": "l2 before l3: exit-lanes; l3 before l1: exit-lanes; l1 before l0: exit-lanes; on lanes 3, 2, 1, 0",
-      "sections": [
-        "sec0"
-      ],
-      "lines": [
-        "l2",
-        "l3",
-        "l1",
-        "l0"
-      ],
-      "pairs": [
-        {
-          "lines": [
-            "l2",
-            "l3"
-          ],
-          "rule": "exit-lanes",
-          "via": []
-        },
-        {
-          "lines": [
-            "l3",
-            "l1"
-          ],
-          "rule": "exit-lanes",
-          "via": []
-        },
-        {
-          "lines": [
-            "l1",
-            "l0"
-          ],
-          "rule": "exit-lanes",
-          "via": []
-        }
-      ],
-      "lanes": [
-        3,
-        2,
-        1,
-        0
-      ]
-    },
-    {
-      "subject": "sec1__entry_right",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l2 < l3 < l0",
-      "source": "planned",
-      "rule": "sort-key",
-      "detail": "l2 before l3: bundle reading sec0__exit_left; l3 before l0: bundle reading sec0__exit_left",
-      "sections": [
-        "sec1"
-      ],
-      "lines": [
-        "l2",
-        "l3",
-        "l0"
-      ],
-      "pairs": [
-        {
-          "lines": [
-            "l2",
-            "l3"
-          ],
-          "rule": "bundle",
-          "via": [
-            "sec0__exit_left"
-          ]
-        },
-        {
-          "lines": [
-            "l3",
-            "l0"
-          ],
-          "rule": "bundle",
-          "via": [
-            "sec0__exit_left"
-          ]
-        }
-      ],
-      "lanes": []
-    },
-    {
-      "subject": "sec2__exit_bottom",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l3",
-      "source": "planned",
-      "rule": "exit-lanes",
-      "detail": "on lanes 0",
-      "sections": [
-        "sec2"
-      ],
-      "lines": [
-        "l3"
-      ],
-      "pairs": [],
-      "lanes": [
-        0
-      ]
-    },
-    {
-      "subject": "sec3__entry_top",
-      "subject_type": "station",
-      "aspect": "port_order",
-      "decision": "l3 < l2",
-      "source": "planned",
-      "rule": "sort-key",
-      "detail": "l3 before l2: lateral reading sec2__exit_bottom, __implicit____exit_right",
-      "sections": [
-        "sec3"
-      ],
-      "lines": [
-        "l3",
-        "l2"
-      ],
-      "pairs": [
-        {
-          "lines": [
-            "l3",
-            "l2"
-          ],
-          "rule": "lateral",
-          "via": [
-            "sec2__exit_bottom",
-            "__implicit____exit_right"
-          ]
-        }
-      ],
-      "lanes": []
-    },
-    {
       "subject": "x:sec1|sec0:D",
       "subject_type": "corridor",
       "aspect": "corridor_order",
@@ -1797,7 +572,7 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 0",
+      "decision": "l2 lane 0 of l2+l3+l0",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1817,7 +592,38 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l3 lane 1",
+      "decision": "l3 lane 1 of l2+l3+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 1 of l2+l3+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l2`",
@@ -1839,7 +645,38 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l0 lane 2",
+      "decision": "l0 lane 2 of l2+l3+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l3+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l3`",
@@ -1886,7 +723,7 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 0",
+      "decision": "l2 lane 0 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -1906,7 +743,38 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l1 lane 1",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l2`",
@@ -1928,7 +796,38 @@
       "subject": "x:sec1|sec0 group 0",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l0 lane 2",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l1`",
@@ -2017,7 +916,7 @@
       "subject": "y:margin|__implicit__ group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l3 lane 0",
+      "decision": "l3 lane 0 of l3+l2",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2039,7 +938,40 @@
       "subject": "y:margin|__implicit__ group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 1",
+      "decision": "l2 lane 1 of l3+l2 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 1 of l3+l2",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l3`",
@@ -2091,7 +1023,7 @@
       "subject": "y:margin|__implicit__ group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 0",
+      "decision": "l2 lane 0 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2113,7 +1045,40 @@
       "subject": "y:margin|__implicit__ group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l1 lane 1",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l2`",
@@ -2137,7 +1102,40 @@
       "subject": "y:margin|__implicit__ group 1",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l0 lane 2",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l1`",
@@ -2246,7 +1244,7 @@
       "subject": "x:sec2|__implicit__ group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l3 lane 0",
+      "decision": "l3 lane 0 of l3",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2291,7 +1289,7 @@
       "subject": "x:sec2|__implicit__ group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 0",
+      "decision": "l2 lane 0 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2311,7 +1309,38 @@
       "subject": "x:sec2|__implicit__ group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l1 lane 1",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l2`",
@@ -2333,7 +1362,38 @@
       "subject": "x:sec2|__implicit__ group 2",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l0 lane 2",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
       "source": "planned",
       "rule": "lane-past",
       "detail": "reads `l1`",
@@ -2433,7 +1493,7 @@
       "subject": "y:sec2|margin group 3",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l3 lane 0",
+      "decision": "l3 lane 0 of l3",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2474,7 +1534,7 @@
       "subject": "x:__implicit__|sec1 group 4",
       "subject_type": "corridor",
       "aspect": "corridor_seat",
-      "decision": "l2 lane 0",
+      "decision": "l2 lane 0 of l2",
       "source": "planned",
       "rule": "lane-floor",
       "detail": "",
@@ -2519,7 +1579,7 @@
   "summary": {
     "inferred": 17,
     "synthetic": 1,
-    "planned": 96
+    "planned": 105
   },
   "plans": {
     "lane_plan": "sealed",

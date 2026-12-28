@@ -332,8 +332,9 @@ class CorridorWhy:
     votes: tuple[VoteRead, ...] = ()
     """The votes the rule counted, in the order they were cast."""
     over: tuple[CorridorRule, ...] = ()
-    """The rules this one was consulted after or overrode: the earlier tiers
-    that were level, or the relations a forced order or a stall erased."""
+    """The other rules in play where this one decided: the earlier tiers
+    that were level, the relations a forced order or a stall erased, the
+    rule a seat or room overrode, or a later statement of the same order."""
     by: tuple[CorridorWhy, ...] = ()
     """The decisions this one rests on: the channel order between two blocks'
     first lanes, or a strip's low side."""

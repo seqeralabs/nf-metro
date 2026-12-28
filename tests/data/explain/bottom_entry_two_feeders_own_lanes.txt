@@ -2,7 +2,7 @@ Explain: Bottom Entry Two Feeders Own Lanes
 
 Lane plan: sealed (each row names the rule that decided it)
 Corridor record: recorded (each row names the rule that decided it)
-(10 inferred, 1 synthetic, 59 planned)
+(10 inferred, 1 synthetic, 63 planned)
 
 Section directions (inferred):
   [trim] -> LR [inferred]: Section 'Trim' has no upstream predecessors; LR is the default flow direction for pipeline heads.
@@ -75,19 +75,23 @@ Corridor orders (planned):
   [y:normalize|margin:R] -> counts before bam: majority (votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end)
 
 Corridor seats (planned):
-  [y:margin|trim group 0] -> counts lane 0: lane-floor
-  [y:margin|trim group 0] -> bam lane 1: lane-past (reads `counts`)
+  [y:margin|trim group 0] -> counts lane 0 of counts+bam: lane-floor
+  [y:margin|trim group 0] -> bam lane 1 of counts+bam after the lane before it in its channel: majority (votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end)
+  [y:margin|trim group 0] -> bam lane 1 of counts+bam: lane-past (reads `counts`)
   [y:margin|trim group 0] -> block counts+bam (membership not recorded) high: against (reads `high`, `trim`)
-  [x:trim|normalize group 1] -> counts lane 0: lane-floor
-  [x:trim|normalize group 1] -> bam lane 1: lane-past (reads `counts`)
+  [x:trim|normalize group 1] -> counts lane 0 of counts+bam: lane-floor
+  [x:trim|normalize group 1] -> bam lane 1 of counts+bam after the lane before it in its channel: majority (votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end)
+  [x:trim|normalize group 1] -> bam lane 1 of counts+bam: lane-past (reads `counts`)
   [x:trim|normalize group 1] -> block counts+bam (membership not recorded) centred: centre (reads `low`, `trim`, `high`, `normalize`)
-  [y:normalize|margin group 2] -> counts lane 0: lane-floor
-  [y:normalize|margin group 2] -> bam lane 1: lane-past (reads `counts`)
+  [y:normalize|margin group 2] -> counts lane 0 of counts+bam: lane-floor
+  [y:normalize|margin group 2] -> bam lane 1 of counts+bam after the lane before it in its channel: majority (votes turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 0 start, turn-together for at trim__exit_top -> normalize__entry_bottom (bam) leg 2 end)
+  [y:normalize|margin group 2] -> bam lane 1 of counts+bam: lane-past (reads `counts`)
   [y:normalize|margin group 2] -> block counts+bam (membership not recorded) low: against (reads `low`, `normalize`)
-  [x:normalize|stats group 3] -> bam lane 0: lane-floor
+  [x:normalize|stats group 3] -> bam lane 0 of bam: lane-floor
   [x:normalize|stats group 3] -> block bam (membership not recorded) centred: centre (reads `low`, `normalize`, `high`, `stats`)
-  [y:classify|margin group 4] -> cluster lane 0: lane-floor
-  [y:classify|margin group 4] -> bam lane 1: lane-past (reads `cluster`)
+  [y:classify|margin group 4] -> cluster lane 0 of cluster+bam: lane-floor
+  [y:classify|margin group 4] -> bam lane 1 of cluster+bam after the lane before it in its channel: majority (votes turn-inside for at stats__exit_right -> classify__entry_bottom (cluster) leg 1 start, turn-together for at __junction_normalize__exit_right -> classify__entry_bottom (bam) leg 2 end)
+  [y:classify|margin group 4] -> bam lane 1 of cluster+bam: lane-past (reads `cluster`)
   [y:classify|margin group 4] -> block cluster+bam (membership not recorded) low: against (reads `low`, `classify`, `stats`)
-  [x:stats|classify group 5] -> cluster lane 0: lane-floor
+  [x:stats|classify group 5] -> cluster lane 0 of cluster: lane-floor
   [x:stats|classify group 5] -> block cluster (membership not recorded) centred: centre (reads `low`, `stats`, `high`, `classify`)

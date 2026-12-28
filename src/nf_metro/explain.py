@@ -38,7 +38,12 @@ if TYPE_CHECKING:
 from nf_metro.api import prepare_graph
 from nf_metro.errors import NfMetroError, PlanError
 from nf_metro.introspect import station_kind
-from nf_metro.layout.corridor_order import edge_name, key_name, strip_name
+from nf_metro.layout.corridor_order import (
+    block_name,
+    edge_name,
+    key_name,
+    strip_name,
+)
 from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.routing.common import resolve_section
@@ -748,8 +753,8 @@ def _corridor_why(why: CorridorWhy) -> dict[str, Any]:
 
 
 def _corridor_detail(why: CorridorWhy) -> str:
-    """*why* in words: what it read, the votes it counted, the rules it
-    decided over and the reasons it rests on."""
+    """*why* in words: what it read, the votes it counted, the other rules
+    in play and the reasons it rests on."""
     votes = [
         f"{v.kind.value} {'for' if v.agrees else 'against'}" + f" at {_end(v.end)}"
         for v in why.votes
@@ -763,7 +768,7 @@ def _corridor_detail(why: CorridorWhy) -> str:
     parts = [
         f"reads {_names(why.read)}" if why.read else "",
         f"votes {', '.join(votes)}" if votes else "",
-        f"over {', '.join(r.value for r in why.over)}" if why.over else "",
+        f"with {', '.join(r.value for r in why.over)} in play" if why.over else "",
         f"resting on {'; '.join(rests)}" if rests else "",
     ]
     return "; ".join(filter(None, parts))
@@ -828,20 +833,22 @@ def _corridor_rows(record: CorridorRecord) -> list[dict[str, Any]]:
         )
         subject = f"{strip_name(strips[0])} group {g}"
         sections = [name for s in strips for name in (*s[1], *s[2])]
-        names = ["+".join(lane.line for lane in b.lanes) for b in group.blocks]
+        names = [block_name(b) for b in group.blocks]
         side = {-1: "low", 0: "centred", 1: "high"}
         for name, block in zip(names, group.blocks, strict=True):
-            rows += [
-                _corridor_row(
-                    _A_CORRIDOR_SEAT,
-                    subject,
-                    f"{lane.line} lane {lane.index}",
-                    sections,
-                    lane.why,
-                )
-                for lane in block.lanes
-                if lane.why is not None
-            ]
+            for lane in block.lanes:
+                at = f"{lane.line} lane {lane.index} of {name}"
+                if lane.after is not None:
+                    after = f"{at} after the lane before it in its channel"
+                    rows.append(
+                        _corridor_row(
+                            _A_CORRIDOR_SEAT, subject, after, sections, lane.after
+                        )
+                    )
+                if lane.why is not None:
+                    rows.append(
+                        _corridor_row(_A_CORRIDOR_SEAT, subject, at, sections, lane.why)
+                    )
             if block.seat is not None:
                 decision = f"block {name} (membership not recorded) {side[block.side]}"
                 rows.append(

@@ -97,6 +97,7 @@ from nf_metro.layout.port_order_plan import (
     merge_relations,
     merge_with_plan,
     port_travel,
+    reaches,
 )
 from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
@@ -2446,7 +2447,7 @@ class _Tracks:
         for chain in chains:
             for i, a in enumerate(chain):
                 for b in chain[i + 1 :]:
-                    if chain in earlier or not _reaches(held, b, a):
+                    if chain in earlier or not reaches(held, b, a):
                         mates.append((a, b))
                         continue
                     crossing = ForcedCrossing(
@@ -3308,19 +3309,6 @@ def _closed_up(book: _Book[_K], place: Callable[[int], int]) -> _Book[_K]:
         if (to := place(lane)) != lane:
             out.move(key, Step(LaneRule.CLOSE_UP, to))
     return out
-
-
-def _reaches(succ: Mapping[str, set[str]], start: str, goal: str) -> bool:
-    """Whether *goal* follows *start* through *succ*."""
-    seen, stack = {start}, [start]
-    while stack:
-        for nxt in succ[stack.pop()]:
-            if nxt == goal:
-                return True
-            if nxt not in seen:
-                seen.add(nxt)
-                stack.append(nxt)
-    return False
 
 
 def _past(mine: set[int], theirs: Sequence[set[int]]) -> int:

@@ -1,5 +1,6 @@
 """Tests for nf-metro explain: the causal layout decision reporter."""
 
+import copy
 import json
 from pathlib import Path
 
@@ -434,8 +435,14 @@ def test_explain_all_fixtures_no_crash(mmd_path):
 # ---------------------------------------------------------------------------
 
 
-def _snapshot(path: Path = SNAPSHOT_MMD) -> tuple[str, str]:
+def _snapshot(
+    path: Path = SNAPSHOT_MMD, aspects: tuple[str, ...] | None = None
+) -> tuple[str, str]:
+    """*path*'s explanation as text and JSON, its decisions only those of
+    *aspects* where given."""
     data = build_explain(_parsed(path))
+    if aspects is not None:
+        data["decisions"] = [d for d in data["decisions"] if d["aspect"] in aspects]
     return format_explain_text(data) + "\n", format_explain_json(data) + "\n"
 
 
@@ -644,7 +651,7 @@ def test_explain_names_the_rule_of_every_corridor_decision():
     it, what it read and what it rests on, as text and as JSON.  Regenerate
     with ``python tests/test_explain.py`` only when a change to them is
     intended."""
-    text, as_json = _snapshot(CORRIDOR_MMD)
+    text, as_json = _snapshot(CORRIDOR_MMD, CORRIDOR_ASPECTS)
     assert text == (SNAPSHOTS / "cohort_line_split_branches.txt").read_text()
     assert as_json == (SNAPSHOTS / "cohort_line_split_branches.json").read_text()
     rows = [
@@ -655,6 +662,40 @@ def test_explain_names_the_rule_of_every_corridor_decision():
     blocks = [d for d in rows if d["decision"].startswith("block ")]
     assert blocks
     assert all("(membership not recorded)" in d["decision"] for d in blocks)
+
+
+@pytest.mark.parametrize(
+    ("path", "rule"),
+    [
+        (CORRIDOR_MMD, "majority"),
+        (EXAMPLES_DIR / "topologies" / "fan_over_top_reach_order.mmd", "line-order"),
+        (
+            EXAMPLES_DIR / "topologies" / "stacked_top_entry_flanked_riser.mmd",
+            "root-tie",
+        ),
+    ],
+    ids=["key-order", "line-order", "root-tie"],
+)
+def test_explain_names_why_a_lane_follows_the_lane_before_it(path: Path, rule: str):
+    """A lane's place after the lane before it in its channel cites the key
+    order that put the two side by side, reading the votes it counted; else
+    line order, reading the earlier lane's line then its own; else the root
+    tie, reading the one line both lanes carry."""
+    rows = [
+        d
+        for d in build_explain(_parsed(path))["decisions"]
+        if d["decision"].endswith("after the lane before it in its channel")
+        and d["rule"] == rule
+    ]
+    assert rows
+    for d in rows:
+        line, read = d["decision"].split()[0], d["why"]["read"]
+        if rule == "line-order":
+            assert read[1] == line != read[0]
+        elif rule == "root-tie":
+            assert read == [line]
+        else:
+            assert d["why"]["votes"]
 
 
 def test_explain_tells_a_record_with_no_corridors_from_none():
@@ -668,7 +709,7 @@ def test_explain_tells_a_record_with_no_corridors_from_none():
 
 
 def test_explain_reports_no_corridor_record_where_the_layout_holds_none():
-    laid_out = _laid_out(SNAPSHOT_MMD).graph
+    laid_out = copy.copy(_laid_out(SNAPSHOT_MMD).graph)
     laid_out._corridor_plan = None
     data = build_explain(_parsed(SNAPSHOT_MMD), laid_out=laid_out)
     assert data["plans"]["corridor_record"] == "none"
@@ -677,7 +718,7 @@ def test_explain_reports_no_corridor_record_where_the_layout_holds_none():
 
 if __name__ == "__main__":
     SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-    for path in (SNAPSHOT_MMD, CORRIDOR_MMD):
-        text, as_json = _snapshot(path)
+    for path, aspects in ((SNAPSHOT_MMD, None), (CORRIDOR_MMD, CORRIDOR_ASPECTS)):
+        text, as_json = _snapshot(path, aspects)
         (SNAPSHOTS / f"{path.stem}.txt").write_text(text)
         (SNAPSHOTS / f"{path.stem}.json").write_text(as_json)
