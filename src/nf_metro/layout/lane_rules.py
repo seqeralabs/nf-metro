@@ -7,13 +7,12 @@ numbered drawing rule of the layout's contract a rule upholds.
 A record entry (a :class:`LaneWhy`, a :class:`Step` or a forced crossing)
 names the member that made it.  A "Reads" line says which ids the ``read``
 of that member's entries holds; the entries of a member with none read
-nothing: the crossing members, ``PERPENDICULAR_OWN``, ``STEP_CLEAR``,
-``BREEZE``, ``CLOSE_UP`` and ``RAIL``.  No entry names the members that shape
-the section and run orders the lanes are filled in (``LEVEL_RUNS``,
-``HELPER_ON_STRAIGHT``, ``SECTION_ORDER``, ``BORN_SIDE``, ``PEEL_ORDER``,
-``PARTING_ORDER``, ``FAN_LANDING``, ``ARRIVAL``, ``TURNED_IN``, ``NEST``,
-``PARTING_RANK``, ``CARRIED_ORDER``, ``LOOP_LED_ORDER``) or ``PINNED_FLOOR``,
-which bounds the fill without setting a lane; they are statements only.
+nothing.  No entry names the members that shape the section and run orders
+the lanes are filled in (``LEVEL_RUNS``, ``HELPER_ON_STRAIGHT``,
+``SECTION_ORDER``, ``BORN_SIDE``, ``PEEL_ORDER``, ``PARTING_ORDER``,
+``FAN_LANDING``, ``ARRIVAL``, ``TURNED_IN``, ``NEST``, ``PARTING_RANK``,
+``CARRIED_ORDER``, ``LOOP_LED_ORDER``) or ``PINNED_FLOOR``, which bounds the
+fill without setting a lane; they are statements only.
 """
 
 from __future__ import annotations
@@ -311,7 +310,7 @@ class LaneRule(Enum):
     line it hands over to at a shared station: on the side it arrives from,
     the lowest or highest such lane, else the latest-ordered.  In a pinned
     run a hand-over lane below the run's floor is not taken.  Serves drawing
-    rule 19.  Reads: the line handing over."""
+    rule 19.  Reads: the line it hands over to."""
 
     RUN_FLOOR = "run-floor"
     """A free line with no earlier line to lie past or take over from takes
@@ -337,7 +336,7 @@ class LaneRule(Enum):
 
     STEP_CLEAR = "step-clear"
     """A free line never takes a lane a line it coexists with holds: it steps
-    on past it.  Serves drawing rule 4."""
+    on past every such lane.  Serves drawing rule 4."""
 
     BREEZE = "breeze"
     """A free line never takes a lane beside a line that runs from the run's

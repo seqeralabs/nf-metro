@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 from conftest import PROBE_LAYOUT_ABORTS
 from corpus_sweep import corpus_check, per_map_cache
-from lane_witnesses import read_cycles, witness_failures
+from lane_witnesses import READING_RULES, read_cycles, witness_failures
 from test_u_turn_corridors import PARTNERED
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -2949,7 +2949,6 @@ def _every_entry_names_its_rule(path: Path) -> None:
             assert order.rule is OrderRule.UNDECIDED and not order.pairs
             continue
         assert order.rule is not OrderRule.UNDECIDED
-        assert len(order.pairs) == len(order.lines) - 1
         assert all(isinstance(pair, PairWhy) for pair in order.pairs)
         if order.rule in (OrderRule.EXIT_LANES, OrderRule.SEAM_LANES):
             assert len(order.lanes) == len(order.lines)
@@ -3061,11 +3060,18 @@ def test_a_near_miss_label_fails_its_witness() -> None:
     )
 
     graph, plan = _laid_plan("rnaseq_sections.mmd")
-    key = ("genome_align__exit_right", "star_rsem")
-    assert plan.tracks.why[key].rule is LaneRule.PART_KEEP
-    assert witness_failures(graph, _relabelled(plan, {key: LaneRule.BUNDLE_KEEP})) == [
-        f"BUNDLE_KEEP: {key} reads {plan.tracks.why[key].read}"
+    swaps = {
+        ("genome_align__exit_right", "star_rsem"): LaneRule.BUNDLE_KEEP,
+        ("fastp", "star_salmon"): LaneRule.RUN_FLOOR,
+    }
+    assert [plan.tracks.why[key].rule for key in swaps] == [
+        LaneRule.PART_KEEP,
+        LaneRule.FILL_PAST,
     ]
+    assert sorted(witness_failures(graph, _relabelled(plan, swaps))) == sorted(
+        f"{now.name}: {key} reads {plan.tracks.why[key].read}"
+        for key, now in swaps.items()
+    )
 
     graph, plan = _laid_plan("topologies/convergence_sink_above.mmd")
     key = ("s1", "upper")
@@ -3073,6 +3079,21 @@ def test_a_near_miss_label_fails_its_witness() -> None:
     assert witness_failures(graph, _relabelled(plan, {key: LaneRule.SEAM_PIN})) == [
         f"SEAM_PIN: {key} reads {plan.tracks.why[key].read}"
     ]
+
+
+def test_every_line_a_drop_shifts_reads_the_drops_that_set_the_shift() -> None:
+    """One shift moves every line of a perpendicular entry, so each line's
+    move reads the exits whose drops set it, whether that line drops or not."""
+    graph = _laid_out(
+        FIXTURES / "regressions" / "perp_entry_column_straight_drop.mmd"
+    ).graph
+    assert graph is not None and graph._lane_plan is not None
+    laid = graph._lane_plan.tracks.perpendicular_why["sec4__entry_top"]
+    assert {
+        lid: [s.read for s in why.then if s.rule is LaneRule.PERPENDICULAR_DROP]
+        for lid, why in laid.items()
+    } == {"l0": [("sec3__exit_bottom",)], "l1": [("sec3__exit_bottom",)]}
+    assert LaneRule.PERPENDICULAR_DROP in READING_RULES
 
 
 def test_a_bundle_pair_and_a_lateral_pair_fail_each_others_witness() -> None:

@@ -65,13 +65,11 @@ passes on the exit section's lane-fan side.  The exit's own record of the run,
 which the track plan reads to lay the exit's lanes, states that lane-fan side.
 Every such run has a record, on the entry's band or not.
 
-**Port orders.**  An entry's order is its lines sorted by a key, the earlier
-field deciding, merged with the orders of the bundles feeding it; an exit's
-order is read from its section's track plan (:data:`ExitOrder`), which in turn
-reads its section's entry orders from the builder, so sections are decided
-upstream first.  Every rule that decides an order, or an adjacent pair of it,
-is a member of :class:`OrderRule`, stated once in its docstring, and every
-:class:`PortOrder` names them.
+**Port orders.**  An entry's order is its lines sorted by a key, merged with
+its feeding bundles' orders; an exit's is read from its section's track plan
+(:data:`ExitOrder`), which reads its section's entry orders back, so sections
+are decided upstream first.  Each rule deciding an order, or an adjacent pair
+of it, is an :class:`OrderRule` member, and every :class:`PortOrder` names it.
 """
 
 from __future__ import annotations
@@ -86,7 +84,7 @@ from itertools import combinations, product
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple, TypeVar
 
-from nf_metro.errors import PlanError
+from nf_metro.errors import PlanError, PlanMisuseError
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
@@ -359,6 +357,10 @@ class PortOrder:
     """Per adjacent pair of :attr:`lines`, the rule that ordered it."""
     lanes: tuple[int, ...] = field(default=(), kw_only=True, compare=False)
     """Per line of an order read from lanes, the lane it was read on."""
+
+    def __post_init__(self) -> None:
+        if len(self.pairs) != max(len(self.lines or ()) - 1, 0):
+            raise PlanMisuseError(f"{self.port_id}: one reason per adjacent pair")
 
     @property
     def decided(self) -> bool:
@@ -1503,27 +1505,18 @@ class PortOrderBuilder:
     ) -> tuple[PairWhy, ...]:
         """Each adjacent pair of *pinned*'s order by :attr:`OrderRule.SEAM_LANES`
         where it holds a fixed line or lies against *keyed*, the entry's order
-        by the sort key, else by the rule *label* gives it there (by
-        declaration order where *keyed* is undecided)."""
-        if keyed is None:
-            rank = {lid: (self.priority.get(lid, 0), lid) for lid in pinned.lines}
-        else:
-            rank = {lid: (i, lid) for i, lid in enumerate(keyed)}
-        out = []
-        for a, b in zip(pinned.lines, pinned.lines[1:]):
-            if a in pinned.fixed or b in pinned.fixed or rank[a] > rank[b]:
-                out.append(PairWhy(OrderRule.SEAM_LANES))
-            elif label is not None:
-                out.append(label(a, b))
-            else:
-                out.append(
-                    PairWhy(
-                        OrderRule.LINE_ID
-                        if rank[a][0] == rank[b][0]
-                        else OrderRule.PRIORITY
-                    )
-                )
-        return tuple(out)
+        by the sort key, else by *label* (line priority where *keyed* is undecided)."""
+        if keyed is None or label is None:
+            keys = {lid: (0, (), self.priority.get(lid, 0)) for lid in pinned.lines}
+            keyed = tuple(sorted(pinned.lines, key=lambda lid: (keys[lid], lid)))
+            label = partial(_pair_rule, keys, {}, [], frozenset())
+        rank = {lid: i for i, lid in enumerate(keyed)}
+        return tuple(
+            PairWhy(OrderRule.SEAM_LANES)
+            if a in pinned.fixed or b in pinned.fixed or rank[a] > rank[b]
+            else label(a, b)
+            for a, b in zip(pinned.lines, pinned.lines[1:])
+        )
 
     def _plan_port(
         self, port_id: str, port: Port
@@ -1749,7 +1742,12 @@ class PortOrderBuilder:
         return merge_with_plan(ordered, [c for _n, c in chains], lines), chains
 
 
-_KEY_FIELDS = (OrderRule.PLACED, OrderRule.JOINS, OrderRule.UPSTREAM_RANK)
+_KEY_FIELDS = (
+    OrderRule.LATERAL,
+    OrderRule.PLACED,
+    OrderRule.JOINS,
+    OrderRule.UPSTREAM_RANK,
+)
 
 
 def _pair_rule(
@@ -1771,12 +1769,10 @@ def _pair_rule(
     if ahead is not None or behind is not None or (keys[a], a) > (keys[b], b):
         return PairWhy(OrderRule.CYCLE)
     (rank_a, refined_a, priority_a), (rank_b, refined_b, priority_b) = keys[a], keys[b]
-    via = (refs[a], refs[b])
-    if rank_a != rank_b:
-        return PairWhy(OrderRule.LATERAL, via)
-    for rule, x, y in zip(_KEY_FIELDS, refined_a, refined_b, strict=False):
+    fields = zip(_KEY_FIELDS, (rank_a, *refined_a), (rank_b, *refined_b), strict=False)
+    for rule, x, y in fields:
         if x != y:
-            return PairWhy(rule, via)
+            return PairWhy(rule, (refs[a], refs[b]))
     if priority_a != priority_b:
         return PairWhy(OrderRule.PRIORITY)
     return PairWhy(OrderRule.LINE_ID)

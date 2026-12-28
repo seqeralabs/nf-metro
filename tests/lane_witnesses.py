@@ -9,10 +9,13 @@ its witness is a necessary condition only.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 
 import networkx as nx
 
+import nf_metro.layout.lane_rules as lane_rules_module
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.lane_plan import LanePlan
@@ -34,6 +37,42 @@ CROSSING_RULES = frozenset(
 """The rules a forced crossing records."""
 
 _FILL_RULES = frozenset({LaneRule.FILL_PAST, LaneRule.HAND_OVER, LaneRule.RUN_FLOOR})
+
+
+def member_docstrings(path: Path, enum_name: str) -> dict[str, str]:
+    """Each member of *enum_name* in *path* with the string literal after it."""
+    tree = ast.parse(path.read_text())
+    (cls,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == enum_name
+    ]
+    out: dict[str, str] = {}
+    body = cls.body
+    for stmt, after in zip(body, [*body[1:], None]):
+        if not isinstance(stmt, ast.Assign):
+            continue
+        (target,) = stmt.targets
+        assert isinstance(target, ast.Name)
+        if (
+            isinstance(after, ast.Expr)
+            and isinstance(after.value, ast.Constant)
+            and isinstance(after.value.value, str)
+        ):
+            out[target.id] = after.value.value
+        else:
+            out[target.id] = ""
+    return out
+
+
+READING_RULES = frozenset(
+    LaneRule[name]
+    for name, doc in member_docstrings(
+        Path(lane_rules_module.__file__), "LaneRule"
+    ).items()
+    if "Reads:" in doc
+)
+"""The rules whose member states what its entries read."""
 
 
 def _lateral(graph: MetroGraph, node: str) -> float:
@@ -164,7 +203,6 @@ def _lane_failure(
             and read[0] in lines
             and not any(
                 m != lid
-                and m not in read
                 and whys[(node, m)].rule in _FILL_RULES
                 and _fill_lane(whys[(node, m)]) < why.lane
                 for m in graph.station_lines(node)
@@ -276,6 +314,18 @@ def witness_failures(graph: MetroGraph, plan: LanePlan) -> list[str]:
             failure = _lane_failure(graph, plan, key, decision, slots)
             if failure:
                 found.append(failure)
+    offsets = {
+        ("offset", port_id, lid): why
+        for port_id, laid in plan.tracks.perpendicular_why.items()
+        for lid, why in laid.items()
+    }
+    for key, why in [*plan.tracks.why.items(), *offsets.items()]:
+        found.extend(
+            f"{step.rule.name}: {key} step reads nothing"
+            for decision in why.decisions()
+            for step in decision.then
+            if step.rule in READING_RULES and not step.read
+        )
     for crossing in plan.tracks.forced:
         if crossing.rule not in CROSSING_RULES:
             found.append(f"{crossing.rule.name}: crossing at {crossing.port}")

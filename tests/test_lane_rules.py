@@ -16,6 +16,7 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
+from lane_witnesses import member_docstrings
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph
@@ -24,32 +25,6 @@ from nf_metro.layout.port_order_plan import OrderRule
 
 SRC = Path(lane_plan_module.__file__).parent
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _member_docstrings(path: Path, enum_name: str) -> dict[str, str]:
-    """Each member of *enum_name* in *path* with the string literal after it."""
-    tree = ast.parse(path.read_text())
-    (cls,) = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == enum_name
-    ]
-    out: dict[str, str] = {}
-    body = cls.body
-    for stmt, after in zip(body, [*body[1:], None]):
-        if not isinstance(stmt, ast.Assign):
-            continue
-        (target,) = stmt.targets
-        assert isinstance(target, ast.Name)
-        if (
-            isinstance(after, ast.Expr)
-            and isinstance(after.value, ast.Constant)
-            and isinstance(after.value.value, str)
-        ):
-            out[target.id] = after.value.value
-        else:
-            out[target.id] = ""
-    return out
 
 
 RULE_ENUMS = [
@@ -62,7 +37,7 @@ RULE_ENUMS = [
 def test_every_rule_member_states_its_rule(
     path: Path, name: str, enum: type[Enum]
 ) -> None:
-    docs = _member_docstrings(path, name)
+    docs = member_docstrings(path, name)
     assert set(docs) == {member.name for member in enum}
     assert [m for m, doc in docs.items() if len(doc.split()) < 6] == []
 
@@ -88,7 +63,7 @@ def test_no_rule_is_stated_twice() -> None:
     seen: dict[str, str] = {}
     repeated = []
     for path, name, _enum in RULE_ENUMS:
-        for member, doc in _member_docstrings(path, name).items():
+        for member, doc in member_docstrings(path, name).items():
             for sentence in _sentences(doc):
                 if sentence in modules:
                     repeated.append((member, "module docstring", sentence))

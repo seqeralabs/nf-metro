@@ -30,8 +30,14 @@ import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.lane_rules as lane_rules_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
 import nf_metro.layout.trailing_exits as trailing_exits_module
+from nf_metro.errors import PlanMisuseError
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.port_order_plan import OrderRule, PairWhy, PortOrderPlan
+from nf_metro.layout.port_order_plan import (
+    OrderRule,
+    PairWhy,
+    PortOrder,
+    PortOrderPlan,
+)
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
     Edge,
@@ -129,6 +135,7 @@ ALLOWED_IMPORTS = {
             ("heapq", "heappop"),
             ("heapq", "heappush"),
             ("nf_metro.errors", "PlanError"),
+            ("nf_metro.errors", "PlanMisuseError"),
             ("nf_metro.layout.constants", "SAME_Y_TOLERANCE"),
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "flow_port_sides"),
@@ -493,6 +500,22 @@ def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
 ) -> None:
     label = port_order_plan_module._pair_rule
     assert label(_KEYS, _REFS, chains, frozenset(movers), a, b) == want
+
+
+@pytest.mark.parametrize(
+    ("lines", "pairs"),
+    [
+        (("a", "b", "c"), (PairWhy(OrderRule.LINE_ID),)),
+        (("a", "b"), ()),
+        (("a",), (PairWhy(OrderRule.LINE_ID),)),
+        (None, (PairWhy(OrderRule.LINE_ID),)),
+    ],
+)
+def test_an_order_takes_one_reason_per_adjacent_pair(
+    lines: tuple[str, ...] | None, pairs: tuple[PairWhy, ...]
+) -> None:
+    with pytest.raises(PlanMisuseError, match="adjacent pair"):
+        PortOrder("p", True, lines, rule=OrderRule.SORT_KEY, pairs=pairs)
 
 
 def _two_section_loop() -> MetroGraph:

@@ -34,17 +34,16 @@ read across its travel.  A section's lines are ordered, the section's order
 first and then each level run's, and laned run by run: the lanes something
 fixes first, the free lines round them in run order, then end pins and the
 close-up.  Every rule that decides a lane, an offset, a crossing or an order
-the lanes are filled in is a member of
-:class:`~nf_metro.layout.lane_rules.LaneRule`, stated once in its docstring;
-every lane, offset and forced crossing in the record names the rule that set
-it (:class:`~nf_metro.layout.lane_rules.LaneWhy`).
+the lanes are filled in is a member of :class:`LaneRule`, stated once in its
+docstring; every lane, offset and forced crossing in the record names the rule
+that set it (:class:`LaneWhy`).
 
 A perpendicular port's lines are offsets from the port across its travel.  A
-port's drawing reads offsets toward its travel's right, except across a TOP
-or BOTTOM edge of a section whose lanes run along y: an entry's travel's
+port's drawing reads offsets toward its travel's right, except across a TOP or
+BOTTOM edge of a section whose lanes run along y: an entry's travel's
 right-hand normal, a BOTTOM exit's reflected.  An entry's innermost line lies
 on the port, except where its column keeps its lane zero there
-(:attr:`~nf_metro.layout.lane_rules.LaneRule.PERPENDICULAR_COLUMN`).
+(:attr:`LaneRule.PERPENDICULAR_COLUMN`).
 
 A line's *section slot* is one past the highest slot of an earlier line it
 coexists with in the section.  Two lines *coexist* on a run when the flow
@@ -154,8 +153,7 @@ class ForcedCrossing:
     """The consumer the first of :attr:`lines` turns into from a perpendicular
     :attr:`port`, past the rest where they turn into nearer ones."""
     rule: LaneRule = field(kw_only=True, compare=False)
-    """The crossing member of :class:`~nf_metro.layout.lane_rules.LaneRule`
-    that forces it."""
+    """The :class:`~nf_metro.layout.lane_rules.LaneRule` member forcing it."""
 
 
 def _frozen(mapping: Mapping[_K, _V]) -> Mapping[_K, _V]:
@@ -172,8 +170,6 @@ class _Book(Mapping[_K, int]):
     """A lane store: each key's :class:`LaneWhy`, read as its final lane.  A
     lane enters only with the rule that set it, and moves only by a rule."""
 
-    __slots__ = ("_whys",)
-
     def __init__(self, whys: Mapping[_K, LaneWhy] | None = None) -> None:
         self._whys: dict[_K, LaneWhy] = dict(whys or {})
 
@@ -185,9 +181,6 @@ class _Book(Mapping[_K, int]):
 
     def __len__(self) -> int:
         return len(self._whys)
-
-    def __contains__(self, key: object) -> bool:
-        return key in self._whys
 
     def why(self, key: _K) -> LaneWhy:
         return self._whys[key]
@@ -247,8 +240,8 @@ class TrackPlan(_Sealed):
     lanes: Mapping[tuple[str, str], int]
     """Lane index in the node's section lane frame: lane ``k`` lies ``k``
     offset steps along the frame's secondary sign from the node.  A junction
-    holds its line's lane (:attr:`~nf_metro.layout.lane_rules.LaneRule.JUNCTION`).
-    A perpendicular port's lines are in :attr:`perpendicular`."""
+    holds its line's lane (:attr:`LaneRule.JUNCTION`).  A perpendicular port's
+    lines are in :attr:`perpendicular`."""
     perpendicular: Mapping[str, Mapping[str, int]]
     """Per perpendicular port, each line's offset from the port in offset
     steps to the right of the port's travel (see the module docstring)."""
@@ -661,13 +654,10 @@ class _Tracks:
                 drops = {lid: self._drops(port_id, lid, across) for lid in lines}
                 shift = {k - own[lid].final for lid in lines for k, _x in drops[lid]}
                 if len(shift) == 1 and abs(step := shift.pop()) < len(lines) and step:
+                    read = tuple(dict.fromkeys(x for d in drops.values() for _, x in d))
                     own = {
                         lid: why.moved(
-                            Step(
-                                LaneRule.PERPENDICULAR_DROP,
-                                why.final + step,
-                                tuple(dict.fromkeys(x for _k, x in drops[lid])),
-                            )
+                            Step(LaneRule.PERPENDICULAR_DROP, why.final + step, read)
                         )
                         for lid, why in own.items()
                     }
@@ -742,11 +732,8 @@ class _Tracks:
 
     def _turn_off(self, entry_id: str, lid: str) -> _TurnOff | None:
         """Where *lid* first turns off entry *entry_id*'s travel inside its
-        section (see :meth:`_turn_reach`); ``(inf, 0)`` where it runs on
-        level out of a flow-side exit, the node it ends at with side ``0``
-        where it ends on level, ``None`` where that is unknown: it forks,
-        leaves the section, turns into a consumer level with a perpendicular
-        entry, or leaves by a perpendicular exit first."""
+        section, and to which side (:attr:`LaneRule.BORN_SIDE`): ``(inf, 0)``
+        where it turns off nowhere, ``None`` where that is unknown."""
         if self.perpendicular(entry_id):
             turns = [t for t in self.turns.get(entry_id, ()) if lid in t.lines]
             if len(turns) != 1 or turns[0].turn is None:
@@ -1349,11 +1336,9 @@ class _Tracks:
         return sides
 
     def _downstream(self, exit_id: str, lid: str) -> list[_Reach] | None:
-        """Where *lid* heads for past *exit_id*, per consumer: an off-band
-        consumer's cell lateral (a far-side approach reversing it), else the
-        approach record read from the exit, or from a flow-side consumer entry
-        when it states a side across a parallel travel.  A stack detour's
-        entry record reads this exit's order, so only the exit's record
+        """Where *lid* heads for past *exit_id*, per consumer
+        (:attr:`LaneRule.BORN_SIDE`).  A stack detour's entry record reads
+        this exit's order, so only the exit's record
         (:attr:`~nf_metro.layout.port_order_plan.SideRule.STACK_DETOUR`)
         places it."""
         graph, builder = self.graph, self.builder
@@ -1895,16 +1880,8 @@ class _Tracks:
 
     def _trunk_mates(self, exit_id: str) -> dict[str, set[str]]:
         """Each upstream exit whose U-turn into an entry of *exit_id*'s
-        section runs back through the gap *exit_id*'s lines also run back
-        through, with the lines both carry there.
-
-        The U-turn runs back from a source ahead of the exit through the gap
-        between the source and the section, or round the side it turns to
-        where the source lies level with the section; *exit_id*'s lines head
-        for the band past that same gap, at or behind the exit.  Both run
-        against the section's travel along that one gap, over the stretch
-        behind the exit: one trunk, one order.
-        """
+        section runs back as one trunk with *exit_id*'s lines
+        (:attr:`LaneRule.CARRIED_ORDER`), with the lines both carry there."""
         graph, builder = self.graph, self.builder
         here = builder.cell_centre(exit_id)
         travel = self.travels[exit_id]
@@ -2344,9 +2321,7 @@ class _Tracks:
 
         if not all(pack(v) == v for v in pinned):
             return lanes, ends
-        return _moved(lanes, pack, LaneRule.CLOSE_UP), _moved(
-            ends, pack, LaneRule.CLOSE_UP
-        )
+        return _closed_up(lanes, pack), _closed_up(ends, pack)
 
     def _end_pinned_lanes(
         self, run: _Run, lanes: _Book[str], fixed: Mapping[str, int]
@@ -2384,11 +2359,9 @@ class _Tracks:
             }
             edges: tuple[tuple[int, int, tuple[str, ...]], ...]
             if others:
-                lo, hi = min(v for v, _m in others), max(v for v, _m in others)
-                edges = (
-                    (-1, lo, (min(m for v, m in others if v == lo),)),
-                    (1, hi, (min(m for v, m in others if v == hi),)),
-                )
+                lo, low = min(others)
+                hi, high = min(others, key=lambda held: (-held[0], held[1]))
+                edges = ((-1, lo, (low,)), (1, hi, (high,)))
             else:
                 below = sum(1 for lid in pinned if ends[lid] < 0)
                 edges = ((-1, below, ()), (1, below - 1, ()))
@@ -2646,9 +2619,7 @@ class _Tracks:
         on_level: Callable[[str], bool],
     ) -> float | None:
         """The lane-frame lateral of the first node off the run on which *lid*
-        leaves one of its carriers and rides back onto the run's level run
-        downstream, where another of the run's lines carries on past that
-        carrier; ``None`` for no such bypass."""
+        bypasses (:attr:`LaneRule.TURNED_IN`); ``None`` for no such bypass."""
         sec, sid = run.sec, run.sec.id
         sign = self.frames(sid).secondary_sign
         for c in carriers:
@@ -3138,9 +3109,8 @@ class _Tracks:
     def _breezes(
         self, run: _Run, lid: str, lane: int, lanes: Mapping[str, int]
     ) -> bool:
-        """Whether *lane* lies next to a line that runs past one of *run*'s
-        stations, without stopping, on an edge from the run's entry port while
-        the other of the two stops there."""
+        """Whether *lid* on *lane* and a line beside it in *lanes* form a
+        breeze (:attr:`LaneRule.BREEZE`)."""
         graph = self.graph
         sid = run.sec.id
         for other, held in lanes.items():
@@ -3191,7 +3161,7 @@ class _Tracks:
         side: float,
     ) -> tuple[int, str] | None:
         """The lane :attr:`LaneRule.HAND_OVER` gives *lid* arriving from
-        *side*, with the line handing over."""
+        *side*, with the line it hands over to."""
         graph = self.graph
         found: list[tuple[int, str]] = []
         for m in reversed(earlier):
@@ -3337,12 +3307,12 @@ class _Tracks:
         return found
 
 
-def _moved(book: _Book[_K], place: Callable[[int], int], rule: LaneRule) -> _Book[_K]:
-    """*book* with each lane *place* moves moved by *rule*."""
+def _closed_up(book: _Book[_K], place: Callable[[int], int]) -> _Book[_K]:
+    """*book* with each lane *place* moves moved by :attr:`LaneRule.CLOSE_UP`."""
     out = book.copy()
     for key, lane in book.items():
         if (to := place(lane)) != lane:
-            out.move(key, Step(rule, to))
+            out.move(key, Step(LaneRule.CLOSE_UP, to))
     return out
 
 
