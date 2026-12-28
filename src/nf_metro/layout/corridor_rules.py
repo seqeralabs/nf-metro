@@ -118,8 +118,8 @@ class CorridorRule(Enum):
     HELD = "held"
     """Nothing relates the two directly, but the later one waited on one the
     merge placed after the earlier, through a path of relations or by being
-    freed by it.  Serves drawing rule 5.  Reads: the one whose placing freed
-    the later."""
+    freed by it.  Serves drawing rule 5.  Reads: the later one, then the one
+    whose placing freed it."""
 
     CYCLE = "cycle"
     """Where the relations cycle, the stuck merge takes next the lane whose

@@ -1094,7 +1094,7 @@ def merge_why(
         return CorridorWhy(CorridorRule.CYCLE, stalled[x], over=over)
     by = released[y]
     if _reaches(succ, x, y) or (by is not None and place[by] > place[x]):
-        return CorridorWhy(CorridorRule.HELD, (name(by),))
+        return CorridorWhy(CorridorRule.HELD, (name(y), name(by)))
     return keyed
 
 

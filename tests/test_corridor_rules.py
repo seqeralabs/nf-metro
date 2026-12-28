@@ -194,7 +194,9 @@ def _item_faults(
         yield f"visit order reads {why.read}"
     if rule is R.WEIGHED and not why.votes:
         yield "weighed by no votes"
-    if rule is R.HELD and len(why.read) != 1:
+    if rule is R.HELD and (
+        len(why.read) != 2 or not why.read[0].startswith(f"{y.line} ")
+    ):
         yield f"held by {why.read}"
 
 
