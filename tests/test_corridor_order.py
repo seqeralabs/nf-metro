@@ -39,7 +39,6 @@ from nf_metro.layout.corridor_order import (
     SeatGroup,
     SeatLane,
     Vote,
-    VoteKind,
     _Rule,
     _Seating,
     corridor_seats,
@@ -51,6 +50,7 @@ from nf_metro.layout.corridor_order import (
     straight_join,
     travel_right,
 )
+from nf_metro.layout.corridor_rules import VoteKind
 from nf_metro.parser.model import PortSide
 from nf_metro.render.svg import build_render_plan
 
@@ -212,7 +212,7 @@ def _inside_turn(relation: int, join: bool, *runs: int) -> Vote:
         join,
         0,
         LegEnd(edge, runs[0], join),
-        VoteKind.V3,
+        VoteKind.TURN_INSIDE,
         runs=frozenset((edge, run) for run in runs),
     )
 
@@ -239,7 +239,7 @@ def test_a_turn_several_runs_make_is_one_vote_naming_each(
     shared: list[tuple[Vote, Vote]] = []
 
     def record(roots, votes):
-        inside = [v for v in votes.values() if v.kind is VoteKind.V3]
+        inside = [v for v in votes.values() if v.kind is VoteKind.TURN_INSIDE]
         shared.extend(
             (join, off)
             for join in inside

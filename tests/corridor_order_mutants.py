@@ -17,7 +17,8 @@ from typing import Any
 import pytest
 
 import nf_metro.layout.corridor_order as order_module
-from nf_metro.layout.corridor_order import VoteKind, _Rule
+from nf_metro.layout.corridor_order import _Rule
+from nf_metro.layout.corridor_rules import VoteKind
 
 Mutant = Callable[[], AbstractContextManager[None]]
 

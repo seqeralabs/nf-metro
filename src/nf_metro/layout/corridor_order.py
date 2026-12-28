@@ -18,7 +18,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
-from enum import Enum
 from functools import reduce
 from itertools import combinations, permutations, product
 from types import MappingProxyType
@@ -54,6 +53,7 @@ from nf_metro.layout.corridor_membership import (
     invert_legs,
     port_run,
 )
+from nf_metro.layout.corridor_rules import VoteKind
 from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.lane_plan import lane_plan_of
 from nf_metro.layout.pass_metrics import bypass_clearance, column_edge_clearance
@@ -840,16 +840,6 @@ Item: TypeAlias = tuple[CorridorKey, str, int]
 """A key and one line's visit of it."""
 
 
-class VoteKind(Enum):
-    """The rule's vote kinds."""
-
-    V1 = "V1"
-    V1S = "V1s"
-    V3 = "V3"
-    V3C = "V3c"
-    V3M = "V3m"
-
-
 class Vote(NamedTuple):
     """One vote on a co-occurrence's relation."""
 
@@ -889,7 +879,13 @@ class _Cast(NamedTuple):
     leaves: bool = False
 
 
-_KINDS = (VoteKind.V1, VoteKind.V1S, VoteKind.V3, VoteKind.V3C, VoteKind.V3M)
+_KINDS = (
+    VoteKind.TURN_TOGETHER,
+    VoteKind.STRAIGHT_TOGETHER,
+    VoteKind.TURN_INSIDE,
+    VoteKind.TURN_ALONG_COUNTER,
+    VoteKind.MEET_RUN_END,
+)
 
 
 def _stated(casts: Sequence[_Cast]) -> Vote:
@@ -929,14 +925,18 @@ def _all_votes(votes: Sequence[Vote]) -> int:
 
 
 def _together_votes(votes: Sequence[Vote]) -> int:
-    return sum(v.relation for v in votes if v.kind in (VoteKind.V1, VoteKind.V1S))
+    return sum(
+        v.relation
+        for v in votes
+        if v.kind in (VoteKind.TURN_TOGETHER, VoteKind.STRAIGHT_TOGETHER)
+    )
 
 
 def _turn_off_votes(votes: Sequence[Vote]) -> int:
     """The turn-off votes of each run that also joins inside the other
     line's run: it crosses that line once at either turn, and lying on the
     side it leaves by keeps no lane empty between the lines that go on."""
-    inside = [v for v in votes if v.kind is VoteKind.V3]
+    inside = [v for v in votes if v.kind is VoteKind.TURN_INSIDE]
     joined = {run for v in inside if v.join for run in v.runs}
     return sum(v.relation for v in inside if not v.join and v.runs & joined)
 
@@ -1263,7 +1263,9 @@ class _Rule:
                                 at_start,
                                 self.rank_of(a.edge),
                                 a.end_ref(at_start),
-                                VoteKind.V1S if ea.side == 0 else VoteKind.V1,
+                                VoteKind.STRAIGHT_TOGETHER
+                                if ea.side == 0
+                                else VoteKind.TURN_TOGETHER,
                                 counts=counts,
                                 runs=frozenset({(a.edge, a.run)}),
                             ),
@@ -1288,7 +1290,7 @@ class _Rule:
         level = [
             n
             for n, (_vk, cast) in enumerate(turns)
-            if cast.vote.kind is VoteKind.V3C and cast.vote.counts
+            if cast.vote.kind is VoteKind.TURN_ALONG_COUNTER and cast.vote.counts
         ]
         void = {
             n
@@ -1381,7 +1383,11 @@ class _Rule:
                 at_start,
                 self.rank_of(of.edge),
                 of.end_ref(at_start),
-                VoteKind.V3 if inside else VoteKind.V3C if within else VoteKind.V3M,
+                VoteKind.TURN_INSIDE
+                if inside
+                else VoteKind.TURN_ALONG_COUNTER
+                if within
+                else VoteKind.MEET_RUN_END,
                 counter and e.node is not None,
                 not free,
                 frozenset({(of.edge, of.run)}),
@@ -1719,14 +1725,10 @@ def decide_orders(
       strip.  A *chain* joins the co-occurrences of one item pair in one strip,
       and links a co-occurrence to the pair's co-occurrence in the next
       corridor both connections enter; it holds one relation;
-    - *votes*, at unlinked ends, each one crossing if violated: two lines
-      turning together at one node keep its order round the corner (V1), or
-      straight on (V1s); an end turning toward a side strictly inside the other
-      line's run lies on that side (V3), also where level with a
-      counter-runner's run (V3c) or meeting the other's run end from the
-      opposite side (V3m); a turn lying on a straight of its own line that
-      the other line crosses in either order costs none
-      (:func:`on_crossed_straight_of`);
+    - *votes*, at unlinked ends, each one crossing if violated: one per
+      :class:`~nf_metro.layout.corridor_rules.VoteKind` member; a turn lying
+      on a straight of its own line that the other line crosses in either
+      order costs none (:func:`on_crossed_straight_of`);
     - a chain takes the relation violating the fewest votes; on a tie, the
       first of the later :data:`TIERS` that is not level: the votes of lines
       turning together, the turn-off votes of a run that joins and leaves

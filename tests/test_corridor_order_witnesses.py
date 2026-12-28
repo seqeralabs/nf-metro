@@ -48,7 +48,6 @@ from nf_metro.layout.corridor_order import (
     PinLane,
     SeatError,
     Vote,
-    VoteKind,
     _Rule,
     corridor_entries,
     headers_passed_clear,
@@ -57,6 +56,7 @@ from nf_metro.layout.corridor_order import (
     without_headers,
 )
 from nf_metro.layout.corridor_order import End as OrderEnd
+from nf_metro.layout.corridor_rules import VoteKind
 from nf_metro.layout.routing.common import Direction
 from nf_metro.render.svg import build_render_plan
 
@@ -65,7 +65,7 @@ TOPOLOGIES = EXAMPLES / "topologies"
 FIXTURES = ROOT / "tests" / "fixtures"
 
 WITNESSES = {
-    "V1": [
+    "turn-together": [
         EXAMPLES / "guide" / "03_fan_out.mmd",
         TOPOLOGIES / "bottom_entry_fan_side_targets.mmd",
         TOPOLOGIES / "right_entry_over_top_tall_upstream.mmd",
@@ -75,20 +75,20 @@ WITNESSES = {
         TOPOLOGIES / "orbit_perp_exit_back_row_entry.mmd",
         TOPOLOGIES / "bt_entry_bundle_bypass.mmd",
     ],
-    "V1s": [
+    "straight-together": [
         FIXTURES
         / "curve_invariant_repros"
         / "bt_bottom_entry_source_beyond_channel.mmd",
         ROOT / "tests" / "data" / "gate_witnesses" / "f8401050.mmd",
     ],
-    "V3": [
+    "turn-inside": [
         TOPOLOGIES / "stacked_right_ports_coincident.mmd",
         EXAMPLES / "longread_variant_calling.mmd",
         FIXTURES / "opposing_entry_partial_port_line.mmd",
         FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
     ],
-    "V3c": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
-    "V3m": [
+    "turn-along-counter": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
+    "meet-run-end": [
         FIXTURES
         / "run_patterns"
         / "fork_top_exit_to_right_entries_below_and_level.mmd",
@@ -112,7 +112,7 @@ WITNESSES = {
     ],
 }
 """Per mutant, maps whose record it changes: the gate's per-orientation map
-witnesses for V1 (LR, TB, BT flows and band orders)."""
+witnesses for turn-together (LR, TB, BT flows and band orders)."""
 
 READING_ORDER_MAPS = (
     EXAMPLES / "genomeassembly.mmd",
@@ -482,7 +482,9 @@ def test_a_turned_header_is_read_on_the_side_it_stands(turn: _Turn) -> None:
 def _vote(k: int, rel: int, join: bool, rank: int, leg: int = 0) -> Vote:
     edge = ("s", "t", "a")
     end = LegEnd(edge, leg, True)
-    return Vote(k, rel, join, rank, end, VoteKind.V3, runs=frozenset({(edge, leg)}))
+    return Vote(
+        k, rel, join, rank, end, VoteKind.TURN_INSIDE, runs=frozenset({(edge, leg)})
+    )
 
 
 @pytest.mark.parametrize(
