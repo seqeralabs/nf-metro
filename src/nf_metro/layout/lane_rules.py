@@ -2,11 +2,18 @@
 
 Each :class:`LaneRule` member's docstring is the one statement of its rule;
 code applying a rule cites the member.  "Serves drawing rule N" names the
-numbered drawing rule of the layout's contract a rule upholds.  A member
-whose docstring has a "Reads" line labels record entries: a
-:class:`LaneWhy` or :class:`Step` with that rule names, in ``read``, the ids
-it says.  The other members shape the section and run orders the lanes are
-filled in, which no record holds; their names are statements only.
+numbered drawing rule of the layout's contract a rule upholds.
+
+A record entry (a :class:`LaneWhy`, a :class:`Step` or a forced crossing)
+names the member that made it.  A "Reads" line says which ids the ``read``
+of that member's entries holds; the entries of a member with none read
+nothing: the crossing members, ``PERPENDICULAR_OWN``, ``STEP_CLEAR``,
+``BREEZE``, ``CLOSE_UP`` and ``RAIL``.  No entry names the members that shape
+the section and run orders the lanes are filled in (``LEVEL_RUNS``,
+``HELPER_ON_STRAIGHT``, ``SECTION_ORDER``, ``BORN_SIDE``, ``PEEL_ORDER``,
+``PARTING_ORDER``, ``FAN_LANDING``, ``ARRIVAL``, ``TURNED_IN``, ``NEST``,
+``PARTING_RANK``, ``CARRIED_ORDER``, ``LOOP_LED_ORDER``) or ``PINNED_FLOOR``,
+which bounds the fill without setting a lane; they are statements only.
 """
 
 from __future__ import annotations
@@ -386,20 +393,6 @@ class LaneRule(Enum):
     drawing rule 5.  Reads: that source."""
 
 
-CROSSING_RULES = frozenset(
-    {
-        LaneRule.SEAM_OPPOSED_CROSSING,
-        LaneRule.SEAM_PIN_CROSSING,
-        LaneRule.TURN_CROSSING,
-        LaneRule.INTERLEAVE_CROSSING,
-        LaneRule.CORRIDOR_JOIN_CROSSING,
-        LaneRule.MERGE_CYCLE_CROSSING,
-        LaneRule.LATER_PART_BUNDLES,
-    }
-)
-"""The rules a forced crossing records."""
-
-
 @dataclass(frozen=True, slots=True)
 class Step:
     """A later move of a lane or offset by *rule*, to *lane*."""
@@ -431,12 +424,18 @@ class LaneWhy:
         return self.then[-1].lane if self.then else self.lane
 
     def moved(self, step: Step) -> LaneWhy:
-        return replace(self, then=(*self.then, step))
+        """This decision moved by *step*: no move to the value it holds, and a
+        rule moving the value again replaces its own last move."""
+        if step.lane == self.final:
+            return self
+        then = self.then
+        if then and then[-1].rule is step.rule:
+            then = then[:-1]
+        return replace(self, then=(*then, step))
 
     def decisions(self) -> Iterator[LaneWhy]:
-        """This decision, then each it replaced or that agreed with it."""
+        """This decision, then each that agreed with it or it replaced."""
         yield self
-        for agreed in self.also:
-            yield from agreed.decisions()
+        yield from self.also
         if self.over is not None:
             yield from self.over.decisions()

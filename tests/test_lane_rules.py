@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import re
 import warnings
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import pytest
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph
-from nf_metro.layout.lane_rules import CROSSING_RULES, LaneRule, LaneWhy, Step
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy, Step
 from nf_metro.layout.port_order_plan import OrderRule
 
 SRC = Path(lane_plan_module.__file__).parent
@@ -97,18 +98,6 @@ def test_no_rule_is_stated_twice() -> None:
     assert repeated == []
 
 
-def test_the_crossing_rules_are_the_crossing_members() -> None:
-    assert {r.name for r in CROSSING_RULES} == {
-        "SEAM_OPPOSED_CROSSING",
-        "SEAM_PIN_CROSSING",
-        "TURN_CROSSING",
-        "INTERLEAVE_CROSSING",
-        "CORRIDOR_JOIN_CROSSING",
-        "MERGE_CYCLE_CROSSING",
-        "LATER_PART_BUNDLES",
-    }
-
-
 def test_a_why_ends_on_its_last_move() -> None:
     base = LaneWhy(LaneRule.FILL_PAST, ("a",), 2)
     assert base.final == 2
@@ -119,6 +108,19 @@ def test_a_why_ends_on_its_last_move() -> None:
         (Step(LaneRule.STEP_CLEAR, 3), Step(LaneRule.CLOSE_UP, 1)),
     )
     assert moved.final == 1
+
+
+def test_a_move_to_the_lane_held_is_no_move() -> None:
+    why = LaneWhy(LaneRule.FILL_PAST, ("a",), 2)
+    assert why.moved(Step(LaneRule.STEP_CLEAR, 2)) is why
+    stepped = why.moved(Step(LaneRule.STEP_CLEAR, 3))
+    assert stepped.moved(Step(LaneRule.STEP_CLEAR, 4)).then == (
+        Step(LaneRule.STEP_CLEAR, 4),
+    )
+    assert stepped.moved(Step(LaneRule.CLOSE_UP, 1)).then == (
+        Step(LaneRule.STEP_CLEAR, 3),
+        Step(LaneRule.CLOSE_UP, 1),
+    )
 
 
 def _book() -> lane_plan_module._Book[str]:
@@ -176,6 +178,24 @@ def test_a_lane_book_records_a_rule_agreeing_with_the_held_lane() -> None:
         book.fix("a", LaneWhy(LaneRule.SEAM_PIN, ("x", "e"), 5))
     book.fix("c", agreed)
     assert book.why("c") is agreed
+
+
+def test_a_decision_never_agrees_with_itself() -> None:
+    """A rule fixing the lane it already decided adds no agreement, and an
+    agreement that held agreements of its own lists them beside it."""
+    book = _book()
+    held = book.why("b")
+    book.fix("b", held)
+    assert book.why("b") == held
+    first = LaneWhy(LaneRule.SEAM_PIN, ("x",), 1)
+    second = LaneWhy(LaneRule.FAN_SLOT, ("y",), 1, also=(first,))
+    book.fix("b", second)
+    assert book.why("b").also == (replace(second, also=()), first)
+    assert [d.rule for d in book.why("b").decisions()] == [
+        LaneRule.FILL_PAST,
+        LaneRule.FAN_SLOT,
+        LaneRule.SEAM_PIN,
+    ]
 
 
 def test_a_why_lists_what_it_replaced() -> None:

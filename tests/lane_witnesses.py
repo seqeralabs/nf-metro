@@ -3,8 +3,8 @@
 Each recorded reason names a rule and the ids it read.  A witness checks the
 read against facts the record and the laid-out graph state independently of
 the planner that wrote it: the fan plans, the edges, the placed stations and
-the other recorded lanes.  Some witnesses are necessary conditions only
-(:data:`NECESSARY_ONLY`): the rule's full input is not in the record.
+the other recorded lanes.  Where a rule's full input is not in the record,
+its witness is a necessary condition only.
 """
 
 from __future__ import annotations
@@ -16,19 +16,22 @@ import networkx as nx
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.lane_plan import LanePlan
-from nf_metro.layout.lane_rules import CROSSING_RULES, LaneRule, LaneWhy
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.port_order_plan import OrderRule, PairWhy, PortOrder
 from nf_metro.parser.model import MetroGraph
 
-NECESSARY_ONLY = frozenset(
+CROSSING_RULES = frozenset(
     {
-        LaneRule.RUN_FLOOR,
-        LaneRule.SEAM_FILL,
-        LaneRule.SEAMED_SIDE,
-        LaneRule.BUNDLED_PART,
-        OrderRule.SEAM_LANES,
+        LaneRule.SEAM_OPPOSED_CROSSING,
+        LaneRule.SEAM_PIN_CROSSING,
+        LaneRule.TURN_CROSSING,
+        LaneRule.INTERLEAVE_CROSSING,
+        LaneRule.CORRIDOR_JOIN_CROSSING,
+        LaneRule.MERGE_CYCLE_CROSSING,
+        LaneRule.LATER_PART_BUNDLES,
     }
 )
+"""The rules a forced crossing records."""
 
 _FILL_RULES = frozenset({LaneRule.FILL_PAST, LaneRule.HAND_OVER, LaneRule.RUN_FLOOR})
 

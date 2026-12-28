@@ -154,8 +154,8 @@ class ForcedCrossing:
     """The consumer the first of :attr:`lines` turns into from a perpendicular
     :attr:`port`, past the rest where they turn into nearer ones."""
     rule: LaneRule = field(kw_only=True, compare=False)
-    """The rule that forces it, one of
-    :data:`~nf_metro.layout.lane_rules.CROSSING_RULES`."""
+    """The crossing member of :class:`~nf_metro.layout.lane_rules.LaneRule`
+    that forces it."""
 
 
 def _frozen(mapping: Mapping[_K, _V]) -> Mapping[_K, _V]:
@@ -201,15 +201,21 @@ class _Book(Mapping[_K, int]):
         self._whys[key] = why
 
     def fix(self, key: _K, why: LaneWhy) -> None:
-        """Enter *why*, or record it beside the decision already holding
-        *key* on the same lane."""
+        """Enter *why*, or record it and those it agreed with beside the
+        decision already holding *key* on the same lane, less any that is
+        that decision."""
         held = self._whys.get(key)
         if held is None:
             self.put(key, why)
         elif why.final != held.final:
             raise ValueError(f"{why!r} disagrees with {held!r}")
         else:
-            self._whys[key] = replace(held, also=(*held.also, why))
+            agreed = [
+                w
+                for w in (replace(why, also=()), *why.also)
+                if (w.rule, w.read) != (held.rule, held.read)
+            ]
+            self._whys[key] = replace(held, also=(*held.also, *agreed))
 
     def move(self, key: _K, step: Step) -> None:
         if not isinstance(step, Step):
@@ -493,17 +499,9 @@ class _Drawn(NamedTuple):
     read: tuple[str, ...]
 
 
-class _Seamed(NamedTuple):
-    """A perpendicular port line's offset on a facing flow-side port's lane,
-    and those ports."""
-
-    offset: int
-    ends: tuple[str, ...]
-
-
 class _Rider(NamedTuple):
-    """A ``(node, line)`` a loop carries on its sources' lane (the module
-    docstring's loops)."""
+    """A ``(node, line)`` a loop carries on its sources' lane, by
+    :attr:`LaneRule.LOOP_RIDER`."""
 
     node: str
     line: str
@@ -621,7 +619,7 @@ class _Tracks:
             {
                 key: why.final
                 for key, why in whys.items()
-                if _decided_by(why, LaneRule.FAN_SEAM)
+                if any(d.rule is LaneRule.FAN_SEAM for d in why.decisions())
             },
             why=whys,
             perpendicular_why=perpendicular_why,
@@ -656,16 +654,9 @@ class _Tracks:
             want = wanted.get(port_id)
             if (
                 want is not None
-                and len({want[lid].offset - own[lid].final for lid in lines}) == 1
+                and len({want[lid].lane - own[lid].final for lid in lines}) == 1
             ):
-                own = {
-                    lid: own[lid]
-                    if own[lid].final == seamed.offset
-                    else own[lid].moved(
-                        Step(LaneRule.PERPENDICULAR_SEAM, seamed.offset, seamed.ends)
-                    )
-                    for lid, seamed in want.items()
-                }
+                own = {lid: own[lid].moved(step) for lid, step in want.items()}
             elif port.is_entry:
                 drops = {lid: self._drops(port_id, lid, across) for lid in lines}
                 shift = {k - own[lid].final for lid in lines for k, _x in drops[lid]}
@@ -709,16 +700,28 @@ class _Tracks:
                     if side * (own[lid] - own[other]) > 0
                 )
                 if crossed:
-                    self.forced.append(
-                        ForcedCrossing(
-                            graph.ports[port_id].section_id,
-                            None,
-                            (lid, *crossed),
-                            port_id,
-                            turn=far.consumer_id,
-                            rule=LaneRule.TURN_CROSSING,
-                        )
+                    self._force(
+                        LaneRule.TURN_CROSSING,
+                        graph.ports[port_id].section_id,
+                        None,
+                        (lid, *crossed),
+                        port_id,
+                        turn=far.consumer_id,
                     )
+
+    def _force(
+        self,
+        rule: LaneRule,
+        section_id: str,
+        run: str | None,
+        lines: tuple[str, ...],
+        port: str | None = None,
+        across: str | None = None,
+        turn: str | None = None,
+    ) -> None:
+        self.forced.append(
+            ForcedCrossing(section_id, run, lines, port, across, turn, rule=rule)
+        )
 
     def _along_travel(self, port_id: str, node: str) -> float:
         """How far *node* lies from *port_id* along the port's travel."""
@@ -981,14 +984,12 @@ class _Tracks:
         bundles = self._feeding_bundles(entry_id)
         crossing = _opposed(bundles)
         if crossing:
-            self.forced.append(
-                ForcedCrossing(
-                    entry.section_id,
-                    None,
-                    crossing,
-                    entry_id,
-                    rule=LaneRule.SEAM_OPPOSED_CROSSING,
-                )
+            self._force(
+                LaneRule.SEAM_OPPOSED_CROSSING,
+                entry.section_id,
+                None,
+                crossing,
+                entry_id,
             )
         lanes = _fill_round_pins(ascending, fixed, bundles)
         if order is not None:
@@ -1026,15 +1027,13 @@ class _Tracks:
                     and (rank[m] - rank[passing]) * (lanes[m] - lanes[passing]) < 0
                 )
                 if crossed:
-                    self.forced.append(
-                        ForcedCrossing(
-                            section_id,
-                            None,
-                            (passing, *crossed),
-                            entry_id,
-                            source,
-                            rule=LaneRule.SEAM_PIN_CROSSING,
-                        )
+                    self._force(
+                        LaneRule.SEAM_PIN_CROSSING,
+                        section_id,
+                        None,
+                        (passing, *crossed),
+                        entry_id,
+                        source,
                     )
 
     def _feeders(self, entry_id: str) -> dict[str, list[str]]:
@@ -1058,15 +1057,13 @@ class _Tracks:
                 continue
             for lid in sorted(set(lines).difference(carried)):
                 if held[0] < self.lanes[(entry_id, lid)] < held[-1]:
-                    self.forced.append(
-                        ForcedCrossing(
-                            graph.ports[entry_id].section_id,
-                            None,
-                            (lid, *sorted(carried)),
-                            entry_id,
-                            node,
-                            rule=LaneRule.INTERLEAVE_CROSSING,
-                        )
+                    self._force(
+                        LaneRule.INTERLEAVE_CROSSING,
+                        graph.ports[entry_id].section_id,
+                        None,
+                        (lid, *sorted(carried)),
+                        entry_id,
+                        node,
                     )
 
     def _record_corridor_joins(self, entry_id: str) -> None:
@@ -1092,15 +1089,8 @@ class _Tracks:
                 (lanes[(entry_id, lid)] - lanes[(entry_id, m)]) * side * td[0] * td[1]
             )
             if td == td2 and behind < ahead and past > 0:
-                self.forced.append(
-                    ForcedCrossing(
-                        sec,
-                        None,
-                        (lid, m),
-                        entry_id,
-                        a,
-                        rule=LaneRule.CORRIDOR_JOIN_CROSSING,
-                    )
+                self._force(
+                    LaneRule.CORRIDOR_JOIN_CROSSING, sec, None, (lid, m), entry_id, a
                 )
 
     def _feeding_bundles(self, entry_id: str) -> list[list[str]]:
@@ -1553,18 +1543,18 @@ class _Tracks:
             return nearest
         return None
 
-    def perpendicular_seams(self) -> dict[str, dict[str, _Seamed]]:
+    def perpendicular_seams(self) -> dict[str, dict[str, Step]]:
         """Per perpendicular port :attr:`LaneRule.PERPENDICULAR_SEAM` holds
         straight, each line's offset that keeps it straight."""
         graph = self.graph
-        out: dict[str, dict[str, _Seamed]] = {}
+        out: dict[str, dict[str, Step]] = {}
         for port_id in sorted(graph.ports):
             lines = graph.station_lines(port_id)
             if not self.perpendicular(port_id) or any(
                 (port_id, lid) not in self.lanes for lid in lines
             ):
                 continue
-            straight: dict[str, _Seamed] = {}
+            straight: dict[str, Step] = {}
             clash = False
             for lid in lines:
                 found: dict[int, list[str]] = {}
@@ -1574,12 +1564,12 @@ class _Tracks:
                         found.setdefault(k, []).append(flow_end)
                 if len(found) == 1:
                     ((k, ends),) = found.items()
-                    straight[lid] = _Seamed(k, tuple(ends))
+                    straight[lid] = Step(LaneRule.PERPENDICULAR_SEAM, k, tuple(ends))
                 clash |= len(found) > 1
             if (
                 not clash
                 and len(straight) == len(lines)
-                and len({s.offset for s in straight.values()}) == len(lines)
+                and len({s.lane for s in straight.values()}) == len(lines)
             ):
                 out[port_id] = straight
         return out
@@ -1814,8 +1804,8 @@ class _Tracks:
         run_of: Mapping[str, str],
         legs: set[str],
     ) -> tuple[str, ...]:
-        """The module docstring's loop sources of leg helper *node* on
-        *lid*."""
+        """The sources of leg helper *node* on *lid* that
+        :attr:`LaneRule.LOOP_RIDER` reads."""
         graph = self.graph
         found: set[str] = set()
         seen = {node}
@@ -2040,13 +2030,8 @@ class _Tracks:
         *run* in *section_id*."""
 
         def forced(left: AbstractSet[str]) -> None:
-            self.forced.append(
-                ForcedCrossing(
-                    section_id,
-                    run,
-                    tuple(sorted(left)),
-                    rule=LaneRule.MERGE_CYCLE_CROSSING,
-                )
+            self._force(
+                LaneRule.MERGE_CYCLE_CROSSING, section_id, run, tuple(sorted(left))
             )
 
         return merge_relations(lines, succ, key, on_cycle=forced)
@@ -2192,8 +2177,7 @@ class _Tracks:
         order: list[str],
         entry_orders: Mapping[str, list[str]],
     ) -> list[str]:
-        """*order* with the module docstring's perpendicular-exit merge
-        applied."""
+        """*order* by :attr:`LaneRule.LOOP_LED_ORDER`."""
         graph = self.graph
         chains: list[list[str]] = []
         led: list[str] = []
@@ -2862,16 +2846,8 @@ class _Tracks:
                 lane = max(start, lo)
                 while lane in taken:
                     lane += 1
-            lanes.put(
-                lid,
-                LaneWhy(
-                    LaneRule.BUNDLED_PART,
-                    (binds,),
-                    start,
-                    _then(LaneRule.STEP_CLEAR, start, lane),
-                    dropped.get(lid),
-                ),
-            )
+            why = LaneWhy(LaneRule.BUNDLED_PART, (binds,), start, over=dropped.get(lid))
+            lanes.put(lid, why.moved(Step(LaneRule.STEP_CLEAR, lane)))
             taken.add(lane)
             last, last_lid = lane, lid
         return lanes
@@ -2912,8 +2888,7 @@ class _Tracks:
                     run, lid, later, side, mates, lanes, fixed, conflict
                 )
                 lane = self._clear_breeze(run, lid, why.final, lanes, taken)
-                if lane != why.final:
-                    why = why.moved(Step(LaneRule.BREEZE, lane))
+                why = why.moved(Step(LaneRule.BREEZE, lane))
                 lanes.put(lid, why)
                 taken.add(lane)
                 continue
@@ -2948,14 +2923,8 @@ class _Tracks:
                         if x not in fixed and conflict(lid, x)
                     )
                     cap = fixed[order[after]] - room - 1
-                    clamped = max(min(lane, cap), floor)
-                    if clamped != lane:
-                        why = why.moved(
-                            Step(LaneRule.PINNED_FLOOR, clamped)
-                            if cap < floor
-                            else Step(LaneRule.BELOW_PIN, clamped, (order[after],))
-                        )
-                        lane = clamped
+                    lane = max(min(lane, cap), floor)
+                    why = why.moved(Step(LaneRule.BELOW_PIN, lane, (order[after],)))
             while True:
                 if any(lanes[m] == lane and conflict(lid, m) for m in lanes):
                     rule = LaneRule.STEP_CLEAR
@@ -2964,11 +2933,7 @@ class _Tracks:
                 else:
                     break
                 lane += 1
-                why = (
-                    replace(why, then=(*why.then[:-1], Step(rule, lane)))
-                    if why.then and why.then[-1].rule is rule
-                    else why.moved(Step(rule, lane))
-                )
+                why = why.moved(Step(rule, lane))
             lanes.put(lid, why)
             taken.add(lane)
         return lanes
@@ -3016,12 +2981,10 @@ class _Tracks:
         else:
             lowest = min(fixed, key=lambda m: (fixed[m], m))
             lane, read = fixed[lowest], (lowest,)
-        start = lane
+        why = LaneWhy(LaneRule.SEAMED_SIDE, read, lane)
         while held(lane):
             lane += step
-        return LaneWhy(
-            LaneRule.SEAMED_SIDE, read, start, _then(LaneRule.STEP_CLEAR, start, lane)
-        )
+        return why.moved(Step(LaneRule.STEP_CLEAR, lane))
 
     def _born_below(
         self, run: _Run, later: Sequence[str], fixed: Mapping[str, int], mates: _Mates
@@ -3400,11 +3363,6 @@ class _Tracks:
         return found
 
 
-def _then(rule: LaneRule, start: int, lane: int) -> tuple[Step, ...]:
-    """A move by *rule* from *start* to *lane*, none where they agree."""
-    return () if lane == start else (Step(rule, lane),)
-
-
 def _moved(book: _Book[_K], place: Callable[[int], int], rule: LaneRule) -> _Book[_K]:
     """*book* with each lane *place* moves moved by *rule*."""
     out = book.copy()
@@ -3412,12 +3370,6 @@ def _moved(book: _Book[_K], place: Callable[[int], int], rule: LaneRule) -> _Boo
         if (to := place(lane)) != lane:
             out.move(key, Step(rule, to))
     return out
-
-
-def _decided_by(why: LaneWhy, rule: LaneRule) -> bool:
-    """Whether *rule* set *why*'s value, agreed with it or set a value it
-    replaced."""
-    return any(d.rule is rule for d in why.decisions())
 
 
 def _reaches(succ: Mapping[str, set[str]], start: str, goal: str) -> bool:

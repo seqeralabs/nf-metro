@@ -55,7 +55,7 @@ from nf_metro.layout.geometry import (
     perpendicular_port_sides,
 )
 from nf_metro.layout.lane_plan import LANE_PLAN_STAGE, LanePlan
-from nf_metro.layout.lane_rules import CROSSING_RULES, LaneRule, LaneWhy
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.port_order_plan import (
     Approach,
     ApproachKind,
@@ -2938,7 +2938,6 @@ def _every_entry_names_its_rule(path: Path) -> None:
         for decision in why.decisions():
             assert isinstance(decision.rule, LaneRule)
             assert all(isinstance(step.rule, LaneRule) for step in decision.then)
-    assert all(crossing.rule in CROSSING_RULES for crossing in tracks.forced)
     assert dict(tracks.fan_seams) == {
         key: why.final
         for key, why in tracks.why.items()
