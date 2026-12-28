@@ -1,0 +1,338 @@
+"""Every corridor record entry names the rule that decided it, and the rule
+agrees with the value it decided.
+
+Each rule is a :class:`CorridorRule` or :class:`VoteKind` member, stated once,
+in the member's docstring.  Over the curated corpus, every item's place in
+its key, every strip's low side, every crossing and every seat names a member
+of its own family, and each member's predicate holds of the value both ways.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections import defaultdict
+from collections.abc import Iterator
+from itertools import product
+from pathlib import Path
+from typing import Any
+
+import pytest
+from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
+from lane_witnesses import member_docstrings
+from test_corridor_order import CURATED
+
+import nf_metro.layout.corridor_order as order_module
+from nf_metro.errors import PlanMisuseError
+from nf_metro.layout.corridor_membership import CorridorKey
+from nf_metro.layout.corridor_order import (
+    CorridorItem,
+    CorridorOrders,
+    CorridorRecord,
+    _Rule,
+    key_name,
+    orders_of,
+    travel_right,
+)
+from nf_metro.layout.corridor_rules import CorridorRule as R
+from nf_metro.layout.corridor_rules import CorridorWhy, VoteKind
+from nf_metro.layout.routing.common import Direction
+
+SRC = Path(order_module.__file__).parent
+RULES_PY = SRC / "corridor_rules.py"
+ORDER_PY = SRC / "corridor_order.py"
+
+LADDER = (
+    R.MAJORITY,
+    R.TOGETHER_TIE,
+    R.TURN_OFF_TIE,
+    R.JOIN_TIE,
+    R.FIRST_SECTION_TIE,
+    R.PLACED_TIE,
+)
+ORDER = {
+    *LADDER,
+    R.WEIGHED,
+    R.APART,
+    R.TURNED,
+    R.REST,
+    R.HELD,
+    R.CYCLE,
+    R.LINE_ORDER,
+    R.VISIT,
+}
+CHANNEL = ORDER | {R.ROOT_TIE}
+LOW = {R.LOW_WEIGHED, R.LOW_FORCED, R.LOW_LEAD}
+CROSSING = {R.UNMET_VOTE, R.LINK_FLIP, R.LANES_PART, R.CYCLE}
+STATEMENT_ONLY = {R.ITEMS, R.CHAINS, R.LANE_JOIN, R.BLOCK_JOIN, R.JOINED_BUNDLE}
+TOGETHER = {VoteKind.TURN_TOGETHER, VoteKind.STRAIGHT_TOGETHER}
+
+
+# ---------------------------------------------------------------------------
+# One statement per rule
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "enum"), [("VoteKind", VoteKind), ("CorridorRule", R)], ids=str
+)
+def test_every_corridor_rule_member_states_its_rule(name: str, enum: Any) -> None:
+    docs = member_docstrings(RULES_PY, name)
+    assert set(docs) == {member.name for member in enum}
+    assert [m for m, doc in docs.items() if len(doc.split()) < 6] == []
+
+
+def _sentences(text: str) -> list[str]:
+    flat = " ".join(text.split()).split(" Reads: ")[0]
+    return [
+        s
+        for s in re.split(r"(?<=[.;:])\s+", flat)
+        if len(s.split()) >= 5 and not s.startswith("Serves drawing")
+    ]
+
+
+def _docstrings() -> str:
+    """The module docstrings of the corridor record's two modules, and the
+    docstrings of the functions that decide it."""
+    found = []
+    for path in (RULES_PY, ORDER_PY):
+        tree = ast.parse(path.read_text())
+        found.append(ast.get_docstring(tree) or "")
+        found += [
+            ast.get_docstring(node) or ""
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.ClassDef)
+            and node.name not in ("VoteKind", "CorridorRule")
+        ]
+    return " ".join(" ".join(doc.split()) for doc in found)
+
+
+def test_no_corridor_rule_is_stated_twice() -> None:
+    """A member's statement is the only one: no docstring of the corridor
+    record's modules repeats a sentence of it, and no two members share
+    one."""
+    docstrings = _docstrings()
+    seen: dict[str, str] = {}
+    repeated = []
+    for name in ("VoteKind", "CorridorRule"):
+        for member, doc in member_docstrings(RULES_PY, name).items():
+            for sentence in _sentences(doc):
+                if sentence in docstrings:
+                    repeated.append((member, "a docstring", sentence))
+                if sentence in seen:
+                    repeated.append((member, seen[sentence], sentence))
+                seen[sentence] = member
+    assert repeated == []
+
+
+def test_statement_only_members_are_listed() -> None:
+    module = ast.get_docstring(ast.parse(RULES_PY.read_text())) or ""
+    listed = {R[name] for name in re.findall(r"``([A-Z_]+)``", module)}
+    assert listed == STATEMENT_ONLY
+
+
+# ---------------------------------------------------------------------------
+# The record over the curated corpus
+# ---------------------------------------------------------------------------
+
+
+def _record(path: Path) -> CorridorRecord:
+    if corpus_observed_render(path) is None:
+        pytest.skip("the map does not render")
+    record = CORRIDOR_REDECISIONS[path].record
+    if record is None:
+        pytest.skip("the map has no corridor record")
+    return record
+
+
+def _visit(read: str) -> int:
+    return int(read.rsplit(" ", 1)[1])
+
+
+def _votes_for(why: CorridorWhy) -> int:
+    return sum(1 if v.agrees else -1 for v in why.votes)
+
+
+def _item_faults(
+    x: CorridorItem, y: CorridorItem, why: CorridorWhy, priority: dict[str, int]
+) -> Iterator[str]:
+    """What *why*, the rule putting *y* after *x* in one key, gets wrong."""
+    rule = why.rule
+    if rule not in ORDER:
+        yield f"{rule} is no order rule"
+    if rule in LADDER:
+        at = LADDER.index(rule)
+        if why.over != LADDER[:at] or _votes_for(why) <= 0:
+            yield f"{rule} over {why.over} with votes {why.votes}"
+        if rule is R.TOGETHER_TIE and {v.kind for v in why.votes} - TOGETHER:
+            yield "a together tie counted another vote"
+        if rule is R.TURN_OFF_TIE and {v.kind for v in why.votes} != {
+            VoteKind.TURN_INSIDE
+        }:
+            yield "a turn-off tie counted another vote"
+    if rule is R.LINE_ORDER and not (
+        (priority.get(x.line, 0), x.line) < (priority.get(y.line, 0), y.line)
+    ):
+        yield "line order against declaration order"
+    if rule is R.VISIT and (
+        x.line != y.line or _visit(why.read[0]) > _visit(why.read[1])
+    ):
+        yield f"visit order reads {why.read}"
+    if rule is R.WEIGHED and not why.votes:
+        yield "weighed by no votes"
+    if rule is R.HELD and len(why.read) != 1:
+        yield f"held by {why.read}"
+
+
+def _crossing_faults(record: CorridorRecord) -> Iterator[str]:
+    keys = {key_name(key) for key in record.orders.orders}
+    for c in record.crossings:
+        why, corner = c.why, c.corner
+        unmet = (
+            corner is not None
+            and len(why.votes) == 1
+            and why.votes[0].end == corner
+            and not why.votes[0].agrees
+        )
+        parts = corner is not None and why.read == (
+            corner.edge[0] if corner.at_start else corner.edge[1],
+        )
+        flips = (
+            corner is not None
+            and len(why.read) == 1
+            and why.read[0] in keys - {key_name(c.key)}
+        )
+        cycle = corner is None and why.read == c.lines
+        expected = {
+            R.UNMET_VOTE: unmet,
+            R.LANES_PART: parts,
+            R.LINK_FLIP: flips,
+            R.CYCLE: cycle,
+        }
+        if why.rule not in CROSSING or not expected[why.rule]:
+            yield f"crossing {c.lines} at {corner}: {why}"
+
+
+def _order_faults(record: CorridorRecord, priority: dict[str, int]) -> Iterator[str]:
+    orders = record.orders
+    assert orders.crossings is record.crossings
+    for key, items in orders.orders.items():
+        for x, y in zip(items, items[1:], strict=False):
+            assert y.why is not None
+            for fault in _item_faults(x, y, y.why, priority):
+                yield f"{key_name(key)} {x.line} < {y.line}: {fault}"
+    yield from _low_faults(orders, priority)
+    yield from _crossing_faults(record)
+    for block in (b for group in record.seats.groups for b in group.blocks):
+        for lane in block.lanes:
+            if lane.after is not None and lane.after.rule not in CHANNEL:
+                yield f"lane of {lane.line} follows by {lane.after}"
+
+
+def _low_faults(orders: CorridorOrders, priority: dict[str, int]) -> Iterator[str]:
+    """Each strip's low side against its rule.  The strips one straight run
+    threads share one decision, so one why; the first-declared line of their
+    items leads them."""
+    shared: dict[int, list[Any]] = defaultdict(list)
+    for strip, why in orders.low_why.items():
+        shared[id(why)].append(strip)
+    for strips in shared.values():
+        why, low = orders.low_why[strips[0]], orders.low_travel[strips[0]]
+        if why.rule not in LOW:
+            yield f"low side of {strips} by {why.rule}"
+        if why.rule is R.LOW_LEAD:
+            items = [
+                (priority.get(item.line, 0), item.line, key)
+                for key in orders.orders
+                if (key.axis, key.low, key.high) in strips
+                for item in orders.orders[key]
+            ]
+            lead = min(items, key=lambda found: found[:2])
+            keys = {key for _p, line, key in items if line == lead[1]}
+            (key, *_) = keys
+            if why.read != (lead[1],) or (
+                len(keys) == 1 and (low is key.travel) != (travel_right(key) > 0)
+            ):
+                yield f"lead of {strips} reads {why.read}, lies {low}"
+        if why.rule is R.LOW_FORCED:
+            marks = [read.rsplit(" ", 1)[1] for read in why.read]
+            if marks.count("for") <= marks.count("against"):
+                yield f"forced low side of {strips} by {why.read}"
+
+
+@corpus_check(CURATED)
+def test_every_corridor_entry_names_a_rule_that_agrees(path: Path) -> None:
+    record = _record(path)
+    inputs = CORRIDOR_REDECISIONS[path].order_inputs
+    assert inputs is not None
+    assert [*_order_faults(record, dict(inputs.priority))] == []
+
+
+@corpus_check(CURATED)
+def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
+    """Re-reading the score a low side was decided from: forced terms decide
+    where they do not cancel, then weighed relations, then the lead line."""
+    _record(path)
+    inputs = CORRIDOR_REDECISIONS[path].order_inputs
+    assert inputs is not None
+    real = _Rule._low_travel
+    seen: list[tuple[R, R]] = []
+
+    def spy(
+        self: _Rule,
+        pairs: Any,
+        orders: Any,
+        rels: Any,
+        beside: Any,
+        forced_low: Any,
+        turned: Any = (),
+    ) -> Any:
+        low, why = real(self, pairs, orders, rels, beside, forced_low, turned)
+        keys = {key for pair in pairs for key in pair}
+        first = pairs[0][0].travel
+        forced = sum(
+            1 if found == (ia[0].travel is first) else -1
+            for pair in pairs
+            for ia, ib in product(*(orders[key] for key in pair))
+            if (found := forced_low(ia, ib)) is not None
+        ) + sum(1 if travel is first else -1 for travel, _edge in turned)
+        score = sum(
+            abs(w)
+            * (
+                1
+                if ((1 if w > 0 else -1) * travel_right(ia[0]) < 0)
+                == (ia[0].travel is first)
+                else -1
+            )
+            for (ia, ib), w in rels.items()
+            if ia[0] != ib[0]
+            and ia[0] in keys
+            and (ia, ib) in beside
+            and forced_low(ia, ib) is None
+        )
+        expected = R.LOW_FORCED if forced else R.LOW_WEIGHED if score else R.LOW_LEAD
+        seen.append((why.rule, expected))
+        return low, why
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_Rule, "_low_travel", spy)
+        orders_of(inputs)
+    assert [found for found in seen if found[0] is not found[1]] == []
+
+
+_KEY = CorridorKey("x", ("a",), ("b",), Direction.D)
+
+
+def test_an_order_entry_without_its_rule_is_refused() -> None:
+    first = CorridorItem("a", (), why=None)
+    unnamed = CorridorItem("b", (), why=None)
+    named = CorridorItem("b", (), why=CorridorWhy(R.LINE_ORDER, ("a", "b")))
+    strip = ("x", ("a",), ("b",))
+    CorridorOrders({_KEY: (first, named)}, {}, ())
+    CorridorOrders({}, {}, ())
+    with pytest.raises(PlanMisuseError):
+        CorridorOrders({_KEY: (first, unnamed)}, {}, ())
+    with pytest.raises(PlanMisuseError):
+        CorridorOrders({_KEY: (named, first)}, {}, ())
+    with pytest.raises(PlanMisuseError):
+        CorridorOrders({}, {strip: Direction.D}, ())

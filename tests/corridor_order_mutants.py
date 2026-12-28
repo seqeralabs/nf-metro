@@ -82,8 +82,8 @@ def _other_block_low() -> Mutant:
     real = _Rule._low_travel
 
     def low_travel(self: _Rule, pairs: Sequence[Any], *args: Any) -> Any:
-        low = real(self, pairs, *args)
-        return next(k.travel for k in pairs[0] if k.travel is not low)
+        low, why = real(self, pairs, *args)
+        return next(k.travel for k in pairs[0] if k.travel is not low), why
 
     return _patched(_Rule, "_low_travel", low_travel)
 
@@ -139,13 +139,15 @@ def _per_cooccurrence_weight() -> Mutant:
 
     def relations(
         cos: Any, item: Any, roots: Any, decision: Any, margin: Any
-    ) -> dict[Any, float]:
+    ) -> tuple[dict[Any, float], dict[Any, int]]:
         rels: dict[Any, float] = {}
+        chain_of: dict[Any, int] = {}
         for k, (x, y) in enumerate(cos):
             if decision[roots[k]]:
                 pair = (item[x], item[y])
                 rels[pair] = rels.get(pair, 0.0) + decision[roots[k]] * margin[roots[k]]
-        return rels
+                chain_of.setdefault(pair, roots[k])
+        return rels, chain_of
 
     return _patched(_Rule, "relations", staticmethod(relations))
 

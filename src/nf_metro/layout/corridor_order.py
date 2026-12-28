@@ -15,15 +15,15 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from itertools import combinations, permutations, product
+from itertools import combinations, pairwise, permutations, product
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias, TypeVar
 
-from nf_metro.errors import PlanError
+from nf_metro.errors import PlanError, PlanMisuseError
 from nf_metro.layout.auto_layout import _topological_section_columns
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
@@ -53,11 +53,16 @@ from nf_metro.layout.corridor_membership import (
     invert_legs,
     port_run,
 )
-from nf_metro.layout.corridor_rules import VoteKind
+from nf_metro.layout.corridor_rules import (
+    CorridorRule,
+    CorridorWhy,
+    VoteKind,
+    VoteRead,
+)
 from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.lane_plan import lane_plan_of
 from nf_metro.layout.pass_metrics import bypass_clearance, column_edge_clearance
-from nf_metro.layout.port_order_plan import merge_relations
+from nf_metro.layout.port_order_plan import STALL, merge_relations
 from nf_metro.layout.routing.common import Direction
 from nf_metro.parser.model import FORK_JUNCTION_PREFIX
 
@@ -97,6 +102,9 @@ class CorridorItem:
 
     line: str
     entries: tuple[CorridorEntry, ...]
+    why: CorridorWhy | None = field(compare=False, kw_only=True)
+    """What put it after the item before it in its key; ``None`` for a key's
+    first item."""
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,7 @@ class CorridorCrossing:
     corners: frozenset[LegEnd] = frozenset()
     """Every leg end that makes the turn the crossing lies at, *corner* the
     first declared of them."""
+    why: CorridorWhy = field(compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -124,6 +133,18 @@ class CorridorOrders:
     """Per strip holding both travels, the travel whose block lies on the
     strip's low side."""
     crossings: tuple[CorridorCrossing, ...]
+    low_why: Mapping[Strip, CorridorWhy] = field(
+        default_factory=lambda: MappingProxyType({}), compare=False, kw_only=True
+    )
+    """Per strip of :attr:`low_travel`, what decided its low side."""
+
+    def __post_init__(self) -> None:
+        if self.low_why.keys() != self.low_travel.keys() or any(
+            (place == 0) != (item.why is None)
+            for items in self.orders.values()
+            for place, item in enumerate(items)
+        ):
+            raise PlanMisuseError("a corridor order entry names no deciding rule")
 
 
 # ---------------------------------------------------------------------------
@@ -920,53 +941,46 @@ usable nearest the travel-left first."""
 OnCrossedStraight = Callable[[Entry, End, Entry, End], bool]
 
 
-def _all_votes(votes: Sequence[Vote]) -> int:
-    return sum(v.relation for v in votes if v.counts)
+def _all_votes(votes: Sequence[Vote]) -> list[Vote]:
+    return [v for v in votes if v.counts]
 
 
-def _together_votes(votes: Sequence[Vote]) -> int:
-    return sum(
-        v.relation
-        for v in votes
-        if v.kind in (VoteKind.TURN_TOGETHER, VoteKind.STRAIGHT_TOGETHER)
-    )
+def _together_votes(votes: Sequence[Vote]) -> list[Vote]:
+    together = (VoteKind.TURN_TOGETHER, VoteKind.STRAIGHT_TOGETHER)
+    return [v for v in votes if v.kind in together]
 
 
-def _turn_off_votes(votes: Sequence[Vote]) -> int:
-    """The turn-off votes of each run that also joins inside the other
-    line's run: it crosses that line once at either turn, and lying on the
-    side it leaves by keeps no lane empty between the lines that go on."""
+def _turn_off_votes(votes: Sequence[Vote]) -> list[Vote]:
+    """:attr:`~CorridorRule.TURN_OFF_TIE`'s votes."""
     inside = [v for v in votes if v.kind is VoteKind.TURN_INSIDE]
     joined = {run for v in inside if v.join for run in v.runs}
-    return sum(v.relation for v in inside if not v.join and v.runs & joined)
+    return [v for v in inside if not v.join and v.runs & joined]
 
 
-def _join_votes(votes: Sequence[Vote]) -> int:
-    return sum(v.relation for v in votes if v.join)
+def _join_votes(votes: Sequence[Vote]) -> list[Vote]:
+    return [v for v in votes if v.join]
 
 
-def _first_section_votes(votes: Sequence[Vote]) -> int:
+def _first_section_votes(votes: Sequence[Vote]) -> list[Vote]:
     first = min((v.rank for v in votes), default=0)
-    return sum(v.relation for v in votes if v.rank == first)
+    return [v for v in votes if v.rank == first]
 
 
-def _placed_votes(votes: Sequence[Vote]) -> int:
-    return sum(v.relation for v in votes if v.placed)
+def _placed_votes(votes: Sequence[Vote]) -> list[Vote]:
+    return [v for v in votes if v.placed]
 
 
-TIERS: tuple[Callable[[Sequence[Vote]], int], ...] = (
-    _all_votes,
-    _together_votes,
-    _turn_off_votes,
-    _join_votes,
-    _first_section_votes,
-    _placed_votes,
+TIERS: tuple[tuple[CorridorRule, Callable[[Sequence[Vote]], list[Vote]]], ...] = (
+    (CorridorRule.MAJORITY, _all_votes),
+    (CorridorRule.TOGETHER_TIE, _together_votes),
+    (CorridorRule.TURN_OFF_TIE, _turn_off_votes),
+    (CorridorRule.JOIN_TIE, _join_votes),
+    (CorridorRule.FIRST_SECTION_TIE, _first_section_votes),
+    (CorridorRule.PLACED_TIE, _placed_votes),
 )
-"""The first that is not zero decides a chain's relation by its sign.  Where
-all votes cancel, the order two lines keep at a node both reach together
-decides: a crossing there would sit inside their shared corner.  A chain
-every tier leaves at zero states no relation: the merge orders its items by
-line declaration order."""
+"""Each rule with the votes it counts: the first whose votes do not sum to
+zero decides a chain's relation by the sign of their sum.  A chain every tier
+leaves at zero states no relation."""
 
 _TIED_MARGIN = 0.5
 """The weight in the merge of a chain whose votes cancel: below that of any
@@ -993,18 +1007,86 @@ class Rigid:
 
     def low(self, a: object, b: object) -> bool | None:
         """Whether lane *a* lies on the low side of lane *b* whatever the
-        votes: their usable stretches lie apart, a connection turns from one
-        to the other, or they stand in different gaps of one strip and do not
-        rest alike.  ``None`` where none holds."""
+        votes (:meth:`low_why`), ``None`` where nothing holds them."""
+        found = self.low_why(a, b)
+        return None if found is None else found[0]
+
+    def low_why(self, a: object, b: object) -> tuple[bool, CorridorWhy] | None:
+        """Whether lane *a* lies on the low side of lane *b* by
+        :attr:`~CorridorRule.APART`, :attr:`~CorridorRule.TURNED` or
+        :attr:`~CorridorRule.REST`, with that rule; ``None`` where none
+        holds."""
         sa, sb = self.span.get(a), self.span.get(b)
         if sa is not None and sb is not None and not _meets(sa, sb):
-            return sa < sb
+            stretches = (interval_name(sa), interval_name(sb))
+            return sa < sb, CorridorWhy(CorridorRule.APART, stretches)
         if side := self.turned.get((a, b), 0) or -self.turned.get((b, a), 0):
-            return side > 0
+            return side > 0, CorridorWhy(CorridorRule.TURNED)
         ra, rb = self.rest.get(a), self.rest.get(b)
         if ra is None or rb is None or ra[0] == rb[0] or ra[1] == rb[1]:
             return None
-        return ra[0] < rb[0]
+        rests = (rest_name(*ra), rest_name(*rb))
+        return ra[0] < rb[0], CorridorWhy(CorridorRule.REST, rests)
+
+
+def interval_name(stretch: Interval) -> str:
+    return f"[{stretch[0]:g}, {stretch[1]:g}]"
+
+
+def rest_name(gap: int, flank: int) -> str:
+    """A run's gap and the flank it rests against, as a why reads them."""
+    return f"gap {gap} flank {flank}"
+
+
+def key_name(key: CorridorKey) -> str:
+    """*key* as a why reads it: axis, low and high boundaries (``margin``
+    where open) and travel."""
+    low, high = ("+".join(side) or "margin" for side in (key.low, key.high))
+    return f"{key.axis}:{low}|{high}:{key.travel.name}"
+
+
+_Lane = TypeVar("_Lane", bound=Hashable)
+
+
+def _reaches(succ: Mapping[_Lane, AbstractSet[_Lane]], a: _Lane, b: _Lane) -> bool:
+    seen, todo = {a}, [a]
+    while todo:
+        for nxt in succ[todo.pop()]:
+            if nxt == b:
+                return True
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return False
+
+
+def merge_why(
+    x: _Lane,
+    y: _Lane,
+    succ: Mapping[_Lane, AbstractSet[_Lane]],
+    released: Mapping[_Lane, Any],
+    place: Mapping[_Lane, int],
+    stalled: Mapping[_Lane, tuple[str, ...]],
+    direct: Callable[[_Lane, _Lane], CorridorWhy],
+    keyed: CorridorWhy,
+    name: Callable[[_Lane], str],
+) -> CorridorWhy:
+    """Why a merge of *succ* (:func:`merge_relations`) placed *x* before *y*,
+    from what the merge recorded as it ran: what freed each (*released*,
+    :data:`STALL` for a stall's pick), where each went (*place*) and the
+    lines left at each stall (*stalled*).  *direct* names a relation of
+    *succ*, *keyed* the merge key's order and *name* an item."""
+    if y in succ[x]:
+        return direct(x, y)
+    if y in stalled:
+        return CorridorWhy(CorridorRule.CYCLE, stalled[y])
+    if x in stalled and _reaches(succ, y, x):
+        over = (direct(y, x).rule,) if x in succ[y] else ()
+        return CorridorWhy(CorridorRule.CYCLE, stalled[x], over=over)
+    by = released[y]
+    if _reaches(succ, x, y) or (by is not None and place[by] > place[x]):
+        return CorridorWhy(CorridorRule.HELD, (name(by),))
+    return keyed
 
 
 class _UnionFind:
@@ -1397,21 +1479,33 @@ class _Rule:
     @staticmethod
     def decide(
         roots: Sequence[int], votes: Mapping[tuple[Any, ...], Vote]
-    ) -> tuple[dict[int, int], dict[int, float]]:
-        """Per chain, its relation (0 undecided) and margin."""
+    ) -> tuple[dict[int, int], dict[int, float], dict[int, CorridorWhy]]:
+        """Per chain, its relation (0 undecided), margin, and the tier that
+        decided it with the votes that tier counted."""
         by_chain: dict[int, list[Vote]] = defaultdict(list)
         for vote in votes.values():
             by_chain[roots[vote.co]].append(vote)
         decision: dict[int, int] = {}
         margin: dict[int, float] = {}
+        why: dict[int, CorridorWhy] = {}
         for chain in set(roots):
             vs = by_chain.get(chain, [])
-            total = _all_votes(vs)
+            total = sum(v.relation for v in _all_votes(vs))
             margin[chain] = abs(total) if total else _TIED_MARGIN
-            decision[chain] = next(
-                (1 if t > 0 else -1 for tier in TIERS if (t := tier(vs))), 0
-            )
-        return decision, margin
+            decision[chain] = 0
+            for n, (rule, select) in enumerate(TIERS):
+                counted = select(vs)
+                if t := sum(v.relation for v in counted):
+                    d = decision[chain] = 1 if t > 0 else -1
+                    why[chain] = CorridorWhy(
+                        rule,
+                        votes=tuple(
+                            VoteRead(v.kind, v.relation == d, v.end) for v in counted
+                        ),
+                        over=tuple(earlier for earlier, _ in TIERS[:n]),
+                    )
+                    break
+        return decision, margin, why
 
     @staticmethod
     def relations(
@@ -1420,15 +1514,17 @@ class _Rule:
         roots: Sequence[int],
         decision: Mapping[int, int],
         margin: Mapping[int, float],
-    ) -> dict[tuple[Item, Item], float]:
+    ) -> tuple[dict[tuple[Item, Item], float], dict[tuple[Item, Item], int]]:
         """Each decided item pair's relation, weighted by its chain's margin
-        once however often the pair co-occurs."""
+        once however often the pair co-occurs, and that chain."""
         rels: dict[tuple[Item, Item], float] = {}
+        chain_of: dict[tuple[Item, Item], int] = {}
         for k, (x, y) in enumerate(cos):
             d = decision[roots[k]]
             if d:
                 rels.setdefault((item[x], item[y]), d * margin[roots[k]])
-        return rels
+                chain_of.setdefault((item[x], item[y]), roots[k])
+        return rels, chain_of
 
     def item_key(self, it: Item) -> tuple[Any, ...]:
         return (self.priority.get(it[1], 0), it[1], it[2])
@@ -1446,12 +1542,22 @@ class _Rule:
         on_cycle: Callable[[AbstractSet[Item]], None],
         beside: AbstractSet[tuple[Item, Item]],
         rigid: Rigid,
-    ) -> tuple[dict[CorridorKey, list[Item]], dict[Strip, Direction]]:
+        chain_of: Mapping[tuple[Item, Item], int],
+        chain_why: Mapping[int, CorridorWhy],
+    ) -> tuple[
+        dict[CorridorKey, list[Item]],
+        dict[Strip, Direction],
+        dict[Item, CorridorWhy | None],
+        dict[Strip, CorridorWhy],
+    ]:
         """Per key, its items travel-left to travel-right: the projection of
         one weighted merge of each channel's lanes, a lane being the items
         *rigid* holds as one and a channel the lanes of keys sharing one;
-        two lanes of one key whose usable stretches lie apart take the order
-        those force.  Per two-way strip, its low side's travel."""
+        what *rigid* forces (:meth:`Rigid.low_why`) overrides the relations.
+        Per item, what put it after the item before it in its key, from the
+        chain behind each relation (*chain_of*, per item pair) and its rule
+        (*chain_why*), and what the merge recorded.  Per two-way strip, its
+        low side's travel and what decided it."""
         lane = {it: rigid.lane.get(it, it) for its in items.values() for it in its}
         lanes = sorted(
             set(lane.values()),
@@ -1464,44 +1570,70 @@ class _Rule:
             for n in rest:
                 channel.union(first, n)
         weight: dict[tuple[Any, Any], float] = defaultdict(float)
+        chains: dict[tuple[Any, Any], dict[int, CorridorWhy]] = defaultdict(dict)
         for (ia, ib), w in rels.items():
             if ia[0] == ib[0] and w and lane[ia] != lane[ib]:
                 before, after = (ib, ia) if w > 0 else (ia, ib)
                 weight[(lane[before], lane[after])] += abs(w)
+                chain = chain_of[(ia, ib)]
+                chains[(lane[before], lane[after])][chain] = chain_why[chain]
+        forced: dict[tuple[Any, Any], CorridorWhy] = {}
         for its in items.values():
             for ia, ib in combinations(sorted(its, key=self.item_key), 2):
-                low_a = rigid.low(lane[ia], lane[ib])
-                if low_a is None:
+                held_low = rigid.low_why(lane[ia], lane[ib])
+                if held_low is None:
                     continue
+                low_a, why = held_low
                 before, after = (
                     (ia, ib) if low_a == (travel_right(ia[0]) > 0) else (ib, ia)
                 )
                 weight[(lane[before], lane[after])] = math.inf
                 weight[(lane[after], lane[before])] = 0.0
+                forced[(lane[before], lane[after])] = why
+                forced.pop((lane[after], lane[before]), None)
         place: dict[Any, int] = {}
         by_channel: dict[int, list[Any]] = defaultdict(list)
         for r in lanes:
             by_channel[channel.find(at[r])].append(r)
+        succ: dict[Any, set[Any]] = {r: set() for r in lanes}
+        released: dict[Any, Any] = {}
+        stalled: dict[Any, tuple[str, ...]] = {}
         for members in by_channel.values():
-            succ: dict[Any, set[Any]] = {r: set() for r in members}
+            mine = set(members)
             net: dict[tuple[Any, Any], float] = {}
             for (ra, rb), w in weight.items():
-                if ra in succ and w > weight.get((rb, ra), 0.0):
+                if ra in mine and w > weight.get((rb, ra), 0.0):
                     succ[ra].add(rb)
                     net[(ra, rb)] = w - weight.get((rb, ra), 0.0)
+            left_at: list[tuple[str, ...]] = []
+
+            def stuck(left: AbstractSet[Any], left_at: list[Any] = left_at) -> None:
+                held = {it for it in lane if lane[it] in left}
+                left_at.append(tuple(sorted({it[1] for it in held})))
+                on_cycle(held)
+
+            def release(r: Hashable, by: object, left_at: list[Any] = left_at) -> None:
+                released[r] = by
+                if by is STALL:
+                    stalled[r] = left_at[-1]
+
             ordered = merge_relations(
                 members,
                 succ,
                 at.__getitem__,
                 weight=net,
-                on_cycle=lambda left: on_cycle({it for it in lane if lane[it] in left}),
+                on_cycle=stuck,
+                on_release=release,
             )
             place.update({r: len(place) + n for n, r in enumerate(ordered)})
         orders = {
             key: sorted(its, key=lambda it: (place[lane[it]], it[2]))
             for key, its in items.items()
         }
+
+        whys = _item_whys(orders, lane, succ, released, place, stalled, chains, forced)
         low: dict[Strip, Direction] = {}
+        low_why: dict[Strip, CorridorWhy] = {}
         by_strip: dict[Strip, list[CorridorKey]] = defaultdict(list)
         for key in items:
             by_strip[(key.axis, key.low, key.high)].append(key)
@@ -1525,23 +1657,24 @@ class _Rule:
         for strip in two_way:
             linked[sets.find(at[strip])].append(strip)
         by_run = {(e.edge, e.run, e.strip): e for e in self.entries}
-        leaving: dict[Strip, list[Direction]] = defaultdict(list)
+        leaving: dict[Strip, list[tuple[Direction, EdgeKey]]] = defaultdict(list)
         for (edge, run, strip), e in by_run.items():
             back = by_run.get((edge, run + 2, strip))
             if back is not None and back.travel != e.travel and e.turn:
-                leaving[strip].append((e if e.turn > 0 else back).key.travel)
+                leaving[strip].append(((e if e.turn > 0 else back).key.travel, edge))
         for strips in linked.values():
-            low_travel = self._low_travel(
+            low_travel, why = self._low_travel(
                 [by_strip[s] for s in strips],
                 orders,
                 rels,
                 beside,
                 lambda ia, ib: rigid.low(lane[ia], lane[ib]),
-                [travel for s in strips for travel in leaving[s]],
+                [found for s in strips for found in leaving[s]],
             )
             for strip in strips:
                 low[strip] = low_travel
-        return orders, low
+                low_why[strip] = why
+        return orders, low, whys, low_why
 
     def _low_travel(
         self,
@@ -1550,42 +1683,122 @@ class _Rule:
         rels: Mapping[tuple[Item, Item], float],
         beside: AbstractSet[tuple[Item, Item]],
         forced_low: Callable[[Item, Item], bool | None],
-        turned_low: Sequence[Direction] = (),
-    ) -> Direction:
+        turned_low: Sequence[tuple[Direction, EdgeKey]] = (),
+    ) -> tuple[Direction, CorridorWhy]:
         """The travel lying low on every strip of one set of strips a
-        straight run threads: one decision, since a lane keeps its side along
-        a straight.  Only a relation between two lanes whose usable stretches
-        overlap counts, and two lanes the seat holds apart (:meth:`Rigid.low`)
-        force it: lanes that cannot stand side by side otherwise say nothing
-        of the side either travel takes.  A connection that passes a strip,
-        takes one run across and passes the same strip back forces it too:
-        the leg that run starts from in screen order lies low, its travel
-        given in *turned_low*."""
+        straight run threads, and the rule that decided it
+        (:attr:`~CorridorRule.LOW_FORCED`, :attr:`~CorridorRule.LOW_WEIGHED`,
+        :attr:`~CorridorRule.LOW_LEAD`): one decision, since a lane keeps its
+        side along a straight.  Lanes that cannot stand side by side say
+        nothing of the side either travel takes.  *turned_low* holds each
+        turned-back connection with the travel of the leg it leaves on."""
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         score = 0.0
+        weighed: set[str] = set()
+        forcing: list[tuple[str, int]] = []
         for (ia, ib), w in rels.items():
             if ia[0] == ib[0] or ia[0] not in keys or (ia, ib) not in beside:
                 continue
             if forced_low(ia, ib) is None:
                 low_a = (1 if w > 0 else -1) * travel_right(ia[0]) < 0
                 score += abs(w) * (1 if low_a == (ia[0].travel is first) else -1)
+                weighed.update((ia[1], ib[1]))
         for pair in pairs:
             for ia, ib in product(*(orders[key] for key in pair)):
                 forced = forced_low(ia, ib)
                 if forced is not None:
-                    score += _FORCED * (1 if forced == (ia[0].travel is first) else -1)
-        for travel in turned_low:
-            score += _FORCED * (1 if travel is first else -1)
+                    sign = 1 if forced == (ia[0].travel is first) else -1
+                    score += _FORCED * sign
+                    forcing.append((f"{ia[1]} beside {ib[1]}", sign))
+        for travel, edge in turned_low:
+            sign = 1 if travel is first else -1
+            score += _FORCED * sign
+            forcing.append((f"{edge[0]} -> {edge[1]} ({edge[2]})", sign))
         other = next(k.travel for k in pairs[0] if k.travel is not first)
-        if score:
-            return first if score > 0 else other
-        lead = min((it for key in keys for it in orders[key]), key=self.item_key)[0]
-        return (
-            lead.travel
-            if travel_right(lead) > 0
-            else (other if lead.travel is first else first)
+        cancelled: tuple[CorridorRule, ...] = (
+            (CorridorRule.LOW_FORCED,) if forcing else ()
         )
+        if score:
+            low = first if score > 0 else other
+            if sum(sign for _name, sign in forcing):
+                marked = tuple(
+                    f"{name} {'for' if (sign > 0) == (low is first) else 'against'}"
+                    for name, sign in forcing
+                )
+                return low, CorridorWhy(CorridorRule.LOW_FORCED, marked)
+            return low, CorridorWhy(
+                CorridorRule.LOW_WEIGHED, tuple(sorted(weighed)), over=cancelled
+            )
+        lead = min((it for key in keys for it in orders[key]), key=self.item_key)
+        if weighed:
+            cancelled += (CorridorRule.LOW_WEIGHED,)
+        return (
+            lead[0].travel
+            if travel_right(lead[0]) > 0
+            else (other if lead[0].travel is first else first)
+        ), CorridorWhy(CorridorRule.LOW_LEAD, (lead[1],), over=cancelled)
+
+
+def _item_whys(
+    orders: Mapping[CorridorKey, list[Item]],
+    lane: Mapping[Item, Hashable],
+    succ: Mapping[Hashable, AbstractSet[Hashable]],
+    released: Mapping[Hashable, Any],
+    place: Mapping[Hashable, int],
+    stalled: Mapping[Hashable, tuple[str, ...]],
+    chains: Mapping[tuple[Hashable, Hashable], Mapping[int, CorridorWhy]],
+    forced: Mapping[tuple[Hashable, Hashable], CorridorWhy],
+) -> dict[Item, CorridorWhy | None]:
+    """Per item of *orders*, what put it after the item before it in its key
+    (:func:`merge_why`): a relation between their lanes names the chains that
+    weigh it, or what *forced* it over them."""
+
+    def direct(ra: Hashable, rb: Hashable) -> CorridorWhy:
+        ahead = [*chains.get((ra, rb), {}).values()]
+        behind = [*chains.get((rb, ra), {}).values()]
+        if (ra, rb) in forced:
+            erased = tuple(w.rule for w in ahead + behind)
+            return replace(forced[(ra, rb)], over=erased)
+        if len(ahead) == 1 and not behind:
+            return ahead[0]
+        return CorridorWhy(
+            CorridorRule.WEIGHED,
+            votes=tuple(v for w in ahead for v in w.votes)
+            + tuple(v._replace(agrees=not v.agrees) for w in behind for v in w.votes),
+            over=tuple(w.rule for w in behind),
+        )
+
+    lowest: dict[Hashable, Item] = {}
+    for it, r in lane.items():
+        if r not in lowest or it[2] < lowest[r][2]:
+            lowest[r] = it
+
+    def visits(x: Item, y: Item) -> CorridorWhy:
+        rule = CorridorRule.VISIT if x[1] == y[1] else CorridorRule.LINE_ORDER
+        return CorridorWhy(rule, (f"{x[1]} visit {x[2]}", f"{y[1]} visit {y[2]}"))
+
+    whys: dict[Item, CorridorWhy | None] = {}
+    for seq in orders.values():
+        whys[seq[0]] = None
+        for x, y in pairwise(seq):
+            rx, ry = lane[x], lane[y]
+            whys[y] = (
+                visits(x, y)
+                if rx == ry
+                else merge_why(
+                    rx,
+                    ry,
+                    succ,
+                    released,
+                    place,
+                    stalled,
+                    direct,
+                    visits(lowest[rx], lowest[ry]),
+                    lambda r: "{} visit {}".format(*lowest[r][1:]),
+                )
+            )
+    return whys
 
 
 def _start_key(e: Entry) -> tuple[Any, ...]:
@@ -1624,11 +1837,11 @@ def _crossings(
     out: list[CorridorCrossing] = []
 
     def crossing(
-        k: int, corner: LegEnd, corners: Iterable[LegEnd] = ()
+        k: int, corner: LegEnd, why: CorridorWhy, corners: Iterable[LegEnd] = ()
     ) -> CorridorCrossing:
         a, b = entries[cos[k][0]], entries[cos[k][1]]
         return CorridorCrossing(
-            a.key, (a.line, b.line), corner, frozenset({corner, *corners})
+            a.key, (a.line, b.line), corner, frozenset({corner, *corners}), why=why
         )
 
     def first(found: Iterable[tuple[int, LegEnd]]) -> tuple[int, LegEnd] | None:
@@ -1641,14 +1854,19 @@ def _crossings(
 
     for vote in votes.values():
         if vote.counts and relation(vote.co) not in (0, vote.relation):
-            out.append(crossing(vote.co, vote.end, vote.ends))
+            unmet = (VoteRead(vote.kind, False, vote.end),)
+            why = CorridorWhy(CorridorRule.UNMET_VOTE, votes=unmet)
+            out.append(crossing(vote.co, vote.end, why, vote.ends))
     links: dict[tuple[int, int], list[tuple[int, LegEnd]]] = defaultdict(list)
     for k1, k2, corner in chains.links:
         links[(min(k1, k2), max(k1, k2))].append((k1, corner))
     for (k1, k2), found in links.items():
         r1, r2 = relation(k1), relation(k2)
         if r1 and r2 and r1 != r2 and (at := first(found)) is not None:
-            out.append(crossing(*at))
+            far = entries[cos[k2 if at[0] == k1 else k1][0]].key
+            out.append(
+                crossing(*at, CorridorWhy(CorridorRule.LINK_FLIP, (key_name(far),)))
+            )
     for parts in lane_splits(cos, chains):
         signs = [{relation(k) for k in part} - {0} for part in parts]
         at = first(
@@ -1658,7 +1876,8 @@ def _crossings(
             for end in _shared_ends(entries, cos, parts[i], parts[j])
         )
         if at is not None:
-            out.append(crossing(*at))
+            node = at[1].edge[0] if at[1].at_start else at[1].edge[1]
+            out.append(crossing(*at, CorridorWhy(CorridorRule.LANES_PART, (node,))))
     return out
 
 
@@ -1716,37 +1935,18 @@ def decide_orders(
     compare by coordinate (or mate rank); a coordinate against a mate rank is
     undecidable, and an undecidable comparison casts no vote.  Level is equal.
 
-    **The rule**, per strip (one lateral axis between two facing boundaries,
-    both travels):
-
-    - *items*: a line's entries in one key that overlap or touch along it are
-      one lane; its disjoint stretches are separate visits;
-    - *co-occurrence*: two entries of distinct lines overlapping along the
-      strip.  A *chain* joins the co-occurrences of one item pair in one strip,
-      and links a co-occurrence to the pair's co-occurrence in the next
-      corridor both connections enter; it holds one relation;
-    - *votes*, at unlinked ends, each one crossing if violated: one per
-      :class:`~nf_metro.layout.corridor_rules.VoteKind` member; a turn lying
-      on a straight of its own line that the other line crosses in either
-      order costs none (:func:`on_crossed_straight_of`);
-    - a chain takes the relation violating the fewest votes; on a tie, the
-      first of the later :data:`TIERS` that is not level: the votes of lines
-      turning together, the turn-off votes of a run that joins and leaves
-      inside the other line's run, the join-end votes, the votes of the line
-      whose source
-      section ranks first in the section DAG, and the votes cast at a placed
-      node.  A tie left after those orders its items by line declaration
-      order;
-    - per key one weighted topological merge of its items, each item pair's
-      relation weighing its chain's margin once; where it is stuck, the item
-      whose relations from those left weigh least goes next, a cycle
-      crossing.  The strip's two travel blocks lie by their weighted relations;
-      on a tie the block holding the first line lies on its own travel-left.
-
-    Crossings are those of the order by one evaluator: each violated vote, each
-    relation change across a chain link, and one per chain where a line's
-    lanes part or join at one node across the other line; plus each cycle
-    break.
+    **The rule**, per strip, in the terms of
+    :mod:`~nf_metro.layout.corridor_rules`: items
+    (:attr:`~CorridorRule.ITEMS`) and their co-occurrences form chains
+    (:attr:`~CorridorRule.CHAINS`); votes, one per :class:`VoteKind` member,
+    are cast at unlinked ends, each one crossing if violated, save that a
+    turn lying on a straight of its own line that the other line crosses in
+    either order costs none (:func:`on_crossed_straight_of`); :data:`TIERS`
+    decides each chain's relation; each channel's lanes are one weighted
+    merge (:meth:`_Rule.orders`); and each two-way strip's low side is one
+    decision per set of strips a straight run threads
+    (:meth:`_Rule._low_travel`).  Every item, low side and crossing names
+    the member that decided it.
     """
     rule = _Rule(
         entries,
@@ -1762,8 +1962,8 @@ def decide_orders(
     cos = rule.cooccurrences(item)
     chains = rule.chains(cos, item)
     votes = rule.votes(cos, chains.linked, item)
-    decision, margin = rule.decide(chains.root, votes)
-    rels = rule.relations(cos, item, chains.root, decision, margin)
+    decision, margin, chain_why = rule.decide(chains.root, votes)
+    rels, chain_of = rule.relations(cos, item, chains.root, decision, margin)
     cycles: list[CorridorCrossing] = []
     key_items: dict[CorridorKey, set[Item]] = defaultdict(set)
     for it in item:
@@ -1784,18 +1984,21 @@ def decide_orders(
         for x, y in cos
         if _overlaps(stretch(entries[x]), stretch(entries[y]))
     }
-    orders, low = rule.orders(
+
+    def cycle(left: AbstractSet[Item]) -> None:
+        lines = tuple(sorted({it[1] for it in left}))
+        why = CorridorWhy(CorridorRule.CYCLE, lines)
+        key = min(left, key=rule.cycle_key)[0]
+        cycles.append(CorridorCrossing(key, lines, None, why=why))
+
+    orders, low, whys, low_why = rule.orders(
         key_items,
         rels,
-        lambda left: cycles.append(
-            CorridorCrossing(
-                min(left, key=rule.cycle_key)[0],
-                tuple(sorted({it[1] for it in left})),
-                None,
-            )
-        ),
+        cycle,
         beside,
         rigid(item_entries),
+        chain_of,
+        chain_why,
     )
     place = {it: n for key in orders for n, it in enumerate(orders[key])}
     ranks = screen_ranks(orders, low)
@@ -1811,12 +2014,15 @@ def decide_orders(
     return CorridorOrders(
         MappingProxyType(
             {
-                key: tuple(CorridorItem(it[1], tuple(members[it])) for it in seq)
+                key: tuple(
+                    CorridorItem(it[1], tuple(members[it]), why=whys[it]) for it in seq
+                )
                 for key, seq in orders.items()
             }
         ),
         MappingProxyType(low),
         tuple(_crossings(rule, cos, chains, votes, relation) + cycles),
+        low_why=MappingProxyType(low_why),
     )
 
 
@@ -1969,6 +2175,9 @@ class SeatLane:
     """The boxes every connection of the lane turns into or out of through a
     port cut on the edge the lane faces, each with the side of that edge the
     cut keeps the lane on (:meth:`_Seating.port_sides`)."""
+    after: CorridorWhy | None = field(default=None, compare=False)
+    """What put it after the lane before it in its channel's order; ``None``
+    for a channel's first lane."""
 
 
 @dataclass(frozen=True)
@@ -2809,6 +3018,7 @@ class _Seating:
         self.block_place: dict[int, int] = {}
         self.lane_root: dict[LaneRef, int] = {}
         self.lane_members: Mapping[int, list[Entry]] = {}
+        self.after: dict[int, CorridorWhy] = {}
         self.stated: tuple[Sequence[Sequence[Entry]], Callable[[int, int], bool]] = (
             (),
             lambda _a, _b: False,
@@ -3273,19 +3483,27 @@ class _Seating:
         members_of: Mapping[int, list[Entry]],
     ) -> list[int]:
         """The channel's lanes travel-left to travel-right: its keys'
-        orders, each a projection of the channel's one order."""
+        orders, each a projection of the channel's one order.  What put each
+        lane after the one before it goes to :attr:`after`: the key order's
+        own rule where a key puts the two side by side."""
         succ: dict[int, set[int]] = {r: set() for r in lanes}
+        cite: dict[tuple[int, int], CorridorWhy] = {}
         for key, lanes_k in key_lanes.items():
             if root[index[(key, 0)]] not in succ:
                 continue
             rs = [root[index[(key, i)]] for i in range(len(lanes_k))]
-            for a, b in zip(rs, rs[1:], strict=False):
+            for n, (a, b) in enumerate(pairwise(rs)):
                 if a != b:
                     succ[a].add(b)
+                    why = self.orders.orders[key][n + 1].why
+                    assert why is not None
+                    cite.setdefault((a, b), why)
+
+        def line(r: int) -> str:
+            return members_of[r][0].line
 
         def lane_key(r: int) -> tuple[Any, ...]:
-            line = members_of[r][0].line
-            return (self.inputs.priority.get(line, 0), line, r)
+            return (self.inputs.priority.get(line(r), 0), line(r), r)
 
         def cycle(left: AbstractSet[int]) -> None:
             raise SeatError(
@@ -3294,7 +3512,21 @@ class _Seating:
                 subject=tuple(sorted({members_of[r][0].line for r in left})),
             )
 
-        return merge_relations(lanes, succ, lane_key, on_cycle=cycle)
+        released: dict[int, Any] = {}
+        ordered = merge_relations(
+            lanes, succ, lane_key, on_cycle=cycle, on_release=released.__setitem__
+        )
+        place = {r: n for n, r in enumerate(ordered)}
+        for a, b in pairwise(ordered):
+            keyed = (
+                CorridorWhy(CorridorRule.ROOT_TIE, (line(a),))
+                if line(a) == line(b)
+                else CorridorWhy(CorridorRule.LINE_ORDER, (line(a), line(b)))
+            )
+            self.after[b] = merge_why(
+                a, b, succ, released, place, {}, lambda x, y: cite[(x, y)], keyed, line
+            )
+        return ordered
 
     def channel_blocks(
         self, ordered: list[int], members_of: Mapping[int, list[Entry]]
@@ -3437,6 +3669,7 @@ class _Seating:
                     frozenset.intersection(
                         *(self.port_sides(e) for e in members_of[r])
                     ),
+                    self.after.get(r),
                 )
                 for n, r in enumerate(held)
             )
@@ -4444,13 +4677,16 @@ class CorridorRecord:
 
     membership: CorridorMembership
     crossings: tuple[CorridorCrossing, ...]
-    """Where the stage's rule crosses two lines, each at its corner."""
+    """Where the stage's rule crosses two lines, each at its corner: the
+    tuple :attr:`orders` holds."""
     seats: CorridorSeats
     runs: Mapping[EdgeKey, tuple[RunLegs, ...]]
     """Each connection's runs in travel order, its in-gap jogs folded where
     one lateral holds both sides: the runs its route draws."""
     stage: SeatInputs
     """The placement the stage read, which names the pin nodes."""
+    orders: CorridorOrders = field(compare=False)
+    """The orders the seats were decided from, each entry naming its rule."""
 
     def run_legs(self, edge: EdgeKey, run: int) -> tuple[int, ...]:
         """The indices among *edge*'s legs of the legs of its run *run*."""
@@ -4521,4 +4757,5 @@ def corridor_record(
         seats,
         folded,
         seat_inputs(ctx, inputs.pins),
+        orders,
     )

@@ -56,7 +56,7 @@ from nf_metro.layout.corridor_order import (
     without_headers,
 )
 from nf_metro.layout.corridor_order import End as OrderEnd
-from nf_metro.layout.corridor_rules import VoteKind
+from nf_metro.layout.corridor_rules import CorridorRule, CorridorWhy, VoteKind
 from nf_metro.layout.routing.common import Direction
 from nf_metro.render.svg import build_render_plan
 
@@ -378,7 +378,9 @@ def _decisions(inputs: OrderInputs) -> dict[tuple[Any, ...], int]:
     items = rule.items()
     cos = rule.cooccurrences(items)
     chains = rule.chains(cos, items)
-    decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked, items))
+    decision, _margin, _why = rule.decide(
+        chains.root, rule.votes(cos, chains.linked, items)
+    )
 
     def name(e: Entry) -> tuple[Any, ...]:
         return (e.edge, e.ordinal)
@@ -585,8 +587,15 @@ def test_a_cycle_breaks_at_its_lightest_relation() -> None:
     assert [item.line for item in found.orders[_KEY]] == ["a", "c", "b"]
     assert [item.line for item in unweighted.orders[_KEY]] != ["a", "c", "b"]
     assert [c for c in found.crossings if c.corner is None] == [
-        order_module.CorridorCrossing(_KEY, ("a", "b", "c"), None)
+        order_module.CorridorCrossing(
+            _KEY,
+            ("a", "b", "c"),
+            None,
+            why=CorridorWhy(CorridorRule.CYCLE, ("a", "b", "c")),
+        )
     ]
+    (cycle,) = [c for c in found.crossings if c.corner is None]
+    assert cycle.why == CorridorWhy(CorridorRule.CYCLE, ("a", "b", "c"))
 
 
 def test_a_chain_weighs_once_however_often_its_pair_cooccurs() -> None:
@@ -639,12 +648,20 @@ def test_the_position_model_orders_bands_and_gaps() -> None:
 def _decided(orders: CorridorOrders) -> tuple[Any, ...]:
     return (
         {
-            key: [(item.line, frozenset(item.entries)) for item in items]
+            key: [
+                (item.line, frozenset(item.entries), _why(item.why)) for item in items
+            ]
             for key, items in orders.orders.items()
         },
         dict(orders.low_travel),
-        Counter(orders.crossings),
+        {strip: _why(why) for strip, why in orders.low_why.items()},
+        Counter((c, _why(c.why)) for c in orders.crossings),
     )
+
+
+def _why(why: CorridorWhy | None) -> tuple[Any, ...] | None:
+    """*why* whatever order its votes were cast in."""
+    return why and (why.rule, why.read, frozenset(why.votes), why.over)
 
 
 @pytest.mark.parametrize("path", READING_ORDER_MAPS, ids=lambda p: p.stem)
@@ -654,7 +671,8 @@ def test_no_decision_follows_the_order_leg_pairs_are_read_in(
     """Every order decision a render of the map takes, taken again with the
     pairs of legs that lie beside each other read in four other orders,
     gives the same orders, low sides and crossings, each at the same corner
-    with the same leg ends."""
+    with the same leg ends, and each named by the same rule reading the same
+    votes."""
     decide = order_module.decide_orders
     pairs = _Rule.cooccurrences
     seed: list[int] = []
