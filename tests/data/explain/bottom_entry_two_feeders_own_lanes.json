@@ -183,7 +183,7 @@
       "decision": "2",
       "source": "planned",
       "rule": "junction",
-      "detail": "lane 2, reads `normalize__exit_right`",
+      "detail": "reads `normalize__exit_right`",
       "sections": [
         "normalize"
       ],
@@ -202,7 +202,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "junction",
-      "detail": "lane 1, reads `normalize__exit_right`",
+      "detail": "reads `normalize__exit_right`",
       "sections": [
         "normalize"
       ],
@@ -221,7 +221,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "junction",
-      "detail": "lane 0, reads `normalize__exit_right`",
+      "detail": "reads `normalize__exit_right`",
       "sections": [
         "normalize"
       ],
@@ -278,7 +278,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 0, reads `dedup`",
+      "detail": "its own section slot",
       "sections": [
         "normalize"
       ],
@@ -316,7 +316,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 0, reads `cluster`",
+      "detail": "its own section slot",
       "sections": [
         "classify"
       ],
@@ -354,7 +354,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 1, reads `counts`",
+      "detail": "its own section slot",
       "sections": [
         "normalize"
       ],
@@ -411,7 +411,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 0, reads `dedup`",
+      "detail": "its own section slot",
       "sections": [
         "normalize"
       ],
@@ -430,7 +430,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "bundle-keep",
-      "detail": "lane 1, reads `classify__entry_bottom`",
+      "detail": "reads `classify__entry_bottom`",
       "sections": [
         "classify"
       ],
@@ -449,7 +449,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "bundle-keep",
-      "detail": "lane 0, reads `classify__entry_bottom`",
+      "detail": "reads `classify__entry_bottom`",
       "sections": [
         "classify"
       ],
@@ -487,7 +487,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 0, reads `counts`",
+      "detail": "its own section slot",
       "sections": [
         "trim"
       ],
@@ -544,7 +544,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "seam-pin",
-      "detail": "lane 1, reads `normalize__exit_right`, `stats__entry_left`",
+      "detail": "reads `normalize__exit_right`, `stats__entry_left`",
       "sections": [
         "stats"
       ],
@@ -564,7 +564,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "seam-pin",
-      "detail": "lane 0, reads `normalize__exit_right`, `stats__entry_left`",
+      "detail": "reads `normalize__exit_right`, `stats__entry_left`",
       "sections": [
         "stats"
       ],
@@ -584,7 +584,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "seamed-side",
-      "detail": "lane 0, reads `dedup`",
+      "detail": "reads `dedup`",
       "sections": [
         "stats"
       ],
@@ -603,7 +603,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "seamed-side",
-      "detail": "lane 0, reads `dedup`",
+      "detail": "reads `dedup`",
       "sections": [
         "stats"
       ],
@@ -622,7 +622,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "seam-pin",
-      "detail": "lane 1, reads `normalize__exit_right`, `stats__entry_left`",
+      "detail": "reads `normalize__exit_right`, `stats__entry_left`",
       "sections": [
         "stats"
       ],
@@ -642,7 +642,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "seam-pin",
-      "detail": "lane 0, reads `normalize__exit_right`, `stats__entry_left`",
+      "detail": "reads `normalize__exit_right`, `stats__entry_left`",
       "sections": [
         "stats"
       ],
@@ -681,7 +681,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "run-floor",
-      "detail": "lane 0, reads `counts`",
+      "detail": "its own section slot",
       "sections": [
         "trim"
       ],
@@ -700,7 +700,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 1, reads `pca`",
+      "detail": "reads `pca`",
       "sections": [
         "classify"
       ],
@@ -719,7 +719,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 0, reads `pca`",
+      "detail": "reads `pca`",
       "sections": [
         "classify"
       ],
@@ -738,7 +738,7 @@
       "decision": "2",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 2, reads `quant`",
+      "detail": "reads `quant`",
       "sections": [
         "normalize"
       ],
@@ -757,7 +757,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 1, reads `quant`",
+      "detail": "reads `quant`",
       "sections": [
         "normalize"
       ],
@@ -776,7 +776,7 @@
       "decision": "1",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 1, reads `qc`",
+      "detail": "reads `qc`",
       "sections": [
         "trim"
       ],
@@ -795,7 +795,7 @@
       "decision": "0",
       "source": "planned",
       "rule": "perpendicular-column",
-      "detail": "lane 0, reads `qc`",
+      "detail": "reads `qc`",
       "sections": [
         "trim"
       ],

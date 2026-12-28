@@ -476,6 +476,24 @@ def test_explain_reports_an_aborted_layout_and_keeps_the_parse_decisions():
     assert "Lane plan: aborted" in format_explain_text(data)
 
 
+def test_explain_reports_a_map_its_layout_rejects(tmp_path: Path):
+    """A map that parses but whose layout rejects it, here a station cycle,
+    reports the rejection in the plan's place."""
+    mmd = tmp_path / "cycle.mmd"
+    mmd.write_text(
+        "%%metro line: a | A | #ff0000\n"
+        "graph LR\n"
+        "  x[X]\n"
+        "  y[Y]\n"
+        "  x -->|a| y\n"
+        "  y -->|a| x\n"
+    )
+    data = build_explain(_parsed(mmd))
+    assert data["plans"]["lane_plan"] == "aborted"
+    assert data["plans"]["error"]["class"] == "CyclicGraphError"
+    assert "Lane plan: aborted (CyclicGraphError" in format_explain_text(data)
+
+
 def test_explain_raises_what_is_not_a_layout_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ):

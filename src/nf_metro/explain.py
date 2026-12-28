@@ -30,11 +30,21 @@ if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph, Section
 
 from nf_metro.api import prepare_graph
-from nf_metro.errors import PlanError
+from nf_metro.errors import PlanError, UnknownInactiveLineError
 from nf_metro.introspect import station_kind
-from nf_metro.layout import LAYOUT_REFUSALS
+from nf_metro.layout import (
+    LAYOUT_REFUSALS,
+    BackwardFlowError,
+    MixedEntryDirectionError,
+)
 from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.lane_rules import LaneRule
+from nf_metro.layout.routing.common import resolve_section
+from nf_metro.parser import (
+    CyclicGraphError,
+    UnresolvedEndpointError,
+    UnresolvedPortSectionError,
+)
 from nf_metro.parser.model import MERGE_JUNCTION_PREFIX
 from nf_metro.parser.provenance import (
     ConnectorEndpointRole,
@@ -76,6 +86,18 @@ _ASPECT_HEADERS = {
     _A_PORT_ORDER: "Port orders (planned)",
 }
 _ASPECT_ORDER = list(_ASPECT_HEADERS)
+
+# A map the parse accepts that its layout refuses, rejects or aborts on.
+_LAYOUT_REJECTIONS = (
+    *LAYOUT_REFUSALS,
+    *ROUTING_ABORTS,
+    BackwardFlowError,
+    CyclicGraphError,
+    MixedEntryDirectionError,
+    UnknownInactiveLineError,
+    UnresolvedEndpointError,
+    UnresolvedPortSectionError,
+)
 
 # Lane plan states
 _PLAN_SEALED = "sealed"
@@ -200,7 +222,8 @@ def format_explain_text(data: dict[str, Any]) -> str:
                 out.append(f"  {subject}: {detail}")
             elif d["source"] == _SRC_PLANNED:
                 line = f" {d['line']}" if "line" in d else ""
-                out.append(f"  [{subject}]{line} -> {decision}: {d['rule']} ({detail})")
+                why = f" ({detail})" if detail else ""
+                out.append(f"  [{subject}]{line} -> {decision}: {d['rule']}{why}")
             else:
                 state = d.get("state")
                 state_suffix = f" [{state}]" if state else ""
@@ -224,6 +247,7 @@ def _decision(
     detail: str,
     sections: list[str],
     provenance: EffectiveDecision[Any] | None = None,
+    **extra: object,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "subject": subject,
@@ -247,6 +271,7 @@ def _decision(
                 ],
             }
         )
+    result.update(extra)
     return result
 
 
@@ -559,14 +584,13 @@ def _add_planned_decisions(
             try:
                 laid_out = prepare_graph(laid, source_dir=graph.source_dir or "")
             except PlanError as exc:
-                return {"lane_plan": _PLAN_REFUSED, "error": _refusal(exc)}
-            except (*LAYOUT_REFUSALS, *ROUTING_ABORTS) as exc:
-                return {"lane_plan": _PLAN_ABORTED, "error": _abort(exc)}
+                return {"lane_plan": _PLAN_REFUSED, "error": _error(exc)}
+            except _LAYOUT_REJECTIONS as exc:
+                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
     plan = recorded_lane_plan(laid_out)
     if plan is None:
         return {"lane_plan": _PLAN_NONE, "error": None}
-    decisions.extend(_lane_rows(laid_out, plan))
-    decisions.extend(_offset_rows(laid_out, plan))
+    decisions.extend(_why_rows(laid_out, plan))
     decisions.extend(_crossing_row(crossing) for crossing in plan.tracks.forced)
     decisions.extend(
         _port_order_row(laid_out, order)
@@ -575,103 +599,88 @@ def _add_planned_decisions(
     return {"lane_plan": _PLAN_SEALED, "error": None}
 
 
-def _refusal(exc: PlanError) -> dict[str, Any]:
-    return {
-        "class": type(exc).__name__,
-        "message": exc.message,
-        "plan": exc.plan,
-        "rule": exc.rule,
-        "subject": list(exc.subject),
-    }
+def _error(exc: BaseException) -> dict[str, Any]:
+    if isinstance(exc, PlanError):
+        return {
+            "class": type(exc).__name__,
+            "message": exc.message,
+            "plan": exc.plan,
+            "rule": exc.rule,
+            "subject": list(exc.subject),
+        }
+    return {"class": type(exc).__name__, "message": (str(exc).splitlines() or [""])[0]}
 
 
-def _abort(exc: BaseException) -> dict[str, Any]:
-    return {
-        "class": type(exc).__name__,
-        "message": (str(exc).splitlines() or [""])[0],
-    }
+def _names(ids: tuple[str, ...]) -> str:
+    return ", ".join(f"`{i}`" for i in ids)
 
 
-def _why_fields(why: LaneWhy) -> dict[str, Any]:
-    return {
-        "read": list(why.read),
-        "steps": [
-            {"rule": step.rule.value, "lane": step.lane, "read": list(step.read)}
-            for step in why.then
-        ],
-        "agreed": [agreed.rule.value for agreed in why.also],
-        "replaced": None
-        if why.over is None
-        else {"rule": why.over.rule.value, "lane": why.over.final},
-    }
-
-
-def _why_detail(why: LaneWhy) -> str:
-    """*why* in words: what it read, then each later move."""
-    names = ", ".join(f"`{r}`" for r in why.read)
+def _why_detail(why: LaneWhy, line: str) -> str:
+    """*why* in words: what it read, then each later move; the lane it gave
+    only where a later move changed it."""
+    names = _names(why.read)
     if why.rule is LaneRule.FILL_PAST:
-        parts = [f"one past {names}; after {names} in run order (order not recorded)"]
+        read = f"one past {names}; after {names} in run order (order not recorded)"
+    elif why.rule is LaneRule.RUN_FLOOR:
+        read = ("its own" if why.read == (line,) else f"{names}'s") + " section slot"
     else:
-        parts = [f"lane {why.lane}" + (f", reads {names}" if names else "")]
+        read = f"reads {names}" if names else ""
+    if why.then:
+        read = ", ".join(filter(None, [f"lane {why.lane}", read]))
+    parts = [read] if read else []
     for step in why.then:
-        moved = f"then {step.rule.value} to {step.lane}"
-        if step.read:
-            moved += " past " + ", ".join(f"`{r}`" for r in step.read)
-        parts.append(moved)
+        reading = f", reading {_names(step.read)}" if step.read else ""
+        parts.append(f"then {step.rule.value} to {step.lane}{reading}")
     if why.also:
-        parts.append("agreed by " + ", ".join(a.rule.value for a in why.also))
+        agreed = [f"{a.rule.value} reading {_names(a.read)}" for a in why.also]
+        parts.append("agreed by " + " and ".join(agreed))
     if why.over is not None:
         parts.append(f"replacing {why.over.rule.value} at {why.over.final}")
     return "; ".join(parts)
 
 
-def _node_section(graph: MetroGraph, node: str, why: LaneWhy) -> str:
-    """*node*'s section; a junction outside every section takes that of the
-    port feeding it."""
-    section = graph.stations[node].section_id
-    if section in graph.sections:
-        return section
-    if why.rule is LaneRule.JUNCTION:
-        return graph.stations[why.read[0]].section_id or "?"
-    return "?"
-
-
-def _why_row(
-    aspect: str, node: str, lid: str, why: LaneWhy, section: str
-) -> dict[str, Any]:
-    row = _decision(
-        node,
-        "station",
-        aspect,
-        str(why.final),
-        _SRC_PLANNED,
-        why.rule.value,
-        _why_detail(why),
-        [section],
-    )
-    row.update({"line": lid, **_why_fields(why)})
-    return row
-
-
-def _lane_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
-    return [
-        _why_row(_A_LANE, node, lid, why, _node_section(graph, node, why))
+def _why_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
+    """A row per recorded lane, then per perpendicular port offset."""
+    keyed = [
+        (_A_LANE, node, lid, why)
         for (node, lid), why in sorted(plan.tracks.why.items())
-    ]
-
-
-def _offset_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
-    return [
-        _why_row(_A_PERPENDICULAR, port_id, lid, why, graph.ports[port_id].section_id)
+    ] + [
+        (_A_PERPENDICULAR, port_id, lid, why)
         for port_id, laid in sorted(plan.tracks.perpendicular_why.items())
         for lid, why in sorted(laid.items())
     ]
+    rows = []
+    for aspect, node, lid, why in keyed:
+        section = resolve_section(graph, graph.stations[node])
+        rows.append(
+            _decision(
+                node,
+                "station",
+                aspect,
+                str(why.final),
+                _SRC_PLANNED,
+                why.rule.value,
+                _why_detail(why, lid),
+                [section.id if section else "?"],
+                line=lid,
+                read=list(why.read),
+                steps=[
+                    {"rule": t.rule.value, "lane": t.lane, "read": list(t.read)}
+                    for t in why.then
+                ],
+                agreed=[agreed.rule.value for agreed in why.also],
+                replaced=None
+                if why.over is None
+                else {"rule": why.over.rule.value, "lane": why.over.final},
+            )
+        )
+    return rows
 
 
 def _crossing_row(crossing: ForcedCrossing) -> dict[str, Any]:
     """A forced crossing: at its port, or across its section's run."""
     where = {"across": crossing.across, "turn": crossing.turn, "run": crossing.run}
-    row = _decision(
+    return _decision(
         crossing.port or crossing.section_id,
         "station" if crossing.port else "section",
         _A_CROSSING,
@@ -683,9 +692,11 @@ def _crossing_row(crossing: ForcedCrossing) -> dict[str, Any]:
             + [f"{key} {value}" for key, value in where.items() if value]
         ),
         [crossing.section_id],
+        lines=list(crossing.lines),
+        across=crossing.across,
+        turn=crossing.turn,
+        run=crossing.run,
     )
-    row.update({"lines": list(crossing.lines), **where})
-    return row
 
 
 def _port_order_row(graph: MetroGraph, order: PortOrder) -> dict[str, Any]:
@@ -701,7 +712,7 @@ def _port_order_row(graph: MetroGraph, order: PortOrder) -> dict[str, Any]:
     ]
     if order.lanes:
         detail.append("on lanes " + ", ".join(map(str, order.lanes)))
-    row = _decision(
+    return _decision(
         order.port_id,
         "station",
         _A_PORT_ORDER,
@@ -712,9 +723,10 @@ def _port_order_row(graph: MetroGraph, order: PortOrder) -> dict[str, Any]:
         if order.lines is None
         else "; ".join(detail) or "one line",
         [graph.ports[order.port_id].section_id],
+        lines=list(lines),
+        pairs=pairs,
+        lanes=list(order.lanes),
     )
-    row.update({"lines": list(lines), "pairs": pairs, "lanes": list(order.lanes)})
-    return row
 
 
 # ---------------------------------------------------------------------------
