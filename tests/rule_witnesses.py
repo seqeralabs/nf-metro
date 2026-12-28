@@ -1027,9 +1027,8 @@ UNWITNESSED: list[Unwitnessed] = [
     Unwitnessed(
         LaneRule.MERGE_CYCLE_CROSSING,
         "NO_WITNESS_YET",
-        "A section order holds one entry chain and cannot cycle; a later part "
-        "can, but the hand-built sections that record it draw two edges of one "
-        "line along each other.",
+        "Only the bundles entering a later part can cycle, and the hand-built "
+        "sections that record it draw two edges of one line along each other.",
         "#2320",
     ),
     Unwitnessed(
@@ -1056,15 +1055,16 @@ UNWITNESSED: list[Unwitnessed] = [
     Unwitnessed(
         po.OrderRule.LINE_ID,
         "NO_WITNESS_YET",
-        "No two lines tie on priority at an entry; nothing shows that two lines "
-        "can or cannot share one lane at an exit.",
+        "It names two lines on one lane of an exit's order; nothing shows that "
+        "two lines can or cannot share one.",
         "7go-4",
     ),
     Unwitnessed(
         po.OrderRule.CYCLE,
         "NO_WITNESS_YET",
-        "A map whose two feeders oppose one another at an entry aborts: the "
-        "crossing is avoidable and the plan neither avoids nor records it.",
+        "A map whose two feeders oppose one another at an entry aborts on an "
+        "avoidable crossing; the lines are to be reordered where they start "
+        "(#1792, 7go-4).",
         "#1792",
     ),
     Unwitnessed(

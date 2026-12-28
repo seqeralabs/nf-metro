@@ -250,9 +250,9 @@ class OrderRule(Enum):
     """An entry's lines sort by a key, the earlier field deciding: *lateral*
     (:attr:`LATERAL`), then *refined* (:attr:`PLACED`, :attr:`JOINS`,
     :attr:`UPSTREAM_RANK`) between lines tied on lateral, then *priority*
-    (:attr:`PRIORITY`), then line id (:attr:`LINE_ID`); the merge of its
-    feeding bundles (:attr:`BUNDLE`) and a parting (:attr:`PARTING`) override
-    the key."""
+    (:attr:`PRIORITY`), which no two lines share; the merge of its feeding
+    bundles (:attr:`BUNDLE`) and a parting (:attr:`PARTING`) override the
+    key."""
 
     LATERAL = "lateral"
     """The line's reference source across the port's travel: its grid
@@ -283,8 +283,7 @@ class OrderRule(Enum):
     """Between lines tied on every source field, line declaration order."""
 
     LINE_ID = "line-id"
-    """Between lines tied on every other field, or on one lane, the line
-    id."""
+    """Between two lines on one lane of an exit's order, the line id."""
 
     BUNDLE = "bundle"
     """Every feeding exit's bundle keeps its order across the seam: the entry
@@ -1773,9 +1772,9 @@ def _pair_rule(
     for rule, x, y in fields:
         if x != y:
             return PairWhy(rule, (refs[a], refs[b]))
-    if priority_a != priority_b:
-        return PairWhy(OrderRule.PRIORITY)
-    return PairWhy(OrderRule.LINE_ID)
+    if priority_a == priority_b:
+        raise PlanMisuseError(f"lines {a!r} and {b!r} share a line priority")
+    return PairWhy(OrderRule.PRIORITY)
 
 
 def _chain_path(

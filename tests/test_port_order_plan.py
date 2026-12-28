@@ -479,7 +479,6 @@ _REFS = {lid: f"src_{lid}" for lid in _KEYS}
         ("c", "d", (), (), PairWhy(OrderRule.JOINS, ("src_c", "src_d"))),
         ("d", "e", (), (), PairWhy(OrderRule.UPSTREAM_RANK, ("src_d", "src_e"))),
         ("e", "f", (), (), PairWhy(OrderRule.PRIORITY)),
-        ("f", "g", (), (), PairWhy(OrderRule.LINE_ID)),
     ],
     ids=[
         "parting",
@@ -492,7 +491,6 @@ _REFS = {lid: f"src_{lid}" for lid in _KEYS}
         "joins",
         "upstream-rank",
         "priority",
-        "line-id",
     ],
 )
 def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
@@ -500,6 +498,12 @@ def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
 ) -> None:
     label = port_order_plan_module._pair_rule
     assert label(_KEYS, _REFS, chains, frozenset(movers), a, b) == want
+
+
+def test_the_pair_labeller_refuses_two_lines_of_one_priority() -> None:
+    label = port_order_plan_module._pair_rule
+    with pytest.raises(PlanMisuseError, match="share a line priority"):
+        label(_KEYS, _REFS, [], frozenset(), "f", "g")
 
 
 @pytest.mark.parametrize(
