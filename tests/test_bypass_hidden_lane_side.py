@@ -46,11 +46,11 @@ FIXTURES = [
 ]
 
 
-def _drawn_crossings(path: Path) -> int:
+def _drawn_crossings(text: str) -> int:
     """Proper crossings between different lines' drawn segments, hidden edges too."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = parse_metro_mermaid(path.read_text())
+        graph = parse_metro_mermaid(text)
         compute_layout(graph)
         plan = build_render_plan(graph, resolve_theme(graph))
     offsets, routes = measured_geometry(plan.graph, plan)
@@ -70,14 +70,20 @@ def _drawn_crossings(path: Path) -> int:
 
 @pytest.mark.parametrize("name", FIXTURES)
 def test_hidden_bypass_does_not_cross_the_trunk(name: str) -> None:
-    assert _drawn_crossings(TOPOLOGIES / name) == 0
+    assert _drawn_crossings((TOPOLOGIES / name).read_text()) == 0
+
+
+def test_symmetric_tb_hidden_bypass_without_feeder() -> None:
+    """The seam-free TB bundle draws on the positive X side (#2182)."""
+    text = (TOPOLOGIES / "bypass_hidden_lane_side_symmetric_bt.mmd").read_text()
+    assert _drawn_crossings(text.replace("direction: BT", "direction: TB")) == 0
 
 
 @pytest.mark.parametrize(
     "path", sorted(ROTATIONS.glob("*.mmd")), ids=lambda path: path.name
 )
 def test_a_turned_in_bypass_does_not_cross_the_trunk(path: Path) -> None:
-    assert _drawn_crossings(path) == 0
+    assert _drawn_crossings(path.read_text()) == 0
 
 
 def _lanes(path: Path, nodes: tuple[str, ...]) -> dict[tuple[str, str], int]:
