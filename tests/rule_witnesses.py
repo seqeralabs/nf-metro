@@ -1100,8 +1100,9 @@ UNWITNESSED: list[Unwitnessed] = [
     Unwitnessed(
         po.OrderRule.PRIORITY,
         "NO_WITNESS_YET",
-        "Needs two unbundled exit ports, of one grid cell or level in one band, "
-        "feeding one entry.",
+        "No committed map records it, though an API-built graph does: a parsed "
+        "map needs two unbundled exit ports, of one grid cell or level in one "
+        "band, feeding one entry.",
         "7go-4",
     ),
     Unwitnessed(

@@ -944,7 +944,7 @@ class _Tracks:
         ascending = (
             list(order)
             if order is not None
-            else sorted(lines, key=lambda lid: (priority.get(lid, 0), lid))
+            else sorted(lines, key=priority.__getitem__)
         )
         if self.senses[entry_id] < 0:
             ascending.reverse()
@@ -1979,7 +1979,7 @@ class _Tracks:
         return merge_relations(
             lines,
             chain_successors(lines, chains),
-            lambda lid: (priority.get(lid, 0), lid),
+            priority.__getitem__,
             on_cycle=contradiction,
         )
 

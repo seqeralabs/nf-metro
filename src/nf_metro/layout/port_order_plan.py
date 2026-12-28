@@ -280,7 +280,8 @@ class OrderRule(Enum):
     sources."""
 
     PRIORITY = "priority"
-    """Between lines tied on every source field, line declaration order."""
+    """Between lines tied on every source field, line declaration order, then
+    lines the graph declares nowhere, by id."""
 
     LINE_ID = "line-id"
     """Between two lines on one lane of an exit's order, the line id."""
@@ -641,7 +642,8 @@ class PortOrderBuilder:
         self.exit_order = exit_order
         self.seam_order = seam_order
         self.junctions = graph.junction_ids
-        self.priority = {lid: i for i, lid in enumerate(graph.lines)}
+        undeclared = sorted({e.line_id for e in graph.edges} - graph.lines.keys())
+        self.priority = {lid: i for i, lid in enumerate((*graph.lines, *undeclared))}
         self.decided: dict[str, PortOrder] = {}
         self.in_progress: set[str] = set()
         self.approaches: dict[tuple[str, str], Approach] = {}
@@ -1506,7 +1508,7 @@ class PortOrderBuilder:
         where it holds a fixed line or lies against *keyed*, the entry's order
         by the sort key, else by *label* (line priority where *keyed* is undecided)."""
         if keyed is None or label is None:
-            keys = {lid: (0, (), self.priority.get(lid, 0)) for lid in pinned.lines}
+            keys = {lid: (0, (), self.priority[lid]) for lid in pinned.lines}
             keyed = tuple(sorted(pinned.lines, key=lambda lid: (keys[lid], lid)))
             label = partial(_pair_rule, keys, {}, [], frozenset())
         rank = {lid: i for i, lid in enumerate(keyed)}
@@ -1619,9 +1621,7 @@ class PortOrderBuilder:
                     )
                     return undecided(f"order of reference port {ref!r} ({why})"), None
                 refined[lid] = (placed[lid], joins, upstream or 0)
-        keys = {
-            lid: (rank[lid], refined[lid], self.priority.get(lid, 0)) for lid in lines
-        }
+        keys = {lid: (rank[lid], refined[lid], self.priority[lid]) for lid in lines}
         keyed = sorted(lines, key=lambda lid: (keys[lid], lid))
         ordered, chains = self._keep_feeding_bundles(lines, sources, keyed)
         movers: frozenset[str] = frozenset()
