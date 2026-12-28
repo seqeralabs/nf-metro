@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nf-metro-render-run" content="52327648274">
+<title>Render diff - PR #2324</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f5f7, #1e1e2e);
+    --surface: light-dark(#eaeaef, #2a2a3c);
+    --border: light-dark(#c9c9d4, #3a3a4c);
+    --text: light-dark(#1e1e2e, #e0e0e0);
+    --muted: light-dark(#666, #888);
+    --accent: light-dark(#1a8575, #4ec9b0);
+    --added: light-dark(rgba(46,160,67,.25), rgba(46,160,67,.44));
+    --removed: light-dark(rgba(218,54,52,.25), rgba(218,54,52,.44));
+  }
+  [data-scheme="dark"] { color-scheme: dark; }
+  [data-scheme="light"] { color-scheme: light; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 2rem;
+    line-height: 1.5;
+  }
+  .page-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  h1 {
+    font-size: 1.5rem;
+    color: var(--accent);
+  }
+  .scheme-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 0.35rem 0.75rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .scheme-btn:hover { background: var(--border); }
+  .summary {
+    color: var(--muted);
+    margin-bottom: 2rem;
+    font-size: 0.95rem;
+  }
+  .toc {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .toc h2 {
+    font-size: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--accent);
+  }
+  .toc h3 {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 0.5rem;
+    margin-bottom: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .toc ul {
+    list-style: none;
+    columns: 2;
+    column-gap: 2rem;
+  }
+  .toc li {
+    margin-bottom: 0.25rem;
+  }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .toc a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    margin-left: 0.4rem;
+    vertical-align: middle;
+  }
+  .badge-changed { background: var(--border); }
+  .badge-added { background: var(--added); }
+  .badge-removed { background: var(--removed); }
+  .section-header {
+    font-size: 1.3rem;
+    color: var(--accent);
+    margin-top: 2.5rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--border);
+  }
+  .diff-entry {
+    margin-bottom: 3rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .diff-entry h3 {
+    font-size: 1.1rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-entry .cv { padding: 0.75rem 1rem 1rem; }
+  .cv {
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
+  }
+.cv {
+  --cv-gap: 12px;
+  --cv-pad: 8px;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cv-views,
+.cv-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-bar button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--cv-ink);
+  background: var(--cv-bg);
+  color: var(--cv-ink);
+  cursor: pointer;
+}
+.cv-zoom button {
+  min-width: 52px;
+  border-width: 1px;
+}
+.cv-bar button[aria-checked="true"],
+.cv-bar button[aria-pressed="true"] {
+  background: var(--cv-ink);
+  color: var(--cv-bg);
+}
+.cv-bar button:focus-visible,
+.cv-port:focus-visible {
+  outline: 3px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+.cv-cap {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-ink);
+}
+.cv-cap span,
+.cv figcaption span {
+  font-weight: 400;
+  color: var(--cv-mute);
+}
+.cv-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cv-mute);
+}
+.cv-port {
+  overflow: auto;
+  cursor: pointer;
+  background: var(--cv-card);
+}
+.cv[data-zoomed] .cv-port {
+  max-height: 80vh;
+}
+.cv[data-mode="both"] .cv-port,
+.cv[data-mode="diff"] .cv-port {
+  cursor: default;
+}
+.cv-stage {
+  display: grid;
+  justify-content: start;
+  align-items: start;
+  padding: var(--cv-pad);
+  isolation: isolate;
+}
+.cv-fig {
+  margin: 0;
+  grid-area: 1/1;
+  visibility: hidden;
+}
+.cv-fig.on {
+  visibility: visible;
+}
+.cv-fig figcaption {
+  display: none;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--cv-ink);
+}
+.cv[data-mode="both"] .cv-stage {
+  gap: var(--cv-gap);
+}
+.cv[data-mode="both"] .cv-fig {
+  grid-area: auto;
+  visibility: visible;
+}
+.cv[data-mode="both"] figcaption {
+  display: block;
+}
+.cv[data-mode="diff"] .cv-fig.blend .cv-media {
+  mix-blend-mode: difference;
+}
+.cv-media {
+  overflow: hidden;
+}
+.cv-media img,
+.cv-media svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.cv-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--cv-warn);
+  border: 3px dashed var(--cv-warn);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 14px,
+    color-mix(in srgb, var(--cv-warn) 10%, transparent) 14px 28px
+  );
+}
+.cv-none span {
+  background: var(--cv-bg);
+  padding: 8px 12px;
+  max-width: 60ch;
+}
+
+  .intro {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+  .intro summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .intro p {
+    margin-top: 0.75rem;
+  }
+  .intro ul {
+    margin-top: 0.5rem;
+    padding-left: 1.5rem;
+  }
+  .intro li {
+    margin-bottom: 0.25rem;
+  }
+  .intro code {
+    background: var(--border);
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px;
+    font-size: 0.85em;
+  }
+  .intro a {
+    color: var(--accent);
+  }
+  .metrics {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .metrics h2 {
+    font-size: 1rem;
+    margin-bottom: 0.25rem;
+    color: var(--accent);
+  }
+  .metrics .caption {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-bottom: 0.75rem;
+  }
+  .metrics table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.82rem;
+  }
+  .metrics th, .metrics td {
+    padding: 0.3rem 0.6rem;
+    text-align: right;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .metrics th:first-child, .metrics td:first-child {
+    text-align: left;
+  }
+  .metrics th {
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.7rem;
+  }
+  .metrics td a { color: var(--text); text-decoration: none; }
+  .metrics td a:hover { color: var(--accent); }
+  .m-flat { color: var(--muted); }
+  .m-better { color: light-dark(#1a8575, #4ec9b0); font-weight: 600; }
+  .m-worse { color: light-dark(#c0392b, #f38ba8); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-header">
+  <h1>Render diff - PR #2324</h1>
+  <button id="scheme-toggle" class="scheme-btn">System</button>
+</div>
+<p class="summary">1 added out of 620 total renders. Generated 2026-12-28 15:43 UTC.</p>
+<details class="intro">
+<summary>What is this page?</summary>
+<p>
+<a href="https://github.com/seqeralabs/nf-metro">nf-metro</a>
+generates metro-map-style SVG diagrams from Mermaid graph definitions.
+This page is automatically generated for every pull request and shows
+<strong>only the renders that changed</strong> compared to the
+<code>main</code> branch.
+</p>
+<p>
+Use it to check that code changes produce the intended visual result
+without unexpected side-effects on other diagrams. Each entry shows
+the <strong>base</strong> (main) render on the left and the
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
+</p>
+<p><strong>What to look for:</strong></p>
+<ul>
+<li>Intended improvements in the PR column</li>
+<li>Unintended regressions (overlapping lines, shifted labels,
+    broken routing) in diagrams you did not mean to change</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
+</ul>
+</details>
+<div class="metrics">
+<h2>Layout-quality metrics</h2>
+<p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
+<table>
+<tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
+<tr><td><a href="#examples__topologies__fan_seam_straight_carrier">examples__topologies__fan_seam_straight_carrier</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.3</td><td class="m-flat">6</td><td class="m-flat">0.4</td><td class="m-flat">0</td><td class="m-flat">88.1</td><td class="m-flat">0</td><td class="m-flat">58%</td></tr>
+</table>
+</div>
+<div class="toc">
+<h2>Changed renders</h2>
+<h3><a href="#section-unlisted-fixtures">Unlisted Fixtures</a></h3>
+<ul>
+<li><a href="#examples__topologies__fan_seam_straight_carrier">examples__topologies__fan_seam_straight_carrier</a><span class="badge badge-added">added</span></li>
+</ul>
+</div>
+<h2 class="section-header" id="section-unlisted-fixtures">Unlisted Fixtures</h2>
+
+<div class="diff-entry" id="examples__topologies__fan_seam_straight_carrier">
+<h3>Examples  Topologies  Fan Seam Straight Carrier <span class="badge badge-added">added</span></h3>
+<div class="cv" data-default="pr"><div class="cv-bar"><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="examples__topologies__fan_seam_straight_carrier render"><div class="cv-stage"><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="580" data-h="470"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="580" height="470" viewBox="0 0 580 470">
+<defs>
+</defs>
+<style>.nf-metro-bg--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-title--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
+.nf-metro-station-label--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-section-box--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
+.nf-metro-section-label--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-label--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-underline--examples__topologies__fan_seam_straight_carrier-pr { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-legend-bg--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
+.nf-metro-legend-text--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-marker-stroke--examples__topologies__fan_seam_straight_carrier-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
+.nf-metro-label-halo--examples__topologies__fan_seam_straight_carrier-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr { stroke: light-dark(#0570b0, #0579BF); }
+.nf-metro-line-paint-c-fill--examples__topologies__fan_seam_straight_carrier-pr { fill: light-dark(#0570b0, #0579BF); }</style>
+<rect x="0" y="0" width="580" height="470" fill="#2b2b2b" class="nf-metro-bg--examples__topologies__fan_seam_straight_carrier-pr" />
+<text x="59.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--examples__topologies__fan_seam_straight_carrier-pr">Fan Seam Straight Carrier</text>
+<rect x="60.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="source" data-section-lines="a,c,d" />
+<circle cx="71.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="source" />
+<text x="71.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="source">1</text>
+<text x="87.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="source">Source</text>
+<rect x="240.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="first" data-section-lines="a" />
+<circle cx="251.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="first" />
+<text x="251.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="first">2</text>
+<text x="267.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="first">Align</text>
+<rect x="240.0" y="220.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="second" data-section-lines="c,d" />
+<circle cx="251.0" cy="205.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="second" />
+<text x="251.0" y="205.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="second">3</text>
+<text x="267.0" y="205.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="second">Call</text>
+<rect x="420.0" y="220.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="sink" data-section-lines="a,c,d" />
+<circle cx="431.0" cy="205.0" r="11" fill="#333333" class="nf-metro-section-num-circle--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="sink" />
+<text x="431.0" y="205.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sink">4</text>
+<text x="447.0" y="205.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--examples__topologies__fan_seam_straight_carrier-pr" data-section-id="sink">Report</text>
+<path d="M110.0,128.0 L160.0,128.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="input->source__exit_right:d" />
+<path d="M240.0,278.0 L290.0,278.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="second__entry_left->call:d" />
+<path d="M290.0,278.0 L340.0,278.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="call->second__exit_right:d" />
+<path d="M420.0,278.0 L470.0,278.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="sink__entry_left->report:d" />
+<path d="M160.0,128.0 L170.0,128.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="source__exit_right->__junction_source__exit_right:d" />
+<path d="M170.0,128.0 L188.0,128.0 C193.52284749830793,128.0,198.0,132.47715250169207,198.0,138.0 L198.0,264.0 C198.0,271.7319864976311,204.2680135023689,278.0,212.0,278.0 L240.0,278.0" stroke="#f5c542" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="__junction_source__exit_right->second__entry_left:d" />
+<path d="M340.0,278.0 L420.0,278.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" class="metro-line-d--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d" data-route-id="second__exit_right->sink__entry_left:d" />
+<path d="M110.0,124.0 L160.0,124.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="input->source__exit_right:c" />
+<path d="M240.0,274.0 L290.0,274.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="second__entry_left->call:c" />
+<path d="M290.0,274.0 L340.0,274.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="call->second__exit_right:c" />
+<path d="M420.0,274.0 L470.0,274.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="sink__entry_left->report:c" />
+<path d="M160.0,124.0 L170.0,124.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="source__exit_right->__junction_source__exit_right:c" />
+<path d="M170.0,124.0 L188.0,124.0 C195.7319864976311,124.0,202.0,130.2680135023689,202.0,138.0 L202.0,264.0 C202.0,269.52284749830795,206.47715250169207,274.0,212.0,274.0 L240.0,274.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="__junction_source__exit_right->second__entry_left:c" />
+<path d="M340.0,274.0 L420.0,274.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-c--examples__topologies__fan_seam_straight_carrier-pr nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c" data-route-id="second__exit_right->sink__entry_left:c" />
+<path d="M110.0,120.0 L160.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="input->source__exit_right:a" />
+<path d="M240.0,120.0 L290.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="first__entry_left->align:a" />
+<path d="M290.0,120.0 L340.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="align->first__exit_right:a" />
+<path d="M420.0,270.0 L470.0,270.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="sink__entry_left->report:a" />
+<path d="M160.0,120.0 L170.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="source__exit_right->__junction_source__exit_right:a" />
+<path d="M170.0,120.0 L240.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="__junction_source__exit_right->first__entry_left:a" />
+<path d="M340.0,120.0 L370.0,120.0 C375.52284749830795,120.0,380.0,124.47715250169206,380.0,130.0 L380.0,260.0 C380.0,265.52284749830795,384.47715250169205,270.0,390.0,270.0 L420.0,270.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a" data-route-id="first__exit_right->sink__entry_left:a" />
+<rect x="105.0" y="115.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__fan_seam_straight_carrier-pr" data-station-id="input" data-station-lines="a,c,d" data-station-label="Input" data-section-id="source" data-section-name="Source" />
+<rect x="285.0" y="115.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__fan_seam_straight_carrier-pr" data-station-id="align" data-station-lines="a" data-station-label="Align" data-section-id="first" data-section-name="Align" />
+<rect x="285.0" y="269.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__fan_seam_straight_carrier-pr" data-station-id="call" data-station-lines="c,d" data-station-label="Call" data-section-id="second" data-section-name="Call" />
+<rect x="465.0" y="265.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--examples__topologies__fan_seam_straight_carrier-pr" data-station-id="report" data-station-lines="a,c,d" data-station-label="Report" data-section-id="sink" data-section-name="Report" />
+<text x="110.0" y="139.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__fan_seam_straight_carrier-pr" text-anchor="middle" dominant-baseline="hanging">Input</text>
+<text x="110.0" y="139.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="input" class="nf-metro-station-label--examples__topologies__fan_seam_straight_carrier-pr">Input</text>
+<text x="290.0" y="131.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__fan_seam_straight_carrier-pr" text-anchor="middle" dominant-baseline="hanging">Align</text>
+<text x="290.0" y="131.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="align" class="nf-metro-station-label--examples__topologies__fan_seam_straight_carrier-pr">Align</text>
+<text x="290.0" y="289.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__fan_seam_straight_carrier-pr" text-anchor="middle" dominant-baseline="hanging">Call</text>
+<text x="290.0" y="289.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="call" class="nf-metro-station-label--examples__topologies__fan_seam_straight_carrier-pr">Call</text>
+<text x="470.0" y="289.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--examples__topologies__fan_seam_straight_carrier-pr" text-anchor="middle" dominant-baseline="hanging">Report</text>
+<text x="470.0" y="289.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="report" class="nf-metro-station-label--examples__topologies__fan_seam_straight_carrier-pr">Report</text>
+<circle cx="202.0" cy="124.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="202.0" cy="274.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="198.0" cy="128.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="198.0" cy="278.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="380.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="380.0" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M160.0,115.0 L165.0,120.0 L160.0,125.0 L155.0,120.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">source__exit_right (right)</text>
+<path d="M340.0,115.0 L345.0,120.0 L340.0,125.0 L335.0,120.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="340.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">first__exit_right (right)</text>
+<path d="M340.0,265.0 L345.0,270.0 L340.0,275.0 L335.0,270.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="340.0" y="262.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">second__exit_right (right)</text>
+<path d="M240.0,115.0 L245.0,120.0 L240.0,125.0 L235.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="240.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">first__entry_left (left)</text>
+<path d="M240.0,265.0 L245.0,270.0 L240.0,275.0 L235.0,270.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="240.0" y="262.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">second__entry_left (left)</text>
+<path d="M420.0,265.0 L425.0,270.0 L420.0,275.0 L415.0,270.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="420.0" y="262.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sink__entry_left (left)</text>
+<path d="M170.0,115.0 L175.0,120.0 L170.0,125.0 L165.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="170.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_source__exit_right (?)</text>
+<path d="M200.0,50.0 L200.0,340.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="200.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M380.0,50.0 L380.0,340.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="380.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
+<path d="M40.0,195.0 L540.0,195.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="36.0" y="195.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
+<path d="M50.0,120.0 L170.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="46.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M230.0,120.0 L350.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="226.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M230.0,270.0 L350.0,270.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="226.0" y="270.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M410.0,270.0 L530.0,270.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="406.0" y="270.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<rect x="60.0" y="350.0" width="106.2" height="96.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--examples__topologies__fan_seam_straight_carrier-pr" />
+<path d="M72.0,374.0 L96.0,374.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
+<text x="108.0" y="374.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="a">Line A</text>
+<path d="M72.0,398.0 L96.0,398.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-c-stroke--examples__topologies__fan_seam_straight_carrier-pr" />
+<text x="108.0" y="398.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="c">Line C</text>
+<path d="M72.0,422.0 L96.0,422.0" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" />
+<text x="108.0" y="422.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--examples__topologies__fan_seam_straight_carrier-pr" data-line-id="d">Line D</text>
+<text x="550.0" y="462.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>New in PR (identical on base code)</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
+<script>
+(function() {
+  const root = document.documentElement;
+  const btn = document.getElementById('scheme-toggle');
+  const schemes = ['auto', 'dark', 'light'];
+  const labels = {'auto': 'System', 'dark': 'Dark', 'light': 'Light'};
+  let idx = 0;
+  function apply() {
+    const s = schemes[idx];
+    if (s === 'auto') {
+      root.removeAttribute('data-scheme');
+    } else {
+      root.setAttribute('data-scheme', s);
+    }
+    btn.textContent = labels[s];
+  }
+  apply();
+  btn.addEventListener('click', function() {
+    idx = (idx + 1) % schemes.length;
+    apply();
+  });
+})();
+(() => {
+  const ZMAX = 8;
+  const state = new WeakMap();
+  const all = (el, q) => [...el.querySelectorAll(q)];
+
+  const radios = (group) => {
+    const items = () => all(group, "[role=radio]");
+    const sync = () => {
+      const list = items();
+      const on =
+        list.find((b) => b.getAttribute("aria-checked") === "true") || list[0];
+      list.forEach((b) => {
+        b.tabIndex = b === on ? 0 : -1;
+      });
+    };
+    group.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        e.key
+      ];
+      if (!step) return;
+      e.preventDefault();
+      const list = items();
+      const next =
+        list[
+          (list.indexOf(document.activeElement) + step + list.length) %
+            list.length
+        ];
+      next.focus();
+      next.click();
+    });
+    group.addEventListener("click", () => setTimeout(sync));
+    sync();
+    return sync;
+  };
+
+  const size = (fig) => {
+    const m = fig.querySelector(".cv-media");
+    if (m.dataset.w) return [+m.dataset.w, +m.dataset.h];
+    const img = m.querySelector("img");
+    return img && img.naturalWidth
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
+  };
+  const caption = (fig) => fig.querySelector("figcaption").innerHTML;
+
+  const layout = (root) => {
+    const s = state.get(root);
+    const sizes = s.figs.map(size);
+    const known = sizes.filter(Boolean);
+    if (!known.length) return;
+    const W = Math.max(...known.map((d) => d[0]));
+    const H = Math.max(...known.map((d) => d[1]));
+    const pad = 2 * parseFloat(getComputedStyle(s.stage).paddingLeft);
+    const gap =
+      parseFloat(getComputedStyle(root).getPropertyValue("--cv-gap")) || 12;
+    const avail = s.port.clientWidth - pad;
+    const cols =
+      s.mode === "both"
+        ? Math.max(1, Math.min(s.figs.length, Math.floor((avail + gap) / 420)))
+        : 1;
+    const k = ((avail - gap * (cols - 1)) / cols / W) * s.zoom;
+    s.stage.style.gridTemplateColumns =
+      s.mode === "both" ? `repeat(${cols}, ${W * k}px)` : "";
+    s.figs.forEach((f, i) => {
+      const [w, h] = sizes[i] || [W, H];
+      const m = f.querySelector(".cv-media");
+      m.style.width = `${w * k}px`;
+      m.style.height = `${h * k}px`;
+    });
+  };
+
+  const render = (root) => {
+    const s = state.get(root);
+    const { mode, figs } = s;
+    root.dataset.mode = mode === "both" || mode === "diff" ? mode : "one";
+    all(root, ".cv-views [role=radio]").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.v === mode)),
+    );
+    if (s.syncRadios) s.syncRadios();
+    const pair = diffPair(s);
+    figs.forEach((f) => {
+      const k = f.dataset.v;
+      f.classList.toggle("on", mode === "diff" ? pair.includes(f) : k === mode);
+      f.classList.toggle("blend", mode === "diff" && f === pair[1]);
+    });
+    let cap;
+    let hint;
+    if (mode === "both") {
+      cap = "Side by side";
+      hint =
+        "Every view is drawn at one scale. Zoom with the buttons or Ctrl/⌘ + scroll.";
+    } else if (mode === "diff") {
+      cap = `Difference: ${caption(pair[0])} <span>vs</span> ${caption(pair[1])}`;
+      hint =
+        "Black means the two renders are identical there; anything bright differs.";
+    } else {
+      cap = caption(figs.find((f) => f.dataset.v === mode));
+      hint =
+        figs.length > 1
+          ? "Click the map or press Space to show the next view. Zoom with the buttons or Ctrl/⌘ + scroll."
+          : "Zoom with the buttons or Ctrl/⌘ + scroll.";
+    }
+    s.cap.innerHTML = cap;
+    s.hint.textContent = hint;
+    layout(root);
+  };
+
+  // The difference blends the first render against the last other one shown.
+  const diffPair = (s) => {
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    const base = drawn[0];
+    const other = drawn.find((f) => f.dataset.v === s.lastOther) || drawn[1];
+    return [base, other];
+  };
+
+  const setView = (root, key) => {
+    const s = state.get(root);
+    if (
+      !s ||
+      !(
+        key === "both" ||
+        key === "diff" ||
+        s.figs.some((f) => f.dataset.v === key)
+      )
+    )
+      return;
+    s.mode = key;
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    if (
+      drawn.length &&
+      key !== drawn[0].dataset.v &&
+      drawn.some((f) => f.dataset.v === key)
+    )
+      s.lastOther = key;
+    render(root);
+  };
+
+  const step = (root) => {
+    const s = state.get(root);
+    if (s.mode === "both" || s.mode === "diff" || s.figs.length < 2) return;
+    const keys = s.figs.map((f) => f.dataset.v);
+    setView(root, keys[(keys.indexOf(s.mode) + 1) % keys.length]);
+  };
+
+  const setZoom = (root, z, cx, cy) => {
+    const s = state.get(root);
+    z = Math.min(ZMAX, Math.max(1, z));
+    const { port } = s;
+    const x = cx ?? port.clientWidth / 2;
+    const y = cy ?? port.clientHeight / 2;
+    const r = z / s.zoom;
+    const left = (port.scrollLeft + x) * r - x;
+    const top = (port.scrollTop + y) * r - y;
+    s.zoom = z;
+    if (z > 1) root.dataset.zoomed = "";
+    else delete root.dataset.zoomed;
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Math.abs(+b.dataset.z - z) < 0.01)),
+    );
+    layout(root);
+    port.scrollLeft = left;
+    port.scrollTop = top;
+  };
+
+  const init = (root) => {
+    const s = {
+      port: root.querySelector(".cv-port"),
+      stage: root.querySelector(".cv-stage"),
+      cap: root.querySelector(".cv-cap"),
+      hint: root.querySelector(".cv-hint"),
+      figs: all(root, ".cv-fig"),
+      zoom: 1,
+      mode: null,
+    };
+    state.set(root, s);
+    const group = root.querySelector(".cv-views");
+    if (group) {
+      all(group, "[role=radio]").forEach((b) =>
+        b.addEventListener("click", () => setView(root, b.dataset.v)),
+      );
+      s.syncRadios = radios(group);
+    }
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.addEventListener("click", () => setZoom(root, +b.dataset.z)),
+    );
+    s.port.addEventListener("click", () => step(root));
+    s.port.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        step(root);
+      } else if (e.key === "+" || e.key === "=") setZoom(root, s.zoom * 2);
+      else if (e.key === "-") setZoom(root, s.zoom / 2);
+      else if (e.key === "0") setZoom(root, 1);
+    });
+    s.port.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const box = s.port.getBoundingClientRect();
+        setZoom(
+          root,
+          s.zoom * Math.exp(-e.deltaY * 0.01),
+          e.clientX - box.left,
+          e.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
+    all(root, ".cv-media img").forEach((img) =>
+      img.addEventListener("load", () => layout(root)),
+    );
+    new ResizeObserver(() => layout(root)).observe(s.port);
+    setZoom(root, 1);
+    setView(root, root.dataset.default);
+    if (!s.mode) setView(root, s.figs[0].dataset.v);
+  };
+
+  document.querySelectorAll(".cv").forEach(init);
+  window.CompareViewer = { setView, radios };
+})();
+
+</script>
+</body>
+</html>
