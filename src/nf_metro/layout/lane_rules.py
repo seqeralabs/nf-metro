@@ -335,8 +335,9 @@ class LaneRule(Enum):
     line whose lane or slot binds it."""
 
     STEP_CLEAR = "step-clear"
-    """A free line never takes a lane a line it coexists with holds: it steps
-    on past every such lane.  Serves drawing rule 4."""
+    """A free line never takes a lane a line it coexists with holds, nor, in
+    a bundled part, any lane the part has taken: it steps on past each.
+    Serves drawing rule 4."""
 
     BREEZE = "breeze"
     """A free line never takes a lane beside a line that runs from the run's
