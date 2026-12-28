@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nf-metro-render-run" content="52365574023">
+<title>Render diff - PR #2325</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f5f7, #1e1e2e);
+    --surface: light-dark(#eaeaef, #2a2a3c);
+    --border: light-dark(#c9c9d4, #3a3a4c);
+    --text: light-dark(#1e1e2e, #e0e0e0);
+    --muted: light-dark(#666, #888);
+    --accent: light-dark(#1a8575, #4ec9b0);
+    --added: light-dark(rgba(46,160,67,.25), rgba(46,160,67,.44));
+    --removed: light-dark(rgba(218,54,52,.25), rgba(218,54,52,.44));
+  }
+  [data-scheme="dark"] { color-scheme: dark; }
+  [data-scheme="light"] { color-scheme: light; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 2rem;
+    line-height: 1.5;
+  }
+  .page-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  h1 {
+    font-size: 1.5rem;
+    color: var(--accent);
+  }
+  .scheme-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 0.35rem 0.75rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .scheme-btn:hover { background: var(--border); }
+  .summary {
+    color: var(--muted);
+    margin-bottom: 2rem;
+    font-size: 0.95rem;
+  }
+  .toc {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .toc h2 {
+    font-size: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--accent);
+  }
+  .toc h3 {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 0.5rem;
+    margin-bottom: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .toc ul {
+    list-style: none;
+    columns: 2;
+    column-gap: 2rem;
+  }
+  .toc li {
+    margin-bottom: 0.25rem;
+  }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .toc a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    margin-left: 0.4rem;
+    vertical-align: middle;
+  }
+  .badge-changed { background: var(--border); }
+  .badge-added { background: var(--added); }
+  .badge-removed { background: var(--removed); }
+  .section-header {
+    font-size: 1.3rem;
+    color: var(--accent);
+    margin-top: 2.5rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--border);
+  }
+  .diff-entry {
+    margin-bottom: 3rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .diff-entry h3 {
+    font-size: 1.1rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-entry .cv { padding: 0.75rem 1rem 1rem; }
+  .cv {
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
+  }
+.cv {
+  --cv-gap: 12px;
+  --cv-pad: 8px;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cv-views,
+.cv-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-bar button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--cv-ink);
+  background: var(--cv-bg);
+  color: var(--cv-ink);
+  cursor: pointer;
+}
+.cv-zoom button {
+  min-width: 52px;
+  border-width: 1px;
+}
+.cv-bar button[aria-checked="true"],
+.cv-bar button[aria-pressed="true"] {
+  background: var(--cv-ink);
+  color: var(--cv-bg);
+}
+.cv-bar button:focus-visible,
+.cv-port:focus-visible {
+  outline: 3px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+.cv-cap {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-ink);
+}
+.cv-cap span,
+.cv figcaption span {
+  font-weight: 400;
+  color: var(--cv-mute);
+}
+.cv-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cv-mute);
+}
+.cv-port {
+  overflow: auto;
+  cursor: pointer;
+  background: var(--cv-card);
+}
+.cv[data-zoomed] .cv-port {
+  max-height: 80vh;
+}
+.cv[data-mode="both"] .cv-port,
+.cv[data-mode="diff"] .cv-port {
+  cursor: default;
+}
+.cv-stage {
+  display: grid;
+  justify-content: start;
+  align-items: start;
+  padding: var(--cv-pad);
+  isolation: isolate;
+}
+.cv-fig {
+  margin: 0;
+  grid-area: 1/1;
+  visibility: hidden;
+}
+.cv-fig.on {
+  visibility: visible;
+}
+.cv-fig figcaption {
+  display: none;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--cv-ink);
+}
+.cv[data-mode="both"] .cv-stage {
+  gap: var(--cv-gap);
+}
+.cv[data-mode="both"] .cv-fig {
+  grid-area: auto;
+  visibility: visible;
+}
+.cv[data-mode="both"] figcaption {
+  display: block;
+}
+.cv[data-mode="diff"] .cv-fig.blend .cv-media {
+  mix-blend-mode: difference;
+}
+.cv-media {
+  overflow: hidden;
+}
+.cv-media img,
+.cv-media svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.cv-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--cv-warn);
+  border: 3px dashed var(--cv-warn);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 14px,
+    color-mix(in srgb, var(--cv-warn) 10%, transparent) 14px 28px
+  );
+}
+.cv-none span {
+  background: var(--cv-bg);
+  padding: 8px 12px;
+  max-width: 60ch;
+}
+
+  .intro {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+  .intro summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .intro p {
+    margin-top: 0.75rem;
+  }
+  .intro ul {
+    margin-top: 0.5rem;
+    padding-left: 1.5rem;
+  }
+  .intro li {
+    margin-bottom: 0.25rem;
+  }
+  .intro code {
+    background: var(--border);
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px;
+    font-size: 0.85em;
+  }
+  .intro a {
+    color: var(--accent);
+  }
+  .metrics {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .metrics h2 {
+    font-size: 1rem;
+    margin-bottom: 0.25rem;
+    color: var(--accent);
+  }
+  .metrics .caption {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-bottom: 0.75rem;
+  }
+  .metrics table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.82rem;
+  }
+  .metrics th, .metrics td {
+    padding: 0.3rem 0.6rem;
+    text-align: right;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .metrics th:first-child, .metrics td:first-child {
+    text-align: left;
+  }
+  .metrics th {
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.7rem;
+  }
+  .metrics td a { color: var(--text); text-decoration: none; }
+  .metrics td a:hover { color: var(--accent); }
+  .m-flat { color: var(--muted); }
+  .m-better { color: light-dark(#1a8575, #4ec9b0); font-weight: 600; }
+  .m-worse { color: light-dark(#c0392b, #f38ba8); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-header">
+  <h1>Render diff - PR #2325</h1>
+  <button id="scheme-toggle" class="scheme-btn">System</button>
+</div>
+<p class="summary">1 changed out of 620 total renders. Generated 2026-12-28 19:17 UTC.</p>
+<details class="intro">
+<summary>What is this page?</summary>
+<p>
+<a href="https://github.com/seqeralabs/nf-metro">nf-metro</a>
+generates metro-map-style SVG diagrams from Mermaid graph definitions.
+This page is automatically generated for every pull request and shows
+<strong>only the renders that changed</strong> compared to the
+<code>main</code> branch.
+</p>
+<p>
+Use it to check that code changes produce the intended visual result
+without unexpected side-effects on other diagrams. Each entry shows
+the <strong>base</strong> (main) render on the left and the
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
+</p>
+<p><strong>What to look for:</strong></p>
+<ul>
+<li>Intended improvements in the PR column</li>
+<li>Unintended regressions (overlapping lines, shifted labels,
+    broken routing) in diagrams you did not mean to change</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
+</ul>
+</details>
+<div class="metrics">
+<h2>Layout-quality metrics</h2>
+<p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
+<table>
+<tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
+<tr><td><a href="#tests__fixtures__regressions__departure_order_carry_replay">tests__fixtures__regressions__departure_order_carry_replay</a></td><td class="m-flat">9</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.5</td><td class="m-flat">31</td><td class="m-worse">0.6&rarr;0.6 (+0.0)</td><td class="m-flat">1</td><td class="m-flat">0.0</td><td class="m-flat">1</td><td class="m-better">55%&rarr;55% (−0%)</td></tr>
+</table>
+</div>
+<div class="toc">
+<h2>Changed renders</h2>
+<h3><a href="#section-unlisted-fixtures">Unlisted Fixtures</a></h3>
+<ul>
+<li><a href="#tests__fixtures__regressions__departure_order_carry_replay">tests__fixtures__regressions__departure_order_carry_replay</a><span class="badge badge-changed">changed</span></li>
+</ul>
+</div>
+<h2 class="section-header" id="section-unlisted-fixtures">Unlisted Fixtures</h2>
+
+<div class="diff-entry" id="tests__fixtures__regressions__departure_order_carry_replay">
+<h3>Tests  Fixtures  Regressions  Departure Order Carry Replay <span class="badge badge-changed">changed</span></h3>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="tests__fixtures__regressions__departure_order_carry_replay render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="1504" data-h="510"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1504" height="510" viewBox="0 0 1504 510">
+<defs>
+</defs>
+<style>.nf-metro-bg--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-bg, light-dark(#ffffff, #201637)); }
+.nf-metro-title--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-title-color, light-dark(#201637, #ffffff)); }
+.nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-label-color, light-dark(#201637, #ffffff)); }
+.nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-section-fill, light-dark(#e2f7f3, #2b2144)); stroke: var(--nfm-map-section-stroke, light-dark(#cfd0d1, #3f3559)); }
+.nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-group-label--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-group-underline--tests__fixtures__regressions__departure_order_carry_replay-base { stroke: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-legend-bg--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.9), rgba(32, 22, 55, 0.85))); }
+.nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-legend-text-color, light-dark(#201637, #ffffff)); }
+.nf-metro-marker-stroke--tests__fixtures__regressions__departure_order_carry_replay-base { stroke: var(--nfm-map-marker-stroke, light-dark(#201637, #cfd0d1)); }
+.nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base { fill: var(--nfm-map-bg, light-dark(#ffffff, #201637)); stroke: var(--nfm-map-bg, light-dark(#ffffff, #201637)); }
+.nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base { stroke: light-dark(#911eb4, #A622CE); }
+.nf-metro-line-paint-l4-fill--tests__fixtures__regressions__departure_order_carry_replay-base { fill: light-dark(#911eb4, #A622CE); }</style>
+<rect x="0" y="0" width="1504" height="510" fill="#201637" class="nf-metro-bg--tests__fixtures__regressions__departure_order_carry_replay-base" />
+<text x="29.5" y="30.0" font-size="26.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tests__fixtures__regressions__departure_order_carry_replay-base">Fuzz 8400921</text>
+<rect x="30.0" y="80.0" width="307.46153846153845" height="232.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec0" data-section-lines="l2,l3,l4" />
+<circle cx="41.0" cy="65.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec0" />
+<text x="41.0" y="65.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec0">1</text>
+<text x="57.0" y="65.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec0">Normalize 0</text>
+<rect x="387.46153846153845" y="80.0" width="352.15384615384613" height="114.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec1" data-section-lines="l0,l1,l2,l3,l4" />
+<circle cx="398.46153846153845" cy="65.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec1" />
+<text x="398.46153846153845" y="65.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec1">2</text>
+<text x="414.46153846153845" y="65.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec1">Gather_Trim 1</text>
+<rect x="799.6153846153845" y="70.0" width="645.0769230769231" height="150.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec2" data-section-lines="l0,l1,l2,l3,l4" />
+<circle cx="810.6153846153845" cy="55.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec2" />
+<text x="810.6153846153845" y="55.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec2">3</text>
+<text x="826.6153846153845" y="55.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-base" data-section-id="sec2">Classify 2</text>
+<path d="M449.6153846153846,146.0 L569.6153846153845,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="s1n0->s1n1:l1" />
+<path d="M569.6153846153845,146.0 L689.6153846153845,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="s1n1->s1n2:l1" />
+<path d="M910.2307692307692,146.0 L1057.8461538461538,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="s2n0->s2n1:l1" />
+<path d="M1057.8461538461538,146.0 L1291.3846153846152,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="s2n1->s2n3:l1" />
+<path d="M689.6153846153845,146.0 L739.6153846153845,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="s1n2->sec1__exit_right:l1" />
+<path d="M799.6153846153845,146.0 L910.2307692307692,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="sec2__entry_left->s2n0:l1" />
+<path d="M739.6153846153845,146.0 L799.6153846153845,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1" data-route-id="sec1__exit_right->sec2__entry_left:l1" />
+<path d="M910.2307692307692,142.0 L1057.8461538461538,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="s2n0->s2n1:l0" />
+<path d="M1057.8461538461538,142.0 L1126.3846153846152,142.0 C1132.810693283939,142.0,1138.9973499646044,144.43855227465647,1143.6951680670438,148.82318250360012 L1159.0740627021867,163.17681749639988 C1163.771880804626,167.56144772534353,1169.9585374852916,170.0,1176.3846153846152,170.0 L1195.3846153846152,170.0" stroke="#e6194b" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="s2n1->s2n2:l0" />
+<path d="M1195.3846153846152,170.0 L1226.153846153846,170.0 C1232.5799240531696,170.0,1238.766580733835,167.56144772534353,1243.4643988362745,163.17681749639988 L1258.8432934714174,148.82318250360012 C1263.5411115738568,144.43855227465647,1269.7277682545223,142.0,1276.153846153846,142.0 L1291.3846153846152,142.0" stroke="#e6194b" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="s2n2->s2n3:l0" />
+<path d="M1291.3846153846152,142.0 L1387.3846153846152,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="s2n3->s2n4:l0" />
+<path d="M689.6153846153845,142.0 L739.6153846153845,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="s1n2->sec1__exit_right:l0" />
+<path d="M799.6153846153845,142.0 L910.2307692307692,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="sec2__entry_left->s2n0:l0" />
+<path d="M739.6153846153845,142.0 L799.6153846153845,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0" data-route-id="sec1__exit_right->sec2__entry_left:l0" />
+<path d="M219.46153846153845,130.0 L219.46153846153845,170.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s0n0->s0n1:l4" />
+<path d="M219.46153846153845,170.0 L219.46153846153845,170.00000000000003 C219.46153846153845,177.643748879487,223.7801791505495,184.63145629950512,230.6169559895378,188.04984471899928 L270.5172665515393,208.00000000000003 C275.99890727743895,210.74082036294985,279.46153846153845,216.34347530932814,279.46153846153845,222.4721359549996 L279.46153846153845,250.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s0n1->s0n2:l4" />
+<path d="M910.2307692307692,134.0 L1057.8461538461538,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s2n0->s2n1:l4" />
+<path d="M1291.3846153846152,134.0 L1387.3846153846152,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s2n3->s2n4:l4" />
+<path d="M1057.8461538461538,134.0 L1291.3846153846152,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s2n1->s2n3:l4" />
+<path d="M689.6153846153845,134.0 L739.6153846153845,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s1n2->sec1__exit_right:l4" />
+<path d="M799.6153846153845,134.0 L910.2307692307692,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="sec2__entry_left->s2n0:l4" />
+<path d="M279.46153846153845,250.0 L279.46153846153845,260.0 C279.46153846153845,267.7319864976311,285.72955196390734,274.0,293.46153846153845,274.0 L337.46153846153845,274.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s0n2->sec0__exit_right:l4" />
+<path d="M387.46153846153845,134.0 L449.6153846153846,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="sec1__entry_left->s1n0:l4" />
+<path d="M739.6153846153845,134.0 L799.6153846153845,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="sec1__exit_right->sec2__entry_left:l4" />
+<path d="M337.46153846153845,274.0 L347.46153846153845,274.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l4" />
+<path d="M347.46153846153845,274.0 L348.46153846153845,274.0 C356.19352495916957,274.0,362.46153846153845,267.7319864976311,362.46153846153845,260.0 L362.46153846153845,148.0 C362.46153846153845,140.2680135023689,368.72955196390734,134.0,376.46153846153845,134.0 L387.46153846153845,134.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l4" />
+<path d="M449.6153846153846,134.0 L509.6153846153845,134.0 C515.9105306820455,134.0,521.838296975388,136.96388314667115,525.6153846153845,142.0 L543.6153846153845,166.0 C547.3924722553811,171.03611685332885,553.3202385487235,174.0,559.6153846153845,174.0 L569.6153846153845,174.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="s1n0->__bypass_s1n1__s1n0:l4" />
+<path d="M569.6153846153845,174.0 L579.6153846153845,174.0 C585.9105306820455,174.0,591.838296975388,171.03611685332885,595.6153846153845,166.0 L613.6153846153845,142.0 C617.3924722553811,136.96388314667115,623.3202385487235,134.0,629.6153846153845,134.0 L689.6153846153845,134.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-base nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4" data-route-id="__bypass_s1n1__s1n0->s1n2:l4" />
+<path d="M223.46153846153845,170.0 L223.46153846153845,170.0 C223.46153846153845,176.12866064567146,226.92416964563796,181.73131559204975,232.4058103715376,184.47213595499957 L272.3061209335391,204.42229123600032 C279.1428977725274,207.84067965549448,283.46153846153845,214.8283870755126,283.46153846153845,222.47213595499957 L283.46153846153845,250.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s0n1->s0n2:l3" />
+<path d="M449.6153846153846,130.0 L689.6153846153845,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s1n0->s1n2:l3" />
+<path d="M910.2307692307692,130.0 L1057.8461538461538,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s2n0->s2n1:l3" />
+<path d="M1291.3846153846152,130.0 L1387.3846153846152,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s2n3->s2n4:l3" />
+<path d="M1057.8461538461538,130.0 L1291.3846153846152,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s2n1->s2n3:l3" />
+<path d="M910.2307692307692,130.0 L1005.8461538461538,130.0 C1012.10279759435,130.0,1017.9549242705469,133.09286328910986,1021.4795220925689,138.26227342807547 L1040.2127855997387,165.73772657192453 C1043.7373834217608,170.90713671089014,1049.5895100979576,174.0,1055.8461538461538,174.0 L1195.3846153846152,174.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s2n0->s2n2:l3" />
+<path d="M1195.3846153846152,174.0 L1210.6153846153845,174.0 C1216.8720283635807,174.0,1222.7241550397775,170.90713671089014,1226.2487528617996,165.73772657192453 L1244.9820163689694,138.26227342807547 C1248.5066141909915,133.09286328910986,1254.3587408671883,130.0,1260.6153846153845,130.0 L1387.3846153846152,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s2n2->s2n4:l3" />
+<path d="M283.46153846153845,250.0 L283.46153846153845,260.0 C283.46153846153845,265.52284749830795,287.9386909632305,270.0,293.46153846153845,270.0 L337.46153846153845,270.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s0n2->sec0__exit_right:l3" />
+<path d="M799.6153846153845,130.0 L910.2307692307692,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="sec2__entry_left->s2n0:l3" />
+<path d="M387.46153846153845,130.0 L449.6153846153846,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="sec1__entry_left->s1n0:l3" />
+<path d="M689.6153846153845,130.0 L739.6153846153845,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="s1n2->sec1__exit_right:l3" />
+<path d="M799.6153846153845,130.0 L850.2307692307692,130.0 C856.5259152974302,130.0,862.4536815907726,127.03611685332885,866.2307692307692,122.0 L884.2307692307692,98.0 C888.0078568707657,92.96388314667115,893.9356231641082,90.0,900.2307692307692,90.0 L910.2307692307692,90.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="sec2__entry_left->__bypass_s2n0_sec2__entry_left_a0:l3" />
+<path d="M910.2307692307692,90.0 L1057.8461538461538,90.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="__bypass_s2n0_sec2__entry_left_a0->__bypass_s2n1_sec2__entry_left_a1:l3" />
+<path d="M1057.8461538461538,90.0 L1106.2991538461538,90.0 C1112.594299912815,90.0,1118.5220662061572,92.96388314667115,1122.2991538461538,98.0 L1140.2991538461538,122.0 C1144.0762414861504,127.03611685332885,1150.0040077794927,130.0,1156.2991538461538,130.0 L1291.3846153846152,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="__bypass_s2n1_sec2__entry_left_a1->s2n3:l3" />
+<path d="M337.46153846153845,270.0 L347.46153846153845,270.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l3" />
+<path d="M347.46153846153845,270.0 L759.6153846153845,270.0 C765.1382321136924,270.0,769.6153846153845,265.52284749830795,769.6153846153845,260.0 L769.6153846153845,140.0 C769.6153846153845,134.47715250169207,774.0925371170766,130.0,779.6153846153845,130.0 L799.6153846153845,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="__junction_sec0__exit_right->sec2__entry_left:l3" />
+<path d="M347.46153846153845,270.0 L348.46153846153845,270.0 C353.9843859598464,270.0,358.46153846153845,265.52284749830795,358.46153846153845,260.0 L358.46153846153845,148.0 C358.46153846153845,138.05887450304573,366.5204129645842,130.0,376.46153846153845,130.0 L387.46153846153845,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l3" />
+<path d="M739.6153846153845,130.0 L799.6153846153845,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3" data-route-id="sec1__exit_right->sec2__entry_left:l3" />
+<path d="M227.46153846153845,130.0 L227.46153846153845,170.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s0n0->s0n1:l2" />
+<path d="M449.6153846153846,138.0 L569.6153846153845,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s1n0->s1n1:l2" />
+<path d="M569.6153846153845,138.0 L689.6153846153845,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s1n1->s1n2:l2" />
+<path d="M910.2307692307692,138.0 L1057.8461538461538,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s2n0->s2n1:l2" />
+<path d="M1291.3846153846152,138.0 L1387.3846153846152,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s2n3->s2n4:l2" />
+<path d="M1057.8461538461538,138.0 L1291.3846153846152,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s2n1->s2n3:l2" />
+<path d="M689.6153846153845,138.0 L739.6153846153845,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s1n2->sec1__exit_right:l2" />
+<path d="M799.6153846153845,138.0 L910.2307692307692,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="sec2__entry_left->s2n0:l2" />
+<path d="M387.46153846153845,138.0 L449.6153846153846,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="sec1__entry_left->s1n0:l2" />
+<path d="M739.6153846153845,138.0 L799.6153846153845,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="sec1__exit_right->sec2__entry_left:l2" />
+<path d="M337.46153846153845,278.0 L347.46153846153845,278.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l2" />
+<path d="M347.46153846153845,278.0 L348.46153846153845,278.0 C358.4026639584927,278.0,366.46153846153845,269.94112549695427,366.46153846153845,260.0 L366.46153846153845,148.0 C366.46153846153845,142.47715250169207,370.9386909632305,138.0,376.46153846153845,138.0 L387.46153846153845,138.0" stroke="#4363d8" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l2" />
+<path d="M227.46153846153845,170.0 L227.46153846153845,250.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="s0n1->__bypass_s0n2__s0n1:l2" />
+<path d="M227.46153846153845,250.0 L227.46153846153845,268.0 C227.46153846153845,273.52284749830795,231.93869096323053,278.0,237.46153846153845,278.0 L337.46153846153845,278.0" stroke="#4363d8" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2" data-route-id="__bypass_s0n2__s0n1->sec0__exit_right:l2" />
+<rect x="214.46153846153845" y="125.0" width="18.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s0n0" data-station-lines="l2,l4" data-station-label="index" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="214.46153846153845" y="165.0" width="18.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s0n1" data-station-lines="l2,l3,l4" data-station-label="fastqc_count_dedup" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="274.46153846153845" y="245.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s0n2" data-station-lines="l3,l4" data-station-label="summarise" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="444.6153846153846" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s1n0" data-station-lines="l1,l2,l3,l4" data-station-label="dedup_fastqc" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="564.6153846153845" y="133.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s1n1" data-station-lines="l1,l2" data-station-label="vcf_report_call" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="684.6153846153845" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s1n2" data-station-lines="l0,l1,l2,l3,l4" data-station-label="report_qc" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="905.2307692307692" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s2n0" data-station-lines="l0,l1,l2,l3,l4" data-station-label="MERGE_NORMALIZE_EXPORT" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1052.8461538461538" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s2n1" data-station-lines="l0,l1,l2,l3,l4" data-station-label="sort_trim_report" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1190.3846153846152" y="165.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s2n2" data-station-lines="l0,l3" data-station-label="dedup" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1286.3846153846152" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s2n3" data-station-lines="l0,l1,l2,l3,l4" data-station-label="align" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1382.3846153846152" y="125.0" width="10.0" height="22.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-base" data-station-id="s2n4" data-station-lines="l0,l2,l3,l4" data-station-label="align_count" data-section-id="sec2" data-section-name="Classify 2" />
+<text x="208.46153846153845" y="130.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="end" dominant-baseline="central">index</text>
+<text x="208.46153846153845" y="130.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">index</text>
+<text x="449.6153846153846" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="hanging">dedup_fastqc</text>
+<text x="449.6153846153846" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s1n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">dedup_fastqc</text>
+<text x="910.2307692307692" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="hanging">MERGE_NORMALIZE_EXPORT</text>
+<text x="910.2307692307692" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">MERGE_NORMALIZE_EXPORT</text>
+<text x="208.46153846153845" y="170.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="end" dominant-baseline="central">fastqc_count_dedup</text>
+<text x="208.46153846153845" y="170.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">fastqc_count_dedup</text>
+<text x="569.6153846153845" y="124.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="auto">vcf_report_call</text>
+<text x="569.6153846153845" y="124.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s1n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">vcf_report_call</text>
+<text x="1057.8461538461538" y="116.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="auto">sort_trim_report</text>
+<text x="1057.8461538461538" y="116.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">sort_trim_report</text>
+<text x="689.6153846153845" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="hanging">report_qc</text>
+<text x="689.6153846153845" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s1n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">report_qc</text>
+<text x="268.46153846153845" y="250.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="end" dominant-baseline="central">summarise</text>
+<text x="268.46153846153845" y="250.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">summarise</text>
+<text x="1195.3846153846152" y="185.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="hanging">dedup</text>
+<text x="1195.3846153846152" y="185.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">dedup</text>
+<text x="1291.3846153846152" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="hanging">align</text>
+<text x="1291.3846153846152" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n3" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">align</text>
+<text x="1387.3846153846152" y="116.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-base" text-anchor="middle" dominant-baseline="auto">align_count</text>
+<text x="1387.3846153846152" y="116.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n4" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-base">align_count</text>
+<circle cx="223.46153846153845" cy="180.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="283.46153846153845" cy="210.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="219.46153846153845" cy="182.4721359549996" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="279.46153846153845" cy="212.4721359549996" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1136.3846153846152" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1166.3846153846152" cy="170.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1236.153846153846" cy="170.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1266.153846153846" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1015.8461538461538" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1045.8461538461538" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1220.6153846153845" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1250.6153846153845" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="283.46153846153845" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="279.46153846153845" cy="274.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="860.2307692307692" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="890.2307692307692" cy="90.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1116.2991538461538" cy="90.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1146.2991538461538" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="366.46153846153845" cy="278.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="366.46153846153845" cy="138.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="769.6153846153845" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="769.6153846153845" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="358.46153846153845" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="358.46153846153845" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="362.46153846153845" cy="274.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="362.46153846153845" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="227.46153846153845" cy="278.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="519.6153846153845" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="549.6153846153845" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="589.6153846153845" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="619.6153846153845" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M739.6153846153845,125.0 L744.6153846153845,130.0 L739.6153846153845,135.0 L734.6153846153845,130.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="739.6153846153845" y="122.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__exit_right (right)</text>
+<path d="M337.46153846153845,265.0 L342.46153846153845,270.0 L337.46153846153845,275.0 L332.46153846153845,270.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="337.46153846153845" y="262.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec0__exit_right (right)</text>
+<path d="M799.6153846153845,125.0 L804.6153846153845,130.0 L799.6153846153845,135.0 L794.6153846153845,130.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="799.6153846153845" y="122.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__entry_left (left)</text>
+<path d="M387.46153846153845,125.0 L392.46153846153845,130.0 L387.46153846153845,135.0 L382.46153846153845,130.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="387.46153846153845" y="122.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__entry_left (left)</text>
+<path d="M347.46153846153845,265.0 L352.46153846153845,270.0 L347.46153846153845,275.0 L342.46153846153845,270.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="347.46153846153845" y="262.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec0__exit_right (?)</text>
+<path d="M362.46153846153845,50.0 L362.46153846153845,332.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="362.46153846153845" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M769.6153846153845,50.0 L769.6153846153845,332.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="769.6153846153845" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
+<path d="M20.0,130.0 L347.46153846153845,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="16.0" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M20.0,170.0 L347.46153846153845,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,250.0 L347.46153846153845,250.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M377.46153846153845,130.0 L749.6153846153845,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="373.46153846153845" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M377.46153846153845,170.0 L749.6153846153845,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M789.6153846153845,90.0 L1454.6923076923076,90.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="785.6153846153845" y="90.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M789.6153846153845,130.0 L1454.6923076923076,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M789.6153846153845,170.0 L1454.6923076923076,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<circle cx="227.46153846153845" cy="250.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="227.46153846153845" y="242.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n2__s0n1</text>
+<circle cx="569.6153846153845" cy="170.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="569.6153846153845" y="162.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n1__s1n0</text>
+<circle cx="910.2307692307692" cy="90.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="910.2307692307692" y="82.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n0_sec2__entry_left_a0</text>
+<circle cx="1057.8461538461538" cy="90.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="1057.8461538461538" y="82.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n1_sec2__entry_left_a1</text>
+<rect x="30.0" y="342.0" width="244.8" height="144.0" rx="6" ry="6" fill="rgba(32, 22, 55, 0.85)" class="nf-metro-legend-bg--tests__fixtures__regressions__departure_order_carry_replay-base" />
+<path d="M42.0,366.0 L66.0,366.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="366.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l2">Annotate_Report_Index</text>
+<path d="M42.0,390.0 L66.0,390.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="390.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l3">Call_Markdup_Qc</text>
+<path d="M42.0,414.0 L66.0,414.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-base" />
+<text x="78.0" y="414.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l4">Gather</text>
+<path d="M42.0,438.0 L66.0,438.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="438.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l0">Fastqc</text>
+<path d="M42.0,462.0 L66.0,462.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="462.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-base" data-line-id="l1">Fastqc</text>
+<text x="1474.0" y="502.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="1540" data-h="510"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1540" height="510" viewBox="0 0 1540 510">
+<defs>
+</defs>
+<style>.nf-metro-bg--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-bg, light-dark(#ffffff, #201637)); }
+.nf-metro-title--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-title-color, light-dark(#201637, #ffffff)); }
+.nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-label-color, light-dark(#201637, #ffffff)); }
+.nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-section-fill, light-dark(#e2f7f3, #2b2144)); stroke: var(--nfm-map-section-stroke, light-dark(#cfd0d1, #3f3559)); }
+.nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-group-label--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-group-underline--tests__fixtures__regressions__departure_order_carry_replay-pr { stroke: var(--nfm-map-section-label-color, light-dark(#065647, #cfd0d1)); }
+.nf-metro-legend-bg--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.9), rgba(32, 22, 55, 0.85))); }
+.nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-legend-text-color, light-dark(#201637, #ffffff)); }
+.nf-metro-marker-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#201637, #cfd0d1)); }
+.nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: var(--nfm-map-bg, light-dark(#ffffff, #201637)); stroke: var(--nfm-map-bg, light-dark(#ffffff, #201637)); }
+.nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr { stroke: light-dark(#911eb4, #A622CE); }
+.nf-metro-line-paint-l4-fill--tests__fixtures__regressions__departure_order_carry_replay-pr { fill: light-dark(#911eb4, #A622CE); }</style>
+<rect x="0" y="0" width="1540" height="510" fill="#201637" class="nf-metro-bg--tests__fixtures__regressions__departure_order_carry_replay-pr" />
+<text x="29.5" y="30.0" font-size="26.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tests__fixtures__regressions__departure_order_carry_replay-pr">Fuzz 8400921</text>
+<rect x="30.0" y="80.0" width="329.1538461538462" height="232.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec0" data-section-lines="l2,l3,l4" />
+<circle cx="41.0" cy="65.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec0" />
+<text x="41.0" y="65.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec0">1</text>
+<text x="57.0" y="65.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec0">Normalize 0</text>
+<rect x="409.1538461538462" y="80.0" width="275.5384615384616" height="114.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec1" data-section-lines="l0,l1,l2,l3,l4" />
+<circle cx="420.1538461538462" cy="65.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec1" />
+<text x="420.1538461538462" y="65.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec1">2</text>
+<text x="436.1538461538462" y="65.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec1">Gather_Trim 1</text>
+<rect x="744.6923076923078" y="70.0" width="736.1846153846155" height="150.0" rx="8" ry="8" fill="#2b2144" stroke="#3f3559" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec2" data-section-lines="l0,l1,l2,l3,l4" />
+<circle cx="755.6923076923078" cy="55.0" r="11" fill="#31C9AC" class="nf-metro-section-num-circle--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec2" />
+<text x="755.6923076923078" y="55.0" font-size="12" fill="#201637" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec2">3</text>
+<text x="771.6923076923078" y="55.0" font-size="17.0" fill="#cfd0d1" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__departure_order_carry_replay-pr" data-section-id="sec2">Classify 2</text>
+<path d="M471.3076923076923,146.0 L553.0,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="s1n0->s1n1:l1" />
+<path d="M553.0,146.0 L634.6923076923078,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="s1n1->s1n2:l1" />
+<path d="M855.3076923076925,146.0 L1002.9230769230771,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="s2n0->s2n1:l1" />
+<path d="M1002.9230769230771,146.0 L1292.8615384615387,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="s2n1->s2n3:l1" />
+<path d="M634.6923076923078,146.0 L684.6923076923078,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="s1n2->sec1__exit_right:l1" />
+<path d="M744.6923076923078,146.0 L855.3076923076925,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="sec2__entry_left->s2n0:l1" />
+<path d="M684.6923076923078,146.0 L744.6923076923078,146.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1" data-route-id="sec1__exit_right->sec2__entry_left:l1" />
+<path d="M855.3076923076925,142.0 L1002.9230769230771,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="s2n0->s2n1:l0" />
+<path d="M1002.9230769230771,142.0 L1071.4615384615386,142.0 C1077.8876163608622,142.0,1084.0742730415277,144.43855227465647,1088.7720911439671,148.82318250360012 L1104.15098577911,163.17681749639988 C1108.8488038815494,167.56144772534353,1115.035460562215,170.0,1121.4615384615386,170.0 L1162.1538461538462,170.0" stroke="#e6194b" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="s2n1->s2n2:l0" />
+<path d="M1162.1538461538462,170.0 L1227.6307692307694,170.0 C1234.056847130093,170.0,1240.2435038107585,167.56144772534353,1244.941321913198,163.17681749639988 L1260.3202165483408,148.82318250360012 C1265.0180346507802,144.43855227465647,1271.2046913314457,142.0,1277.6307692307694,142.0 L1292.8615384615387,142.0" stroke="#e6194b" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="s2n2->s2n3:l0" />
+<path d="M1292.8615384615387,142.0 L1423.5692307692311,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="s2n3->s2n4:l0" />
+<path d="M634.6923076923078,142.0 L684.6923076923078,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="s1n2->sec1__exit_right:l0" />
+<path d="M744.6923076923078,142.0 L855.3076923076925,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="sec2__entry_left->s2n0:l0" />
+<path d="M684.6923076923078,142.0 L744.6923076923078,142.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0" data-route-id="sec1__exit_right->sec2__entry_left:l0" />
+<path d="M219.46153846153845,130.0 L219.46153846153845,170.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s0n0->s0n1:l4" />
+<path d="M219.46153846153845,170.0 L219.46153846153845,170.0 C219.46153846153845,177.68460773903877,224.25611987250838,184.552986020565,231.46969793888073,187.20204011273563 L291.7667982896768,209.3450430664178 C297.4058142195307,211.4158681254037,301.1538461538462,216.78503363320377,301.1538461538462,222.79226403348565 L301.1538461538462,250.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s0n1->s0n2:l4" />
+<path d="M855.3076923076925,134.0 L1002.9230769230771,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s2n0->s2n1:l4" />
+<path d="M1292.8615384615387,134.0 L1423.5692307692311,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s2n3->s2n4:l4" />
+<path d="M1002.9230769230771,134.0 L1292.8615384615387,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s2n1->s2n3:l4" />
+<path d="M634.6923076923078,134.0 L684.6923076923078,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s1n2->sec1__exit_right:l4" />
+<path d="M744.6923076923078,134.0 L855.3076923076925,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="sec2__entry_left->s2n0:l4" />
+<path d="M301.1538461538462,250.0 L301.1538461538462,260.0 C301.1538461538462,267.7319864976311,307.4218596562151,274.0,315.1538461538462,274.0 L359.1538461538462,274.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s0n2->sec0__exit_right:l4" />
+<path d="M409.1538461538462,134.0 L471.3076923076923,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="sec1__entry_left->s1n0:l4" />
+<path d="M684.6923076923078,134.0 L744.6923076923078,134.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="sec1__exit_right->sec2__entry_left:l4" />
+<path d="M359.1538461538462,274.0 L369.1538461538462,274.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l4" />
+<path d="M369.1538461538462,274.0 L370.1538461538462,274.0 C377.8858326514773,274.0,384.1538461538462,267.7319864976311,384.1538461538462,260.0 L384.1538461538462,148.0 C384.1538461538462,140.2680135023689,390.4218596562151,134.0,398.1538461538462,134.0 L409.1538461538462,134.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l4" />
+<path d="M471.3076923076923,134.0 L493.0,134.0 C499.29514606666106,134.0,505.22291236000336,136.96388314667115,509.0,142.0 L527.0,166.0 C530.7770876399966,171.03611685332885,536.704853933339,174.0,543.0,174.0 L553.0,174.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="s1n0->__bypass_s1n1__s1n0:l4" />
+<path d="M553.0,174.0 L563.0,174.0 C569.295146066661,174.0,575.2229123600034,171.03611685332885,579.0,166.0 L597.0,142.0 C600.7770876399966,136.96388314667115,606.704853933339,134.0,613.0,134.0 L634.6923076923078,134.0" stroke="#A622CE" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l4--tests__fixtures__regressions__departure_order_carry_replay-pr nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4" data-route-id="__bypass_s1n1__s1n0->s1n2:l4" />
+<path d="M223.46153846153845,170.0 L223.46153846153845,170.0 C223.46153846153845,176.00723040028188,227.20957039585392,181.37639590808195,232.84858632570788,183.44722096706786 L293.1456866765039,205.59022392075002 C300.35926474287623,208.23927801292066,305.1538461538462,215.10765629444688,305.1538461538462,222.79226403348565 L305.1538461538462,250.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s0n1->s0n2:l3" />
+<path d="M471.3076923076923,130.0 L634.6923076923078,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s1n0->s1n2:l3" />
+<path d="M855.3076923076925,130.0 L1002.9230769230771,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s2n0->s2n1:l3" />
+<path d="M1292.8615384615387,130.0 L1423.5692307692311,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s2n3->s2n4:l3" />
+<path d="M1002.9230769230771,130.0 L1292.8615384615387,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s2n1->s2n3:l3" />
+<path d="M855.3076923076925,130.0 L950.9230769230771,130.0 C957.1797206712733,130.0,963.0318473474703,133.09286328910986,966.5564451694922,138.26227342807547 L985.289708676662,165.73772657192453 C988.814306498684,170.90713671089014,994.6664331748809,174.0,1000.9230769230771,174.0 L1162.1538461538462,174.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s2n0->s2n2:l3" />
+<path d="M1162.1538461538462,174.0 L1177.3846153846155,174.0 C1183.6412591328117,174.0,1189.4933858090085,170.90713671089014,1193.0179836310306,165.73772657192453 L1211.7512471382004,138.26227342807547 C1215.2758449602225,133.09286328910986,1221.1279716364193,130.0,1227.3846153846155,130.0 L1423.5692307692311,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s2n2->s2n4:l3" />
+<path d="M305.1538461538462,250.0 L305.1538461538462,260.0 C305.1538461538462,265.52284749830795,309.63099865553824,270.0,315.1538461538462,270.0 L359.1538461538462,270.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s0n2->sec0__exit_right:l3" />
+<path d="M744.6923076923078,130.0 L855.3076923076925,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="sec2__entry_left->s2n0:l3" />
+<path d="M409.1538461538462,130.0 L471.3076923076923,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="sec1__entry_left->s1n0:l3" />
+<path d="M634.6923076923078,130.0 L684.6923076923078,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="s1n2->sec1__exit_right:l3" />
+<path d="M744.6923076923078,130.0 L795.3076923076925,130.0 C801.6028383743535,130.0,807.5306046676959,127.03611685332885,811.3076923076925,122.0 L829.3076923076925,98.0 C833.0847799476891,92.96388314667115,839.0125462410315,90.0,845.3076923076925,90.0 L855.3076923076925,90.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="sec2__entry_left->__bypass_s2n0_sec2__entry_left_a0:l3" />
+<path d="M855.3076923076925,90.0 L1002.9230769230771,90.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="__bypass_s2n0_sec2__entry_left_a0->__bypass_s2n1_sec2__entry_left_a1:l3" />
+<path d="M1002.9230769230771,90.0 L1051.376076923077,90.0 C1057.6712229897382,90.0,1063.5989892830805,92.96388314667115,1067.376076923077,98.0 L1085.376076923077,122.0 C1089.1531645630737,127.03611685332885,1095.080930856416,130.0,1101.376076923077,130.0 L1292.8615384615387,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="__bypass_s2n1_sec2__entry_left_a1->s2n3:l3" />
+<path d="M359.1538461538462,270.0 L369.1538461538462,270.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l3" />
+<path d="M369.1538461538462,270.0 L704.6923076923078,270.0 C710.2151551906157,270.0,714.6923076923078,265.52284749830795,714.6923076923078,260.0 L714.6923076923078,140.0 C714.6923076923078,134.47715250169207,719.169460194,130.0,724.6923076923078,130.0 L744.6923076923078,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="__junction_sec0__exit_right->sec2__entry_left:l3" />
+<path d="M369.1538461538462,270.0 L370.1538461538462,270.0 C375.67669365215414,270.0,380.1538461538462,265.52284749830795,380.1538461538462,260.0 L380.1538461538462,148.0 C380.1538461538462,138.05887450304573,388.2127206568919,130.0,398.1538461538462,130.0 L409.1538461538462,130.0" stroke="#f58231" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l3" />
+<path d="M684.6923076923078,130.0 L744.6923076923078,130.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" class="metro-line-l3--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3" data-route-id="sec1__exit_right->sec2__entry_left:l3" />
+<path d="M227.46153846153845,130.0 L227.46153846153845,170.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s0n0->s0n1:l2" />
+<path d="M471.3076923076923,138.0 L553.0,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s1n0->s1n1:l2" />
+<path d="M553.0,138.0 L634.6923076923078,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s1n1->s1n2:l2" />
+<path d="M855.3076923076925,138.0 L1002.9230769230771,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s2n0->s2n1:l2" />
+<path d="M1292.8615384615387,138.0 L1423.5692307692311,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s2n3->s2n4:l2" />
+<path d="M1002.9230769230771,138.0 L1292.8615384615387,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s2n1->s2n3:l2" />
+<path d="M634.6923076923078,138.0 L684.6923076923078,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s1n2->sec1__exit_right:l2" />
+<path d="M744.6923076923078,138.0 L855.3076923076925,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="sec2__entry_left->s2n0:l2" />
+<path d="M409.1538461538462,138.0 L471.3076923076923,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="sec1__entry_left->s1n0:l2" />
+<path d="M684.6923076923078,138.0 L744.6923076923078,138.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="sec1__exit_right->sec2__entry_left:l2" />
+<path d="M359.1538461538462,278.0 L369.1538461538462,278.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="sec0__exit_right->__junction_sec0__exit_right:l2" />
+<path d="M369.1538461538462,278.0 L370.1538461538462,278.0 C380.09497165080046,278.0,388.1538461538462,269.94112549695427,388.1538461538462,260.0 L388.1538461538462,148.0 C388.1538461538462,142.47715250169207,392.63099865553824,138.0,398.1538461538462,138.0 L409.1538461538462,138.0" stroke="#4363d8" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="__junction_sec0__exit_right->sec1__entry_left:l2" />
+<path d="M227.46153846153845,170.0 L227.46153846153845,250.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="s0n1->__bypass_s0n2__s0n1:l2" />
+<path d="M227.46153846153845,250.0 L227.46153846153845,268.0 C227.46153846153845,273.52284749830795,231.93869096323053,278.0,237.46153846153845,278.0 L359.1538461538462,278.0" stroke="#4363d8" stroke-width="4.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2" data-route-id="__bypass_s0n2__s0n1->sec0__exit_right:l2" />
+<rect x="214.46153846153845" y="125.0" width="18.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s0n0" data-station-lines="l2,l4" data-station-label="index" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="214.46153846153845" y="165.0" width="18.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s0n1" data-station-lines="l2,l3,l4" data-station-label="fastqc_count_dedup" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="296.1538461538462" y="245.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s0n2" data-station-lines="l3,l4" data-station-label="summarise" data-section-id="sec0" data-section-name="Normalize 0" />
+<rect x="466.3076923076923" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s1n0" data-station-lines="l1,l2,l3,l4" data-station-label="dedup_fastqc" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="548.0" y="133.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s1n1" data-station-lines="l1,l2" data-station-label="vcf_report_call" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="629.6923076923078" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s1n2" data-station-lines="l0,l1,l2,l3,l4" data-station-label="report_qc" data-section-id="sec1" data-section-name="Gather_Trim 1" />
+<rect x="850.3076923076925" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s2n0" data-station-lines="l0,l1,l2,l3,l4" data-station-label="MERGE_NORMALIZE_EXPORT" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="997.9230769230771" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s2n1" data-station-lines="l0,l1,l2,l3,l4" data-station-label="sort_trim_report" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1157.1538461538462" y="165.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s2n2" data-station-lines="l0,l3" data-station-label="dedup" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1287.8615384615387" y="125.0" width="10.0" height="26.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s2n3" data-station-lines="l0,l1,l2,l3,l4" data-station-label="align" data-section-id="sec2" data-section-name="Classify 2" />
+<rect x="1418.5692307692311" y="125.0" width="10.0" height="22.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#201637" stroke-width="2.0" class="nf-metro-station--tests__fixtures__regressions__departure_order_carry_replay-pr" data-station-id="s2n4" data-station-lines="l0,l2,l3,l4" data-station-label="align_count" data-section-id="sec2" data-section-name="Classify 2" />
+<text x="208.46153846153845" y="130.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="end" dominant-baseline="central">index</text>
+<text x="208.46153846153845" y="130.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">index</text>
+<text x="471.3076923076923" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="hanging">dedup_fastqc</text>
+<text x="471.3076923076923" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s1n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">dedup_fastqc</text>
+<text x="855.3076923076925" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="hanging">MERGE_NORMALIZE_EXPORT</text>
+<text x="855.3076923076925" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n0" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">MERGE_NORMALIZE_EXPORT</text>
+<text x="208.46153846153845" y="170.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="end" dominant-baseline="central">fastqc_count_dedup</text>
+<text x="208.46153846153845" y="170.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">fastqc_count_dedup</text>
+<text x="553.0" y="124.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="auto">vcf_report_call</text>
+<text x="553.0" y="124.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s1n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">vcf_report_call</text>
+<text x="1002.9230769230771" y="116.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="auto">sort_trim_report</text>
+<text x="1002.9230769230771" y="116.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n1" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">sort_trim_report</text>
+<text x="634.6923076923078" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="hanging">report_qc</text>
+<text x="634.6923076923078" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s1n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">report_qc</text>
+<text x="290.1538461538462" y="250.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="end" dominant-baseline="central">summarise</text>
+<text x="290.1538461538462" y="250.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="end" dominant-baseline="central" data-station-id="s0n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">summarise</text>
+<text x="1162.1538461538462" y="185.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="hanging">dedup</text>
+<text x="1162.1538461538462" y="185.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n2" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">dedup</text>
+<text x="1292.8615384615387" y="157.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="hanging">align</text>
+<text x="1292.8615384615387" y="157.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n3" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">align</text>
+<text x="1423.5692307692311" y="116.0" font-size="14.0" fill="#201637" stroke="#201637" stroke-width="3.0" stroke-linejoin="round" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__departure_order_carry_replay-pr" text-anchor="middle" dominant-baseline="auto">align_count</text>
+<text x="1423.5692307692311" y="116.0" font-size="14.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="600" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n4" class="nf-metro-station-label--tests__fixtures__regressions__departure_order_carry_replay-pr">align_count</text>
+<circle cx="223.46153846153845" cy="180.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="305.1538461538462" cy="210.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="219.46153846153845" cy="182.79226403348565" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="301.1538461538462" cy="212.79226403348565" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1081.4615384615386" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1111.4615384615386" cy="170.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1237.6307692307694" cy="170.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1267.6307692307694" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="960.9230769230771" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="990.9230769230771" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1187.3846153846155" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1217.3846153846155" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="305.1538461538462" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="301.1538461538462" cy="274.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="805.3076923076925" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="835.3076923076925" cy="90.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1061.376076923077" cy="90.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="1091.376076923077" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="388.1538461538462" cy="278.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="388.1538461538462" cy="138.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="714.6923076923078" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="714.6923076923078" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="380.1538461538462" cy="270.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="380.1538461538462" cy="130.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="384.1538461538462" cy="274.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="384.1538461538462" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="227.46153846153845" cy="278.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="503.0" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="533.0" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="573.0" cy="174.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="603.0" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M684.6923076923078,125.0 L689.6923076923078,130.0 L684.6923076923078,135.0 L679.6923076923078,130.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="684.6923076923078" y="122.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__exit_right (right)</text>
+<path d="M359.1538461538462,265.0 L364.1538461538462,270.0 L359.1538461538462,275.0 L354.1538461538462,270.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="359.1538461538462" y="262.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec0__exit_right (right)</text>
+<path d="M744.6923076923078,125.0 L749.6923076923078,130.0 L744.6923076923078,135.0 L739.6923076923078,130.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="744.6923076923078" y="122.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__entry_left (left)</text>
+<path d="M409.1538461538462,125.0 L414.1538461538462,130.0 L409.1538461538462,135.0 L404.1538461538462,130.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="409.1538461538462" y="122.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__entry_left (left)</text>
+<path d="M369.1538461538462,265.0 L374.1538461538462,270.0 L369.1538461538462,275.0 L364.1538461538462,270.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="369.1538461538462" y="262.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec0__exit_right (?)</text>
+<path d="M384.1538461538462,50.0 L384.1538461538462,332.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="384.1538461538462" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M714.6923076923078,50.0 L714.6923076923078,332.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="714.6923076923078" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
+<path d="M20.0,130.0 L369.1538461538462,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="16.0" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M20.0,170.0 L369.1538461538462,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M20.0,250.0 L369.1538461538462,250.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M399.1538461538462,130.0 L694.6923076923078,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="395.1538461538462" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M399.1538461538462,170.0 L694.6923076923078,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M734.6923076923078,90.0 L1490.8769230769235,90.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="730.6923076923078" y="90.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M734.6923076923078,130.0 L1490.8769230769235,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M734.6923076923078,170.0 L1490.8769230769235,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<circle cx="227.46153846153845" cy="250.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="227.46153846153845" y="242.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n2__s0n1</text>
+<circle cx="553.0" cy="170.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="553.0" y="162.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n1__s1n0</text>
+<circle cx="855.3076923076925" cy="90.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="855.3076923076925" y="82.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n0_sec2__entry_left_a0</text>
+<circle cx="1002.9230769230771" cy="90.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="1002.9230769230771" y="82.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n1_sec2__entry_left_a1</text>
+<rect x="30.0" y="342.0" width="244.8" height="144.0" rx="6" ry="6" fill="rgba(32, 22, 55, 0.85)" class="nf-metro-legend-bg--tests__fixtures__regressions__departure_order_carry_replay-pr" />
+<path d="M42.0,366.0 L66.0,366.0" stroke="#4363d8" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="366.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l2">Annotate_Report_Index</text>
+<path d="M42.0,390.0 L66.0,390.0" stroke="#f58231" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="390.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l3">Call_Markdup_Qc</text>
+<path d="M42.0,414.0 L66.0,414.0" stroke="#A622CE" stroke-width="4.0" stroke-linecap="round" class="nf-metro-line-paint-l4-stroke--tests__fixtures__regressions__departure_order_carry_replay-pr" />
+<text x="78.0" y="414.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l4">Gather</text>
+<path d="M42.0,438.0 L66.0,438.0" stroke="#e6194b" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="438.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l0">Fastqc</text>
+<path d="M42.0,462.0 L66.0,462.0" stroke="#3cb44b" stroke-width="4.0" stroke-linecap="round" />
+<text x="78.0" y="462.0" font-size="16.0" fill="#ffffff" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__departure_order_carry_replay-pr" data-line-id="l1">Fastqc</text>
+<text x="1510.0" y="502.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Inter Variable', Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
+<script>
+(function() {
+  const root = document.documentElement;
+  const btn = document.getElementById('scheme-toggle');
+  const schemes = ['auto', 'dark', 'light'];
+  const labels = {'auto': 'System', 'dark': 'Dark', 'light': 'Light'};
+  let idx = 0;
+  function apply() {
+    const s = schemes[idx];
+    if (s === 'auto') {
+      root.removeAttribute('data-scheme');
+    } else {
+      root.setAttribute('data-scheme', s);
+    }
+    btn.textContent = labels[s];
+  }
+  apply();
+  btn.addEventListener('click', function() {
+    idx = (idx + 1) % schemes.length;
+    apply();
+  });
+})();
+(() => {
+  const ZMAX = 8;
+  const state = new WeakMap();
+  const all = (el, q) => [...el.querySelectorAll(q)];
+
+  const radios = (group) => {
+    const items = () => all(group, "[role=radio]");
+    const sync = () => {
+      const list = items();
+      const on =
+        list.find((b) => b.getAttribute("aria-checked") === "true") || list[0];
+      list.forEach((b) => {
+        b.tabIndex = b === on ? 0 : -1;
+      });
+    };
+    group.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        e.key
+      ];
+      if (!step) return;
+      e.preventDefault();
+      const list = items();
+      const next =
+        list[
+          (list.indexOf(document.activeElement) + step + list.length) %
+            list.length
+        ];
+      next.focus();
+      next.click();
+    });
+    group.addEventListener("click", () => setTimeout(sync));
+    sync();
+    return sync;
+  };
+
+  const size = (fig) => {
+    const m = fig.querySelector(".cv-media");
+    if (m.dataset.w) return [+m.dataset.w, +m.dataset.h];
+    const img = m.querySelector("img");
+    return img && img.naturalWidth
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
+  };
+  const caption = (fig) => fig.querySelector("figcaption").innerHTML;
+
+  const layout = (root) => {
+    const s = state.get(root);
+    const sizes = s.figs.map(size);
+    const known = sizes.filter(Boolean);
+    if (!known.length) return;
+    const W = Math.max(...known.map((d) => d[0]));
+    const H = Math.max(...known.map((d) => d[1]));
+    const pad = 2 * parseFloat(getComputedStyle(s.stage).paddingLeft);
+    const gap =
+      parseFloat(getComputedStyle(root).getPropertyValue("--cv-gap")) || 12;
+    const avail = s.port.clientWidth - pad;
+    const cols =
+      s.mode === "both"
+        ? Math.max(1, Math.min(s.figs.length, Math.floor((avail + gap) / 420)))
+        : 1;
+    const k = ((avail - gap * (cols - 1)) / cols / W) * s.zoom;
+    s.stage.style.gridTemplateColumns =
+      s.mode === "both" ? `repeat(${cols}, ${W * k}px)` : "";
+    s.figs.forEach((f, i) => {
+      const [w, h] = sizes[i] || [W, H];
+      const m = f.querySelector(".cv-media");
+      m.style.width = `${w * k}px`;
+      m.style.height = `${h * k}px`;
+    });
+  };
+
+  const render = (root) => {
+    const s = state.get(root);
+    const { mode, figs } = s;
+    root.dataset.mode = mode === "both" || mode === "diff" ? mode : "one";
+    all(root, ".cv-views [role=radio]").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.v === mode)),
+    );
+    if (s.syncRadios) s.syncRadios();
+    const pair = diffPair(s);
+    figs.forEach((f) => {
+      const k = f.dataset.v;
+      f.classList.toggle("on", mode === "diff" ? pair.includes(f) : k === mode);
+      f.classList.toggle("blend", mode === "diff" && f === pair[1]);
+    });
+    let cap;
+    let hint;
+    if (mode === "both") {
+      cap = "Side by side";
+      hint =
+        "Every view is drawn at one scale. Zoom with the buttons or Ctrl/⌘ + scroll.";
+    } else if (mode === "diff") {
+      cap = `Difference: ${caption(pair[0])} <span>vs</span> ${caption(pair[1])}`;
+      hint =
+        "Black means the two renders are identical there; anything bright differs.";
+    } else {
+      cap = caption(figs.find((f) => f.dataset.v === mode));
+      hint =
+        figs.length > 1
+          ? "Click the map or press Space to show the next view. Zoom with the buttons or Ctrl/⌘ + scroll."
+          : "Zoom with the buttons or Ctrl/⌘ + scroll.";
+    }
+    s.cap.innerHTML = cap;
+    s.hint.textContent = hint;
+    layout(root);
+  };
+
+  // The difference blends the first render against the last other one shown.
+  const diffPair = (s) => {
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    const base = drawn[0];
+    const other = drawn.find((f) => f.dataset.v === s.lastOther) || drawn[1];
+    return [base, other];
+  };
+
+  const setView = (root, key) => {
+    const s = state.get(root);
+    if (
+      !s ||
+      !(
+        key === "both" ||
+        key === "diff" ||
+        s.figs.some((f) => f.dataset.v === key)
+      )
+    )
+      return;
+    s.mode = key;
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    if (
+      drawn.length &&
+      key !== drawn[0].dataset.v &&
+      drawn.some((f) => f.dataset.v === key)
+    )
+      s.lastOther = key;
+    render(root);
+  };
+
+  const step = (root) => {
+    const s = state.get(root);
+    if (s.mode === "both" || s.mode === "diff" || s.figs.length < 2) return;
+    const keys = s.figs.map((f) => f.dataset.v);
+    setView(root, keys[(keys.indexOf(s.mode) + 1) % keys.length]);
+  };
+
+  const setZoom = (root, z, cx, cy) => {
+    const s = state.get(root);
+    z = Math.min(ZMAX, Math.max(1, z));
+    const { port } = s;
+    const x = cx ?? port.clientWidth / 2;
+    const y = cy ?? port.clientHeight / 2;
+    const r = z / s.zoom;
+    const left = (port.scrollLeft + x) * r - x;
+    const top = (port.scrollTop + y) * r - y;
+    s.zoom = z;
+    if (z > 1) root.dataset.zoomed = "";
+    else delete root.dataset.zoomed;
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Math.abs(+b.dataset.z - z) < 0.01)),
+    );
+    layout(root);
+    port.scrollLeft = left;
+    port.scrollTop = top;
+  };
+
+  const init = (root) => {
+    const s = {
+      port: root.querySelector(".cv-port"),
+      stage: root.querySelector(".cv-stage"),
+      cap: root.querySelector(".cv-cap"),
+      hint: root.querySelector(".cv-hint"),
+      figs: all(root, ".cv-fig"),
+      zoom: 1,
+      mode: null,
+    };
+    state.set(root, s);
+    const group = root.querySelector(".cv-views");
+    if (group) {
+      all(group, "[role=radio]").forEach((b) =>
+        b.addEventListener("click", () => setView(root, b.dataset.v)),
+      );
+      s.syncRadios = radios(group);
+    }
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.addEventListener("click", () => setZoom(root, +b.dataset.z)),
+    );
+    s.port.addEventListener("click", () => step(root));
+    s.port.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        step(root);
+      } else if (e.key === "+" || e.key === "=") setZoom(root, s.zoom * 2);
+      else if (e.key === "-") setZoom(root, s.zoom / 2);
+      else if (e.key === "0") setZoom(root, 1);
+    });
+    s.port.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const box = s.port.getBoundingClientRect();
+        setZoom(
+          root,
+          s.zoom * Math.exp(-e.deltaY * 0.01),
+          e.clientX - box.left,
+          e.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
+    all(root, ".cv-media img").forEach((img) =>
+      img.addEventListener("load", () => layout(root)),
+    );
+    new ResizeObserver(() => layout(root)).observe(s.port);
+    setZoom(root, 1);
+    setView(root, root.dataset.default);
+    if (!s.mode) setView(root, s.figs[0].dataset.v);
+  };
+
+  document.querySelectorAll(".cv").forEach(init);
+  window.CompareViewer = { setView, radios };
+})();
+
+</script>
+</body>
+</html>
