@@ -220,7 +220,8 @@ class CorridorRule(Enum):
     NODE_TIE_DECLARED = "node-tie-declared"
     """Opposite-travel blocks whose runs leave or reach one node along one
     strip, where their turns give no one side, put the block of the earlier
-    declared connection there low.  Reads: that connection."""
+    declared connection there low, over turns giving both sides.  Reads:
+    that connection, then those turns' connections."""
 
     THROUGH = "through"
     """Two blocks at one node that the statements already made order through

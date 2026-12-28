@@ -43,6 +43,7 @@ from nf_metro.layout.corridor_order import (
     _Seating,
     block_intervals,
     corridor_seats,
+    edge_name,
     key_name,
     orders_of,
     travel_right,
@@ -527,14 +528,19 @@ def test_a_node_tie_names_the_turns_it_read(path: Path) -> None:
     def spy(self: _Seating, a: Any, b: Any) -> Any:
         found = real(self, a, b)
         if found is not None:
-            sides = {self.turned_off(x, y) for x, y in product(a, b)} - {0}
+            turns = {(x, y): self.turned_off(x, y) for x, y in product(a, b)}
+            sides = set(turns.values()) - {0}
+            turned = sorted(
+                {edge_name(e.edge) for pair, s in turns.items() if s for e in pair}
+            )
             low, why = found
-            expected = R.TURNED if len(sides) == 1 else R.NODE_TIE_DECLARED
+            one = len(sides) == 1
+            expected = R.TURNED if one else R.NODE_TIE_DECLARED
             holds = (
                 low == (sides == {1})
-                if len(sides) == 1
+                if one
                 else why.over == ((R.TURNED,) if sides else ())
-            )
+            ) and list(why.read[0 if one else 1 :]) == turned
             seen.append((why.rule, expected, holds))
         return found
 

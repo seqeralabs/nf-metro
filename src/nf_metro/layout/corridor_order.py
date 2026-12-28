@@ -4311,14 +4311,14 @@ class _Seating:
             return None
         turns = {(x, y): self.turned_off(x, y) for x, y in product(a, b)}
         sides = set(turns.values()) - {0}
+        turned = tuple(
+            sorted({edge_name(e.edge) for pair, s in turns.items() if s for e in pair})
+        )
         if len(sides) == 1:
-            turned = {
-                edge_name(e.edge) for pair, side in turns.items() if side for e in pair
-            }
-            return sides == {1}, CorridorWhy(CorridorRule.TURNED, tuple(sorted(turned)))
+            return sides == {1}, CorridorWhy(CorridorRule.TURNED, turned)
         over = (CorridorRule.TURNED,) if sides else ()
         why = CorridorWhy(
-            CorridorRule.NODE_TIE_DECLARED, (edge_name(best[2]),), over=over
+            CorridorRule.NODE_TIE_DECLARED, (edge_name(best[2]), *turned), over=over
         )
         return best[1], why
 
