@@ -2778,15 +2778,14 @@ class _Tracks:
             slot[lid] = 1 + max(
                 (slot[m] for m in ranked[:j] if conflict(lid, m)), default=-1
             )
-        last = -1
-        last_lid: str | None = None
+        last: list[str] = []
         for lid in order:
             if lid in lanes:
                 continue
-            lifts = [(lanes[m] + 1, m) for m in sorted(before[lid]) if m in lanes]
-            if last_lid is not None:
-                lifts.append((last + 1, last_lid))
-            lo = max([k for k, _m in lifts] + [last + 1, 0])
+            lifts = [
+                (lanes[m] + 1, m) for m in [*sorted(before[lid]), *last] if m in lanes
+            ]
+            lo = max([k for k, _m in lifts] + [0])
             caps = [
                 (
                     fixed[m]
@@ -2826,7 +2825,7 @@ class _Tracks:
             why = LaneWhy(LaneRule.BUNDLED_PART, (binds,), start, over=dropped.get(lid))
             lanes.put(lid, why.moved(Step(LaneRule.STEP_CLEAR, lane)))
             taken.add(lane)
-            last, last_lid = lane, lid
+            last = [lid]
         return lanes
 
     def _fill(

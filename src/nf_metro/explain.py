@@ -30,21 +30,11 @@ if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph, Section
 
 from nf_metro.api import prepare_graph
-from nf_metro.errors import PlanError, UnknownInactiveLineError
+from nf_metro.errors import NfMetroError, PlanError
 from nf_metro.introspect import station_kind
-from nf_metro.layout import (
-    LAYOUT_REFUSALS,
-    BackwardFlowError,
-    MixedEntryDirectionError,
-)
 from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.routing.common import resolve_section
-from nf_metro.parser import (
-    CyclicGraphError,
-    UnresolvedEndpointError,
-    UnresolvedPortSectionError,
-)
 from nf_metro.parser.model import MERGE_JUNCTION_PREFIX
 from nf_metro.parser.provenance import (
     ConnectorEndpointRole,
@@ -86,18 +76,6 @@ _ASPECT_HEADERS = {
     _A_PORT_ORDER: "Port orders (planned)",
 }
 _ASPECT_ORDER = list(_ASPECT_HEADERS)
-
-# A map the parse accepts that its layout refuses, rejects or aborts on.
-_LAYOUT_REJECTIONS = (
-    *LAYOUT_REFUSALS,
-    *ROUTING_ABORTS,
-    BackwardFlowError,
-    CyclicGraphError,
-    MixedEntryDirectionError,
-    UnknownInactiveLineError,
-    UnresolvedEndpointError,
-    UnresolvedPortSectionError,
-)
 
 # Lane plan states
 _PLAN_SEALED = "sealed"
@@ -585,7 +563,8 @@ def _add_planned_decisions(
                 laid_out = prepare_graph(laid, source_dir=graph.source_dir or "")
             except PlanError as exc:
                 return {"lane_plan": _PLAN_REFUSED, "error": _error(exc)}
-            except _LAYOUT_REJECTIONS as exc:
+            # Routing aborts reject a layout without being NfMetroErrors.
+            except (NfMetroError, *ROUTING_ABORTS) as exc:
                 return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
     plan = recorded_lane_plan(laid_out)
     if plan is None:
@@ -600,15 +579,12 @@ def _add_planned_decisions(
 
 
 def _error(exc: BaseException) -> dict[str, Any]:
+    error: dict[str, Any] = {"class": type(exc).__name__}
+    error["message"] = (str(exc).splitlines() or [""])[0]
     if isinstance(exc, PlanError):
-        return {
-            "class": type(exc).__name__,
-            "message": exc.message,
-            "plan": exc.plan,
-            "rule": exc.rule,
-            "subject": list(exc.subject),
-        }
-    return {"class": type(exc).__name__, "message": (str(exc).splitlines() or [""])[0]}
+        error.update(message=exc.message, plan=exc.plan, rule=exc.rule)
+        error["subject"] = list(exc.subject)
+    return error
 
 
 def _names(ids: tuple[str, ...]) -> str:
