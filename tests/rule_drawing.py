@@ -6,17 +6,20 @@ from __future__ import annotations
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
+from corridor_drawn_order import Entry, drawn_entries
 from lane_witnesses import lateral
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import graph_offset_step
+from nf_metro.layout.corridor_order import CorridorRecord, strip_name
 from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan, lane_plan_of
 from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.routing.common import segments_properly_cross
 from nf_metro.parser.model import MetroGraph, is_bypass_v
-from nf_metro.render.svg import build_render_plan
+from nf_metro.render.svg import RenderPlan, build_render_plan
 
 Point = tuple[float, float]
 Edge = tuple[str, str, str]
@@ -30,6 +33,29 @@ class Drawn:
     offsets: dict[tuple[str, str], float]
     routes: dict[Edge, list[Point]]
     step: float
+    render: RenderPlan
+
+    @property
+    def record(self) -> CorridorRecord:
+        plan = self.source._corridor_plan
+        assert plan is not None and plan.record is not None
+        return plan.record
+
+    @cached_property
+    def corridor_legs(self) -> list[Entry]:
+        """Every corridor leg of every route, read from the drawn polylines."""
+        return drawn_entries(self.graph, self.render, set(self.routes))
+
+    def legs(self, key: str, *edges: Edge) -> list[float]:
+        """The coordinates across corridor *key* (``x:a|b:D``) at which
+        *edges* are drawn running along it."""
+        found = {
+            leg.c
+            for leg in self.corridor_legs
+            if leg.edge in edges and _key_of(leg) == key and leg.c is not None
+        }
+        assert found, f"none of {edges} runs along {key}"
+        return sorted(found)
 
     def off(self, node: str, line: str) -> float:
         return self.offsets[(node, line)]
@@ -76,6 +102,16 @@ class Drawn:
                     if other in graph.junctions or is_bypass_v(other):
                         frontier.append(other)
 
+    def lines_cross(self, a: str, b: str) -> bool:
+        """Whether any drawn route of line *a* crosses one of line *b*."""
+        return any(
+            _cross(first, second)
+            for edge, first in self.routes.items()
+            if edge[2] == a
+            for other, second in self.routes.items()
+            if other[2] == b
+        )
+
     def crossings(self, port: str) -> set[frozenset[str]]:
         """The pairs of lines whose connectors through *port* cross."""
         lines = self.graph.station_lines(port)
@@ -102,9 +138,19 @@ def _cross(a: list[Point], b: list[Point]) -> bool:
 
 
 def draw(path: Path) -> Drawn:
+    return draw_source(path.read_text(), str(path.parent))
+
+
+def _key_of(leg: Entry) -> str:
+    travel = ("D", "U") if leg.key[0] == "x" else ("R", "L")
+    return f"{strip_name(leg.strip)}:{travel[leg.travel < 0]}"
+
+
+def draw_source(text: str, source_dir: str) -> Drawn:
+    """The map *text* describes, laid out and drawn."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = prepare_graph(text, source_dir=source_dir)
         plan = build_render_plan(graph, resolve_theme(graph))
     routes = {
         (route.edge.source, route.edge.target, route.line_id): list(points)
@@ -117,6 +163,7 @@ def draw(path: Path) -> Drawn:
         dict(plan.station_offsets),
         routes,
         graph_offset_step(graph),
+        plan,
     )
 
 
