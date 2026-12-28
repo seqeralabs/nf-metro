@@ -1314,6 +1314,7 @@ RECORD_USES = {
     "layout/routing/corridor_cohort_integration.py": {"recorded_crossing_pairs"},
     "layout/corridor_order.py": {
         "LanePlan",
+        "STALL",
         "lane_plan_of",
         "merge_relations",
     },
