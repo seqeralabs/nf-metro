@@ -75,7 +75,7 @@ READING_RULES = frozenset(
 """The rules whose member states what its entries read."""
 
 
-def _lateral(graph: MetroGraph, node: str) -> float:
+def lateral(graph: MetroGraph, node: str) -> float:
     """*node*'s placed coordinate across its section's lanes."""
     station = graph.stations[node]
     section = graph.sections[station.section_id]
@@ -102,7 +102,7 @@ def _section_nodes(graph: MetroGraph, node: str, lid: str) -> Iterator[str]:
             yield other
 
 
-def _fan_slots(graph: MetroGraph) -> dict[tuple[str, str], int]:
+def fan_slots(graph: MetroGraph) -> dict[tuple[str, str], int]:
     return {
         (carrier.station_id, slot.line_id): slot.slot
         for plan in graph.fan_plans
@@ -152,7 +152,7 @@ def _lane_failure(
             and lane_of(read[0]) == why.lane
         )
         if ok and rule is LaneRule.PART_KEEP:
-            ok = abs(_lateral(graph, read[0]) - _lateral(graph, node)) <= (
+            ok = abs(lateral(graph, read[0]) - lateral(graph, node)) <= (
                 SAME_Y_TOLERANCE
             )
         if ok and rule is LaneRule.BUNDLE_KEEP:
@@ -307,7 +307,7 @@ def _offset_failures(graph: MetroGraph, plan: LanePlan) -> Iterator[str]:
 
 def witness_failures(graph: MetroGraph, plan: LanePlan) -> list[str]:
     """Each recorded reason in *plan* its witness does not support."""
-    slots = _fan_slots(graph)
+    slots = fan_slots(graph)
     found = []
     for key, why in plan.tracks.why.items():
         for decision in why.decisions():

@@ -412,11 +412,11 @@ def test_seam_pins_decide_an_entry_its_sort_key_cannot() -> None:
     assert sorted(free, key=lanes.__getitem__) == free
 
 
-def _tied_entry() -> MetroGraph:
+def _tied_entry(declared: tuple[str, ...] = ("l2", "l1")) -> MetroGraph:
     """Two lines reach entry ``b_in`` level from two stations of the section
     before it, one ahead of the other: nothing but priority separates them."""
     graph = MetroGraph()
-    for line_id in ("l2", "l1"):
+    for line_id in declared:
         graph.lines[line_id] = MetroLine(line_id, line_id, "#000000")
     for col, sid in enumerate(("a", "b")):
         graph.add_section(Section(sid, sid, direction="LR", grid_col=col, grid_row=0))
@@ -439,6 +439,20 @@ def test_lines_tied_at_an_entry_fall_to_priority() -> None:
 
     assert order.lines == ("l2", "l1")
     assert order.rule is OrderRule.SORT_KEY
+    assert order.pairs == (PairWhy(OrderRule.PRIORITY),)
+
+
+@pytest.mark.parametrize(
+    ("declared", "want"),
+    [((), ("l1", "l2")), (("l2",), ("l2", "l1"))],
+    ids=["none-declared", "declared-first"],
+)
+def test_undeclared_lines_take_priority_after_declared_ones_by_id(
+    declared: tuple[str, ...], want: tuple[str, ...]
+) -> None:
+    order = _port_orders(_tied_entry(declared)).orders["b_in"]
+
+    assert order.lines == want
     assert order.pairs == (PairWhy(OrderRule.PRIORITY),)
 
 
@@ -479,7 +493,6 @@ _REFS = {lid: f"src_{lid}" for lid in _KEYS}
         ("c", "d", (), (), PairWhy(OrderRule.JOINS, ("src_c", "src_d"))),
         ("d", "e", (), (), PairWhy(OrderRule.UPSTREAM_RANK, ("src_d", "src_e"))),
         ("e", "f", (), (), PairWhy(OrderRule.PRIORITY)),
-        ("f", "g", (), (), PairWhy(OrderRule.LINE_ID)),
     ],
     ids=[
         "parting",
@@ -492,7 +505,6 @@ _REFS = {lid: f"src_{lid}" for lid in _KEYS}
         "joins",
         "upstream-rank",
         "priority",
-        "line-id",
     ],
 )
 def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
@@ -500,6 +512,12 @@ def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
 ) -> None:
     label = port_order_plan_module._pair_rule
     assert label(_KEYS, _REFS, chains, frozenset(movers), a, b) == want
+
+
+def test_the_pair_labeller_refuses_two_lines_of_one_priority() -> None:
+    label = port_order_plan_module._pair_rule
+    with pytest.raises(PlanMisuseError, match="share a line priority"):
+        label(_KEYS, _REFS, [], frozenset(), "f", "g")
 
 
 @pytest.mark.parametrize(

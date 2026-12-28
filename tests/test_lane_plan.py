@@ -32,6 +32,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import PROBE_LAYOUT_ABORTS
@@ -43,6 +44,7 @@ import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
 import nf_metro.layout.window_plan as window_plan_module
 from nf_metro.api import render_string
+from nf_metro.errors import PlanMisuseError
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout import fan_ordering
 from nf_metro.layout.constants import (
@@ -2416,6 +2418,14 @@ def test_a_multi_consumer_perpendicular_entry_keeps_each_turn_over_its_order() -
     for chain in chains:
         assert keeps(merged.lanes, chain)
         assert keeps(offsets, chain)
+
+
+def test_contradictory_entry_orders_are_refused() -> None:
+    tracks = SimpleNamespace(builder=SimpleNamespace(priority={"a": 0, "b": 1}))
+    with pytest.raises(PlanMisuseError, match="section 'sec'"):
+        lane_plan_module._Tracks._merge(
+            tracks, ["a", "b"], [["a", "b"], ["b", "a"]], "sec"
+        )
 
 
 def _parting_side(graph: MetroGraph, entry_id: str, line_id: str) -> int | None:

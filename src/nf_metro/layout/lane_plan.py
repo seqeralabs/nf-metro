@@ -134,13 +134,12 @@ class ConsumerTurn:
 
 @dataclass(frozen=True, slots=True)
 class ForcedCrossing:
-    """Lines whose bundles a section, a run, an entry or a turn cannot all
-    keep in order, by :attr:`rule`."""
+    """Lines whose bundles a run, an entry or a turn cannot all keep in order,
+    by :attr:`rule`."""
 
     section_id: str
     run: str | None
-    """The level run the crossing lies in; ``None`` for the section order or
-    an entry."""
+    """The level run the crossing lies in; ``None`` for one at an entry."""
     lines: tuple[str, ...]
     port: str | None = None
     """The entry two feeding bundles cross at; ``None`` for a merge's cycle."""
@@ -945,7 +944,7 @@ class _Tracks:
         ascending = (
             list(order)
             if order is not None
-            else sorted(lines, key=lambda lid: (priority.get(lid, 0), lid))
+            else sorted(lines, key=priority.__getitem__)
         )
         if self.senses[entry_id] < 0:
             ascending.reverse()
@@ -1966,33 +1965,23 @@ class _Tracks:
     def _merge(
         self, lines: Sequence[str], chains: Sequence[Sequence[str]], section_id: str
     ) -> list[str]:
-        """Merge *chains* into one order, priority deciding between free lines."""
+        """Merge *chains*, *section_id*'s entry orders, into one order, priority
+        deciding between free lines.  A section has one entry side, so its
+        entry orders cannot contradict one another."""
         priority = self.builder.priority
-        return self._merge_relations(
-            lines,
-            chain_successors(lines, chains),
-            lambda lid: (priority.get(lid, 0), lid),
-            section_id,
-            None,
-        )
 
-    def _merge_relations(
-        self,
-        lines: Sequence[str],
-        succ: Mapping[str, set[str]],
-        key: Callable[[str], tuple[int, str]],
-        section_id: str,
-        run: str | None,
-    ) -> list[str]:
-        """:func:`merge_relations`, each cycle it breaks a forced crossing of
-        *run* in *section_id*."""
-
-        def forced(left: AbstractSet[str]) -> None:
-            self._force(
-                LaneRule.MERGE_CYCLE_CROSSING, section_id, run, tuple(sorted(left))
+        def contradiction(left: AbstractSet[str]) -> None:
+            raise PlanMisuseError(
+                f"section {section_id!r}: its entry orders contradict one "
+                f"another over lines {sorted(left)}"
             )
 
-        return merge_relations(lines, succ, key, on_cycle=forced)
+        return merge_relations(
+            lines,
+            chain_successors(lines, chains),
+            priority.__getitem__,
+            on_cycle=contradiction,
+        )
 
     # ---- one run
 
@@ -2478,12 +2467,17 @@ class _Tracks:
         succ: dict[str, set[str]] = {lid: set() for lid in run.present}
         for a, b in mates:
             succ[a].add(b)
-        return self._merge_relations(
-            run.present,
-            succ,
-            lambda lid: (position[lid], lid),
-            run.sec.id,
-            run.key,
+
+        def forced(left: AbstractSet[str]) -> None:
+            self._force(
+                LaneRule.MERGE_CYCLE_CROSSING,
+                run.sec.id,
+                run.key,
+                tuple(sorted(left)),
+            )
+
+        return merge_relations(
+            run.present, succ, lambda lid: (position[lid], lid), on_cycle=forced
         )
 
     def _arrival(self, run: _Run, lid: str) -> _Arrival:

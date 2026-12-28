@@ -157,13 +157,14 @@ class LaneRule(Enum):
 
     SECTION_ORDER = "section-order"
     """A section's order is the merge of every entry's order read up the lane
-    index, line priority deciding between lines no entry orders.  Serves
-    drawing rule 5."""
+    index, line priority deciding between lines no entry orders.  Entry
+    orders that contradict one another are refused.  Serves drawing rule
+    5."""
 
     MERGE_CYCLE_CROSSING = "merge-cycle-crossing"
-    """Where the orders a section or a run merges form a cycle, the merge's
-    tie-break breaks it and the lines left cross there: a forced crossing.
-    Serves drawing rule 2."""
+    """Where the orders of the bundles entering a later part form a cycle,
+    the merge's tie-break breaks it and the lines left cross there: a forced
+    crossing.  Serves drawing rule 2."""
 
     BORN_SIDE = "born-side"
     """A line on no entry of the section is *born* in it.  A born line that
