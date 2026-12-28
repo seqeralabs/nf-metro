@@ -35,27 +35,28 @@ if TYPE_CHECKING:
 
 
 class VoteKind(Enum):
-    """A vote on the relation of two corridor lanes, cast at one turn."""
+    """A vote on the relation of two distinct corridor items, two visits of
+    one line among them, cast at one turn."""
 
     TURN_TOGETHER = "turn-together"
-    """Two lines turning together at one node keep the order the node holds
+    """Two items turning together at one node keep the order the node holds
     them in round the corner.  Serves drawing rules 1 and 3."""
 
     STRAIGHT_TOGETHER = "straight-together"
-    """Two lines leaving or reaching one node together straight on keep the
+    """Two items leaving or reaching one node together straight on keep the
     order the node holds them in.  Serves drawing rules 1 and 5."""
 
     TURN_INSIDE = "turn-inside"
-    """A run end turning toward a side strictly inside the other line's run
+    """A run end turning toward a side strictly inside the other item's run
     lies on that side.  Serves drawing rule 1."""
 
     TURN_ALONG_COUNTER = "turn-along-counter"
     """A run end turning toward a side level with an end of a counter-running
-    line's run, or inside it, lies on that side.  Serves drawing rules 1
+    item's run, or inside it, lies on that side.  Serves drawing rules 1
     and 7."""
 
     MEET_RUN_END = "meet-run-end"
-    """A run end meeting the other line's run end, which turns from the
+    """A run end meeting the other item's run end, which turns from the
     opposite side, lies on the side it turns to.  Serves drawing rule 1."""
 
 
@@ -67,15 +68,15 @@ class CorridorRule(Enum):
     votes.  Serves drawing rules 1 and 2."""
 
     TOGETHER_TIE = "together-tie"
-    """Where every earlier tier is level, the votes of lines turning or
+    """Where every earlier tier is level, the votes of items turning or
     running straight on together at one node decide: a crossing there would
     sit inside their shared corner.  Serves drawing rules 1 and 3."""
 
     TURN_OFF_TIE = "turn-off-tie"
     """Where every earlier tier is level, the turn-off votes of each run that
-    also joins inside the other line's run decide: it crosses that line once
+    also joins inside the other item's run decide: it crosses that item once
     at either turn, and lying on the side it leaves by keeps no lane empty
-    between the lines that go on.  Serves drawing rule 1."""
+    between the items that go on.  Serves drawing rule 1."""
 
     JOIN_TIE = "join-tie"
     """Where every earlier tier is level, the votes cast at join ends
