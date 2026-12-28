@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from lane_witnesses import fan_slots
 from rule_drawing import Drawn, crossing_pairs
 
 import nf_metro.layout.lane_plan as lp
@@ -42,7 +43,8 @@ class Witness:
     path: Path
     records: Callable[[Drawn], None] | None
     """Asserts the plan record names :attr:`member` where ``draws`` looks;
-    ``None`` for a member no entry names."""
+    ``None`` for a member no entry names, or whose entries no committed map
+    records."""
     draws: Callable[[Drawn], None]
     plant: Plant
     kill_by: str
@@ -126,7 +128,7 @@ def _swap(owner: Any, name: str, make: Callable[[Any], Any]) -> Plant:
     return lambda mp: mp.setattr(owner, name, make(getattr(owner, name)))
 
 
-def _gut(owner: Any, name: str, stand_in: Callable[..., Any]) -> Plant:
+def _gut(owner: Any, name: str, stand_in: Any) -> Plant:
     return lambda mp: mp.setattr(owner, name, stand_in)
 
 
@@ -285,15 +287,9 @@ def _no_fan_slots(init: Callable[..., None]) -> Callable[..., None]:
     plant=_swap(lp._Tracks, "__init__", _no_fan_slots),
 )
 def _a_carrier_slot_fixes_its_line(d: Drawn) -> None:
-    slots = {
-        slot.line_id: slot.slot
-        for plan in d.source.fan_plans
-        if plan.owns_geometry
-        for carrier in plan.offset_carriers
-        if carrier.station_id == "s1"
-        for slot in carrier.assignments
-    }
-    assert d.off("s1", "a") - d.off("s1", "c") == (slots["a"] - slots["c"]) * d.step
+    slots = fan_slots(d.source)
+    apart = slots["s1", "a"] - slots["s1", "c"]
+    assert d.off("s1", "a") - d.off("s1", "c") == apart * d.step
 
 
 def _fill_in_reverse_order(fill: Callable[..., Any]) -> Callable[..., Any]:
@@ -326,24 +322,26 @@ def _assert_crossings_are_recorded(d: Drawn, port: str) -> None:
     assert all(pairs & drawn for pairs in recorded), (drawn, recorded)
 
 
-def _crossing_witness(member: LaneRule, path: Path, port: str, plant: Plant) -> None:
-    _witness(member, path, records=_forces(member, port), plant=plant)(
+def _crossing_witness(
+    member: LaneRule, path: Path, port: str, plant: Plant, **kw: Any
+) -> None:
+    _witness(member, path, records=_forces(member, port), plant=plant, **kw)(
         lambda d: _assert_crossings_are_recorded(d, port)
     )
 
 
-_witness(
+_crossing_witness(
     LaneRule.SEAM_OPPOSED_CROSSING,
     REGRESSIONS / "approach_order_carry_sandwich.mmd",
-    records=_forces(LaneRule.SEAM_OPPOSED_CROSSING, "sec3__entry_left"),
-    plant=_gut(lp, "_opposed", lambda bundles: ()),
+    "sec3__entry_left",
+    _gut(lp, "_opposed", lambda bundles: ()),
     kill_by="guard",
     guard=(
         r"bundle '__junction_sec0__exit_top'->'sec3__entry_left'.*"
         r"line 'l0' on LEFT of line 'l1'"
     ),
     note="No break tried draws a different map that the guard admits.",
-)(lambda d: _assert_crossings_are_recorded(d, "sec3__entry_left"))
+)
 
 _crossing_witness(
     LaneRule.SEAM_PIN_CROSSING,
@@ -455,7 +453,7 @@ def _an_entry_takes_its_drop_lane(d: Drawn) -> None:
     assert d.off("sec4__entry_top", "l1") == d.off("sec3__exit_bottom", "l1")
 
 
-# ---- lane rules: section and run orders (statements only)
+# ---- lane rules: section and run orders
 
 
 @_witness(

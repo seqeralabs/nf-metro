@@ -8,9 +8,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from lane_witnesses import lateral
+
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import graph_offset_step
-from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan, lane_plan_of
 from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.routing.common import segments_properly_cross
@@ -35,10 +36,7 @@ class Drawn:
 
     def lateral(self, node: str, line: str) -> float:
         """*line*'s drawn coordinate across *node*'s section's lanes."""
-        station = self.graph.stations[node]
-        section = self.graph.sections[station.section_id]
-        base = station.y if lanes_run_along_y(section.direction) else station.x
-        return base + self.off(node, line)
+        return lateral(self.graph, node) + self.off(node, line)
 
     def order(self, node: str) -> list[str]:
         """*node*'s lines up its drawn offsets."""
@@ -57,9 +55,6 @@ class Drawn:
         lines = self.plan.port_orders.orders[port].lines
         assert lines is not None, port
         return lines
-
-    def route(self, source: str, target: str, line: str) -> list[Point]:
-        return self.routes[(source, target, line)]
 
     def connectors(self, port: str, line: str) -> Iterator[list[Point]]:
         """Every drawn polyline of *line* into *port* from its upstream exits,

@@ -10,7 +10,6 @@ import functools
 import re
 
 import pytest
-from lane_witnesses import member_docstrings
 from rule_drawing import draw
 from rule_witnesses import ROOT, UNWITNESSED, WITNESSES, Witness
 
@@ -26,7 +25,6 @@ STATEMENT_ONLY = frozenset(
     for name in re.findall(
         r"``([A-Z_]+)``", " ".join((lane_rules_module.__doc__ or "").split())
     )
-    if name in member_docstrings(ROOT / "src/nf_metro/layout/lane_rules.py", "LaneRule")
 )
 """The members the lane rules' module docstring says no entry names."""
 
