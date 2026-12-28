@@ -38,6 +38,16 @@ Plant = Callable[[pytest.MonkeyPatch], None]
 
 
 @dataclass(frozen=True)
+class Shown:
+    """A second map, for a part of the rule the witness's own map does not
+    show; only the unbroken planner draws it."""
+
+    path: Path
+    records: Callable[[Drawn], None]
+    draws: Callable[[Drawn], None]
+
+
+@dataclass(frozen=True)
 class Witness:
     member: Rule
     path: Path
@@ -50,6 +60,7 @@ class Witness:
     kill_by: str
     guard: str | None
     note: str
+    also: Shown | None
 
 
 @dataclass(frozen=True)
@@ -74,10 +85,11 @@ def _witness(
     kill_by: str = "drawn",
     guard: str | None = None,
     note: str = "",
+    also: Shown | None = None,
 ) -> Callable[[Callable[[Drawn], None]], Callable[[Drawn], None]]:
     def register(draws: Callable[[Drawn], None]) -> Callable[[Drawn], None]:
         WITNESSES.append(
-            Witness(member, path, records, draws, plant, kill_by, guard, note)
+            Witness(member, path, records, draws, plant, kill_by, guard, note, also)
         )
         return draws
 
@@ -85,6 +97,14 @@ def _witness(
 
 
 # ---- record assertions
+
+
+def _each(*checks: Callable[[Drawn], None]) -> Callable[[Drawn], None]:
+    def check(d: Drawn) -> None:
+        for one in checks:
+            one(d)
+
+    return check
 
 
 def _decides(member: LaneRule, node: str, line: str) -> Callable[[Drawn], None]:
@@ -301,16 +321,18 @@ def _fill_in_reverse_order(fill: Callable[..., Any]) -> Callable[..., Any]:
 
 @_witness(
     LaneRule.SEAM_FILL,
-    REPROS / "backward_right_entry_lane_handover.mmd",
-    records=_decides(LaneRule.SEAM_FILL, "merge", "descend"),
+    ROOT / "examples" / "variantprioritization.mmd",
+    records=_each(
+        _decides(LaneRule.SEAM_FILL, "run_cpsr__entry_left", "germline"),
+        _decides(LaneRule.SEAM_FILL, "run_pcgr__entry_left", "reference"),
+    ),
     plant=_swap(lp, "_fill_round_pins", _fill_in_reverse_order),
 )
 def _a_filled_line_takes_the_next_lane_on_its_side(d: Drawn) -> None:
-    side = d.lateral("descend_src__exit_left", "descend") - d.lateral(
-        "level_src__exit_left", "level"
-    )
-    step = d.step if side > 0 else -d.step
-    assert d.lateral("merge", "descend") - d.lateral("merge", "level") == step
+    before = d.off("run_cpsr__entry_left", "germline")
+    assert before == d.off("run_cpsr__entry_left", "reference") - d.step
+    after = d.off("run_pcgr__entry_left", "reference")
+    assert after == d.off("run_pcgr__entry_left", "somatic") + d.step
 
 
 def _assert_crossings_are_recorded(d: Drawn, port: str) -> None:
@@ -340,7 +362,10 @@ _crossing_witness(
         r"bundle '__junction_sec0__exit_top'->'sec3__entry_left'.*"
         r"line 'l0' on LEFT of line 'l1'"
     ),
-    note="No break tried draws a different map that the guard admits.",
+    note=(
+        "The crossing is drawn whatever the entry's order: the rule moves no "
+        "lane, and its record is what the bundle guard admits the crossing by."
+    ),
 )
 
 _crossing_witness(
@@ -510,7 +535,10 @@ def _born_lines_for_one_side_order_by_how_far_they_go(d: Drawn) -> None:
         r"bundle '__junction_z0__exit_right'->'z2__entry_left'.*"
         r"line 'c' on LEFT of line 'a'"
     ),
-    note="No break tried draws a different map that the guard admits.",
+    note=(
+        "The carrier fixes the landing slots, so tied lines leaving in another "
+        "order flip within their bundle, which the bundle guard refuses."
+    ),
 )
 def _tied_lines_leave_in_their_landing_slots(d: Drawn) -> None:
     exit_gap = d.off("z0__exit_right", "a") - d.off("z0__exit_right", "c")
@@ -672,12 +700,15 @@ def _mirror_fill_past(book: Any, key: Any, why: LaneWhy) -> LaneWhy:
 
 @_witness(
     LaneRule.FILL_PAST,
-    TOPOLOGIES / "tb_convergence_straight_drop.mmd",
-    records=_decides(LaneRule.FILL_PAST, "merge", "b"),
+    TOPOLOGIES / "source_vs_terminal_peel_lane.mmd",
+    records=_decides(LaneRule.FILL_PAST, "trim", "main"),
     plant=_rewrite_lanes(_mirror_fill_past),
 )
 def _a_free_line_lies_one_past_the_line_before(d: Drawn) -> None:
-    assert d.off("merge", "b") - d.off("merge", "a") == d.step
+    """``ref``, the line before, fills the run's floor, and an end pin then
+    moves it."""
+    floor = min(map(list(d.graph.lines).index, d.graph.station_lines("trim")))
+    assert d.off("trim", "main") == (floor + 1) * d.step
 
 
 @_witness(
@@ -699,11 +730,18 @@ def _run_floor_a_lane_up(book: Any, key: Any, why: LaneWhy) -> LaneWhy:
 @_witness(
     LaneRule.RUN_FLOOR,
     TOPOLOGIES / "tb_convergence_straight_drop.mmd",
-    records=_decides(LaneRule.RUN_FLOOR, "side", "b"),
+    records=_each(
+        _decides(LaneRule.RUN_FLOOR, "side", "b"),
+        _decides(LaneRule.RUN_FLOOR, "merge", "a"),
+    ),
     plant=_rewrite_lanes(_run_floor_a_lane_up),
 )
-def _a_lone_run_sits_on_its_section_slot(d: Drawn) -> None:
-    assert d.off("side", "b") == list(d.graph.lines).index("b") * d.step
+def _a_run_takes_its_lowest_section_slot(d: Drawn) -> None:
+    slot = list(d.graph.lines).index
+    assert d.off("side", "b") == slot("b") * d.step
+    assert (
+        d.off("merge", "a") == min(map(slot, d.graph.station_lines("merge"))) * d.step
+    )
 
 
 @_witness(
@@ -762,14 +800,18 @@ def _a_stopping_line_leaves_a_lane_beside_a_passing_one(d: Drawn) -> None:
 @_witness(
     LaneRule.END_PIN,
     TOPOLOGIES / "source_vs_terminal_peel_lane.mmd",
-    records=_decides(LaneRule.END_PIN, "genome", "ref"),
+    records=_each(
+        _decides(LaneRule.END_PIN, "genome", "ref"),
+        _decides(LaneRule.END_PIN, "trim", "ref"),
+    ),
     plant=_gut(
         lp._Tracks, "_end_pinned_lanes", lambda self, run, lanes, fixed: lp._Book()
     ),
 )
 def _an_end_pinned_line_lies_one_past_its_end(d: Drawn) -> None:
     assert d.source.sections["analysis"].lane_ends["ref"] < 0
-    assert d.off("genome", "ref") == d.off("trim", "main") - d.step
+    assert d.off("genome", "ref") == 0
+    assert d.off("trim", "ref") == d.off("trim", "main") - d.step
 
 
 @_witness(
@@ -792,11 +834,20 @@ def _born_beside_nothing(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(lp._Tracks, "_arrival_mates", lambda self, joins, side, fixed: (0, ()))
 
 
+def _the_born_line_takes_the_first_lane_past(d: Drawn) -> None:
+    assert d.off("humann3", "multiqc") == d.off("humann3", "humann3") - d.step
+
+
 @_witness(
     LaneRule.SEAMED_SIDE,
     TOPOLOGIES / "born_line_turns_off_first_perp_entry.mmd",
     records=_decides(LaneRule.SEAMED_SIDE, "m2", "l0"),
     plant=_born_beside_nothing,
+    also=Shown(
+        TOPOLOGIES / "funcprofiler_upstream.mmd",
+        _decides(LaneRule.SEAMED_SIDE, "humann3", "multiqc"),
+        _the_born_line_takes_the_first_lane_past,
+    ),
 )
 def _a_born_line_lies_beside_on_the_side_it_heads_for(d: Drawn) -> None:
     assert d.off("m2", "l0") == min(d.off("m2", "l1"), d.off("m2", "l2")) - d.step
@@ -950,7 +1001,10 @@ def _the_later_joiner_nests_inside(d: Drawn) -> None:
         r"bundle '__junction_sec0__exit_right'->'sec2__entry_left'.*"
         r"line 'l0' on RIGHT of line 'l3'"
     ),
-    note="No break tried draws a different map that the guard admits.",
+    note=(
+        "An entry order against its feeding bundle's flips that bundle at the "
+        "seam, which the bundle guard refuses."
+    ),
 )
 def _an_entry_keeps_its_feeding_bundle_order(d: Drawn) -> None:
     assert (d.off("sec2__entry_left", "l0") < d.off("sec2__entry_left", "l3")) == (
@@ -1031,9 +1085,9 @@ UNWITNESSED: list[Unwitnessed] = [
     ),
     Unwitnessed(
         LaneRule.PERPENDICULAR_OWN,
-        "FAIL_CLOSED",
-        "The fallback for a perpendicular entry whose order is undecided and "
-        "which no one column sets.",
+        "NO_WITNESS_YET",
+        "No committed map records it: it draws a perpendicular port that no one "
+        "column sets and whose order is undecided.",
         "7go-4",
     ),
     Unwitnessed(

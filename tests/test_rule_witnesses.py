@@ -35,6 +35,10 @@ def test_rule(witness: Witness, monkeypatch: pytest.MonkeyPatch) -> None:
     if witness.records is not None:
         witness.records(unbroken)
     witness.draws(unbroken)
+    if witness.also is not None:
+        second = _unbroken(witness.also.path)
+        witness.also.records(second)
+        witness.also.draws(second)
     with monkeypatch.context() as planted:
         witness.plant(planted)
         if witness.kill_by == "guard":
@@ -78,8 +82,10 @@ def test_every_witness_is_a_committed_map_read_as_its_rule_says() -> None:
     """A rule some entry names is shown with its record; a direction or guard
     kill says why it is not a drawn one."""
     for witness in WITNESSES:
-        assert witness.path.relative_to(ROOT).parts[0] in {"examples", "tests"}
-        assert witness.path.is_file(), witness.path
+        also = [witness.also.path] if witness.also is not None else []
+        for path in (witness.path, *also):
+            assert path.relative_to(ROOT).parts[0] in {"examples", "tests"}
+            assert path.is_file(), path
         assert witness.kill_by in {"drawn", "guard", "direction"}
         assert (witness.guard is not None) == (witness.kill_by == "guard")
         assert witness.note or witness.kill_by == "drawn"
