@@ -1670,7 +1670,7 @@ class _Rule:
                 beside,
                 lambda ia, ib: rigid.low(lane[ia], lane[ib]),
                 [found for s in strips for found in leaving[s]],
-                chain_why=lambda ia, ib: chain_why[chain_of[(ia, ib)]],
+                chain_behind=lambda ia, ib: chain_why[chain_of[(ia, ib)]],
             )
             for strip in strips:
                 low[strip] = low_travel
@@ -1686,7 +1686,7 @@ class _Rule:
         forced_low: Callable[[Item, Item], bool | None],
         turned_low: Sequence[tuple[Direction, EdgeKey]] = (),
         *,
-        chain_why: Callable[[Item, Item], CorridorWhy],
+        chain_behind: Callable[[Item, Item], CorridorWhy],
     ) -> tuple[Direction, CorridorWhy]:
         """The travel lying low on every strip of one set of strips a
         straight run threads, and the rule that decided it
@@ -1695,7 +1695,7 @@ class _Rule:
         side along a straight.  Lanes that cannot stand side by side say
         nothing of the side either travel takes.  *turned_low* holds each
         turned-back connection with the travel of the leg it leaves on;
-        *chain_why* names the chain that decided each weighed relation."""
+        *chain_behind* names the chain that decided each weighed relation."""
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         score = 0.0
@@ -1740,11 +1740,11 @@ class _Rule:
                 key=lambda pair: (self.cycle_key(pair[0]), self.cycle_key(pair[1])),
             ):
                 side = by if toward_first[(ia, ib)] == (low is first) else beaten
-                side.setdefault(chain_why(ia, ib))
+                side.setdefault(chain_behind(ia, ib))
             return low, CorridorWhy(
                 CorridorRule.LOW_WEIGHED,
                 tuple(sorted(weighed)),
-                over=cancelled + tuple(w.rule for w in beaten),
+                over=cancelled + tuple(chain.rule for chain in beaten),
                 by=tuple(by),
             )
         lead = min((it for key in keys for it in orders[key]), key=self.item_key)

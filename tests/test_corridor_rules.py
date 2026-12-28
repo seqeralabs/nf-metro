@@ -309,7 +309,7 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         forced_low: Any,
         turned: Any = (),
         *,
-        chain_why: Any,
+        chain_behind: Any,
     ) -> Any:
         low, why = real(
             self,
@@ -319,7 +319,7 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
             beside,
             forced_low,
             turned,
-            chain_why=chain_why,
+            chain_behind=chain_behind,
         )
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
@@ -355,7 +355,7 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
                     and forced_low(ia, ib) is None
                 ):
                     lower = ia if (1 if w > 0 else -1) * travel_right(ia[0]) < 0 else ib
-                    said[lower[0].travel is low].add(chain_why(ia, ib))
+                    said[lower[0].travel is low].add(chain_behind(ia, ib))
             cancelled = any(
                 forced_low(ia, ib) is not None
                 for pair in pairs
