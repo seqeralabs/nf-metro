@@ -14,6 +14,7 @@ import math
 import re
 from collections import defaultdict
 from collections.abc import Iterator
+from collections.abc import Set as AbstractSet
 from itertools import pairwise, product
 from pathlib import Path
 from typing import Any
@@ -45,12 +46,14 @@ from nf_metro.layout.corridor_order import (
     corridor_seats,
     edge_name,
     key_name,
+    merge_why,
     orders_of,
     travel_right,
 )
 from nf_metro.layout.corridor_rules import CorridorRule as R
 from nf_metro.layout.corridor_rules import CorridorWhy, VoteKind
 from nf_metro.layout.geometry import cotravelling_lane_clearance
+from nf_metro.layout.port_order_plan import STALL, merge_relations
 from nf_metro.layout.routing.common import Direction
 
 SRC = Path(order_module.__file__).parent
@@ -75,8 +78,10 @@ ORDER = {
     R.CYCLE,
     R.LINE_ORDER,
     R.VISIT,
+    R.LANE_SET_TIE,
 }
 CHANNEL = ORDER | {R.ROOT_TIE}
+FORCED = {R.APART, R.TURNED, R.REST}
 LOW = {R.LOW_WEIGHED, R.LOW_FORCED, R.LOW_LEAD}
 CROSSING = {R.UNMET_VOTE, R.LINK_FLIP, R.LANES_PART, R.CYCLE}
 STATEMENT_ONLY = {R.ITEMS, R.CHAINS, R.LANE_JOIN, R.BLOCK_JOIN, R.JOINED_BUNDLE}
@@ -140,10 +145,27 @@ def _votes_for(why: CorridorWhy) -> int:
     return sum(1 if v.agrees else -1 for v in why.votes)
 
 
+def _first_read_low(why: CorridorWhy) -> bool:
+    """Whether the first stretch or gap an APART or REST why reads lies below
+    the second."""
+    if why.rule is R.APART:
+        first, second = (
+            [float(v) for v in read.strip("[]").split(", ")] for read in why.read
+        )
+        return first < second
+    first_gap, second_gap = (int(read.split()[1]) for read in why.read)
+    return first_gap < second_gap
+
+
 def _item_faults(
-    x: CorridorItem, y: CorridorItem, why: CorridorWhy, priority: dict[str, int]
+    x: CorridorItem,
+    y: CorridorItem,
+    why: CorridorWhy,
+    priority: dict[str, int],
+    rightward: bool,
 ) -> Iterator[str]:
-    """What *why*, the rule putting *y* after *x* in one key, gets wrong."""
+    """What *why*, the rule putting *y* after *x* in one key, gets wrong;
+    *rightward* where that key's travel-right is up the strip."""
     rule = why.rule
     if rule not in ORDER:
         yield f"{rule} is no order rule"
@@ -162,9 +184,15 @@ def _item_faults(
     ):
         yield "line order against declaration order"
     if rule is R.VISIT and (
-        x.line != y.line or _visit(why.read[0]) > _visit(why.read[1])
+        x.line != y.line or _visit(why.read[0]) >= _visit(why.read[1])
     ):
         yield f"visit order reads {why.read}"
+    if rule is R.LANE_SET_TIE and (
+        x.line != y.line or _visit(why.read[0]) != _visit(why.read[1])
+    ):
+        yield f"set tie reads {why.read}"
+    if rule in (R.APART, R.REST) and _first_read_low(why) != rightward:
+        yield f"{rule} reads {why.read} out of the entry's order"
     if rule is R.WEIGHED and not why.votes:
         yield "weighed by no votes"
     if rule is R.HELD and (
@@ -208,7 +236,8 @@ def _order_faults(record: CorridorRecord, priority: dict[str, int]) -> Iterator[
     for key, items in orders.orders.items():
         for x, y in zip(items, items[1:], strict=False):
             assert y.why is not None
-            for fault in _item_faults(x, y, y.why, priority):
+            rightward = travel_right(key) > 0
+            for fault in _item_faults(x, y, y.why, priority, rightward):
                 yield f"{key_name(key)} {x.line} < {y.line}: {fault}"
     yield from _low_faults(orders, priority)
     yield from _crossing_faults(record)
@@ -307,6 +336,127 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         mp.setattr(_Rule, "_low_travel", spy)
         orders_of(inputs)
     assert [found for found in seen if found[0] is not found[1]] == []
+
+
+@corpus_check(CURATED)
+def test_a_forced_order_names_what_forced_it(path: Path) -> None:
+    """An item follows another by APART, TURNED or REST exactly where their
+    lanes are forced, and by the rule that forced them."""
+    _record(path)
+    inputs = CORRIDOR_REDECISIONS[path].order_inputs
+    assert inputs is not None
+    real = order_module._item_whys
+    faults: list[str] = []
+
+    def spy(
+        orders: Any,
+        lane: Any,
+        lowest: Any,
+        succ: Any,
+        released: Any,
+        place: Any,
+        stalled: Any,
+        chains: Any,
+        forced: Any,
+    ) -> Any:
+        whys = real(
+            orders, lane, lowest, succ, released, place, stalled, chains, forced
+        )
+        for key, items in orders.items():
+            for x, y in pairwise(items):
+                if lane[x] == lane[y]:
+                    continue
+                held, why = forced.get((lane[x], lane[y])), whys[y]
+                named = why.rule if why.rule in FORCED else None
+                if named is not (None if held is None else held.rule):
+                    faults.append(f"{key_name(key)} {x[1]} < {y[1]}: {why.rule}")
+        return whys
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(order_module, "_item_whys", spy)
+        orders_of(inputs)
+    assert faults == []
+
+
+def _direct(x: int, y: int) -> CorridorWhy:
+    return CorridorWhy(R.MAJORITY, (f"{x} before {y}",))
+
+
+_KEYED = CorridorWhy(R.LINE_ORDER, ("keyed",))
+
+
+@pytest.mark.parametrize(
+    ("succ", "pair", "expected"),
+    [
+        pytest.param({0: {1}, 1: set()}, (0, 1), _direct(0, 1), id="edge"),
+        pytest.param(
+            {0: {1}, 1: {2}, 2: {1}}, (0, 1), _direct(0, 1), id="edge-to-stall-pick"
+        ),
+        pytest.param(
+            {0: {1}, 1: {2}, 2: set()},
+            (0, 2),
+            CorridorWhy(R.HELD, ("2", "1")),
+            id="held-through-a-path",
+        ),
+        pytest.param(
+            {0: set(), 1: set(), 2: {1}},
+            (0, 1),
+            CorridorWhy(R.HELD, ("1", "2")),
+            id="held-by-a-later-lane",
+        ),
+        pytest.param(
+            {0: {2}, 1: set(), 2: set()}, (1, 2), _KEYED, id="freed-by-an-earlier-lane"
+        ),
+        pytest.param(
+            {0: set(), 1: {2}, 2: {1}},
+            (0, 1),
+            CorridorWhy(R.CYCLE, ("1", "2")),
+            id="later-is-a-stall-pick",
+        ),
+        pytest.param(
+            {0: {1}, 1: {2}, 2: {0}},
+            (0, 2),
+            CorridorWhy(R.CYCLE, ("0", "1", "2"), over=(R.MAJORITY,)),
+            id="stall-pick-over-an-edge",
+        ),
+        pytest.param(
+            {0: {1}, 1: {2}, 2: {3}, 3: {0}},
+            (0, 2),
+            CorridorWhy(R.CYCLE, ("0", "1", "2", "3")),
+            id="stall-pick-over-a-path",
+        ),
+        pytest.param({0: set(), 1: set()}, (0, 1), _KEYED, id="both-free"),
+    ],
+)
+def test_a_merge_names_why_one_item_went_before_another(
+    succ: dict[int, set[int]], pair: tuple[int, int], expected: CorridorWhy
+) -> None:
+    """*succ* holds the items each item goes before; free items go lowest
+    number first."""
+    released: dict[int, Any] = {}
+    stalled: dict[int, tuple[str, ...]] = {}
+    left_at: list[tuple[str, ...]] = []
+
+    def stuck(left: AbstractSet[int]) -> None:
+        left_at.append(tuple(sorted(map(str, left))))
+
+    def release(item: int, by: object) -> None:
+        released[item] = by
+        if by is STALL:
+            stalled[item] = left_at[-1]
+
+    ordered = merge_relations(
+        range(len(succ)),
+        succ,
+        lambda item: item,
+        on_cycle=stuck,
+        on_release=release,
+    )
+    place = {item: n for n, item in enumerate(ordered)}
+    x, y = pair
+    assert place[x] < place[y]
+    why = merge_why(x, y, succ, released, place, stalled, _direct, _KEYED, str)
+    assert why == expected
 
 
 _KEY = CorridorKey("x", ("a",), ("b",), Direction.D)
@@ -420,6 +570,8 @@ def _order_why_faults(group: SeatGroup, orders: CorridorOrders) -> Iterator[str]
             yield f"blocks ordered by {why.rule}"
         if (why.rule is R.CHANNEL_ORDER) and not (same and why.by):
             yield f"channel order of counter blocks or with no lanes: {why}"
+        if why.rule in (R.APART, R.REST) and not _first_read_low(why):
+            yield f"{why.rule} reads {why.read}, the higher block first"
         if why.rule is R.SPAN_MIDDLE and (why.read or why.by):
             yield f"span middle reading {why}"
         if why.rule is R.LOW_TRAVEL:

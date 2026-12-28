@@ -698,6 +698,21 @@ def test_explain_names_why_a_lane_follows_the_lane_before_it(path: Path, rule: s
             assert d["why"]["votes"]
 
 
+def test_explain_names_a_tie_of_equal_lowest_visits_as_no_ruling():
+    """Two lanes of one line whose lowest visits are equal go by the order of
+    a set of lane ids, not by visit order."""
+    rows = [
+        d
+        for d in build_explain(_parsed(EXAMPLES_DIR / "genomeassembly.mmd"))[
+            "decisions"
+        ]
+        if d["aspect"] in CORRIDOR_ASPECTS
+        and d["why"]["read"] == ["assemblies visit 0"] * 2
+    ]
+    assert rows
+    assert {d["rule"] for d in rows} == {"lane-set-tie"}
+
+
 def test_explain_tells_a_record_with_no_corridors_from_none():
     """A map with a rail panel whose corridor record holds no corridors
     reports that apart from a layout with no record."""

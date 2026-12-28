@@ -434,7 +434,7 @@ Explain _why_ nf-metro made each layout decision.
 It names the rule that fired for each inferred choice, covering section direction, port sides, and fold and row layout.
 It does the same for each synthetic element the engine inserted, such as fan-out junctions and bypass-V stations.
 It then lists the lane plan's decisions: every lane, perpendicular port offset, forced crossing and port order, each with the rule that decided it and the stations, ports or lines that rule read.
-After them come the corridor record's decisions, for the runs between sections: the order of the lines in each corridor, the side each two-way strip's low lanes travel, each crossing in a corridor, and each lane index, block side, block order and spacing of the seats, each with the rule that decided it, what that rule read and the reasons it rests on.
+After them come the corridor record's decisions, for the runs between sections: the order of the lines in each corridor, which travel lies on each two-way strip's low side, each crossing in a corridor, and each lane index, block side, block order and spacing of the seats, each with the rule that decided it, what that rule read and the reasons it rests on.
 Which lanes form one block is not recorded, so a block row names its lines without a reason for that grouping.
 A layout whose record holds no corridors says so, apart from one with no record at all.
 These come from the map's layout with no render options, the one `nf-metro render` draws when given none.

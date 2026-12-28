@@ -158,6 +158,7 @@ MUTANTS: dict[str, Mutant] = {
     "Toff": without_tier(2),
     "T2": without_tier(3),
     "T3": without_tier(4),
+    "Tplaced": without_tier(5),
     "T4": _reversed_priority(),
     "chain-carry": _unlinked(),
     "block-side": _other_block_low(),

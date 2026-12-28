@@ -1581,9 +1581,10 @@ class _Rule:
                 if held_low is None:
                     continue
                 low_a, why = held_low
-                before, after = (
-                    (ia, ib) if low_a == (travel_right(ia[0]) > 0) else (ib, ia)
-                )
+                before, after = ia, ib
+                if low_a != (travel_right(ia[0]) > 0):
+                    before, after = ib, ia
+                    why = replace(why, read=why.read[::-1])
                 weight[(lane[before], lane[after])] = math.inf
                 weight[(lane[after], lane[before])] = 0.0
                 forced[(lane[before], lane[after])] = why
@@ -1774,7 +1775,12 @@ def _item_whys(
         return f"{it[1]} visit {it[2]}"
 
     def visits(x: Item, y: Item) -> CorridorWhy:
-        rule = CorridorRule.VISIT if x[1] == y[1] else CorridorRule.LINE_ORDER
+        if x[1] != y[1]:
+            rule = CorridorRule.LINE_ORDER
+        elif x[2] != y[2]:
+            rule = CorridorRule.VISIT
+        else:
+            rule = CorridorRule.LANE_SET_TIE
         return CorridorWhy(rule, (visit_name(x), visit_name(y)))
 
     whys: dict[Item, CorridorWhy | None] = {}
@@ -4599,10 +4605,9 @@ class _Seating:
         both its margins kept inside its walls and port cuts; ``None``
         where it is pinned or a side of that room is open.
 
-        Of two blocks that owe each other one spacing whichever lies low,
-        the one whose room has the lower middle lying low leaves them the
-        more room: where either order has a layout for the two, that one
-        has."""
+        Ordering two blocks by these middles, :attr:`~CorridorRule.ROOM`,
+        leaves them the most room: where either order has a layout for the
+        two, that one has."""
         limits = group_limits(
             SeatGroup((block,), ()),
             self.inputs.boxes,
@@ -4800,7 +4805,7 @@ def corridor_seats(
     one target with stretches that meet; a channel's lanes merge its keys'
     orders; a block holds lanes at *pitch* and never one line twice; blocks
     of a strip lie B apart, further where one line's two strokes need it
-    (:meth:`_Seating.gap`), centred where a block runs through and at
+    (:meth:`_Seating.gap_why`), centred where a block runs through and at
     *clearance* from the boxes its loops round."""
     return _Seating(inputs, orders, pitch, radius).build(clearance)
 

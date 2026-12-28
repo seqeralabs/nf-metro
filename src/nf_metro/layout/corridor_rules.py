@@ -101,7 +101,8 @@ class CorridorRule(Enum):
     APART = "apart"
     """Two lanes, or two same-travel blocks, whose usable stretches lie apart
     take the order those stretches stand in, whatever the votes.  Serves
-    drawing rules 4 and 6.  Reads: each one's stretch."""
+    drawing rules 4 and 6.  Reads: each one's stretch, that of the one the
+    entry puts first or low leading."""
 
     TURNED = "turned"
     """Two runs with a turn between them, of one connection or of arms that
@@ -114,7 +115,8 @@ class CorridorRule(Enum):
     REST = "rest"
     """Two lanes, or two counter-travel blocks, standing in different gaps of
     one strip and not resting against one flank lie in the order of their
-    gaps.  Serves drawing rule 10.  Reads: each one's gap and flank."""
+    gaps.  Serves drawing rule 10.  Reads: each one's gap and flank, those of
+    the one the entry puts first or low leading."""
 
     HELD = "held"
     """Nothing relates the two directly, but the later one waited on one the
@@ -135,9 +137,13 @@ class CorridorRule(Enum):
     VISIT = "visit"
     """Two items of one line nothing relates lie in visit order: within one
     lane by their own visits, across two lanes by each lane's lowest visit
-    across the channel.  Lanes whose lowest visits are equal keep the
-    iteration order of the set of their lane ids, which no ruling sets.
-    Serves drawing rule 6.  Reads: the visits compared."""
+    across the channel.  Serves drawing rule 6.  Reads: the visits
+    compared."""
+
+    LANE_SET_TIE = "lane-set-tie"
+    """Two lanes of one line whose lowest visits are equal, and that nothing
+    relates, keep the iteration order of the set of their lane ids.  No ruling
+    sets the order that gives.  Reads: the visits compared."""
 
     ROOT_TIE = "root-tie"
     """Two lanes of one line in a channel that no key order relates lie in

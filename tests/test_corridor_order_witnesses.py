@@ -26,6 +26,7 @@ import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS
 from corridor_order_mutants import MUTANTS
 from test_corridor_order import ROOT, record_rows, record_seats
+from test_corridor_rules import LADDER
 from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
 
 import nf_metro.layout.corridor_order as order_module
@@ -490,19 +491,47 @@ def _vote(k: int, rel: int, join: bool, rank: int, leg: int = 0) -> Vote:
 
 
 @pytest.mark.parametrize(
-    ("votes", "decision", "mutant"),
+    ("votes", "decision", "rule", "mutant"),
     [
-        pytest.param([_vote(0, 1, False, 0, 1)] * 2 + [_vote(0, -1, True, 0)], 1, "T1"),
-        pytest.param([_vote(0, 1, False, 0), _vote(0, -1, True, 1)], 1, "Toff"),
-        pytest.param([_vote(0, 1, False, 0, 1), _vote(0, -1, True, 1)], -1, "T2"),
-        pytest.param([_vote(0, 1, False, 1), _vote(0, -1, False, 0)], -1, "T3"),
+        pytest.param(
+            [_vote(0, 1, False, 0, 1)] * 2 + [_vote(0, -1, True, 0)],
+            1,
+            CorridorRule.MAJORITY,
+            "T1",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0), _vote(0, -1, True, 1)],
+            1,
+            CorridorRule.TURN_OFF_TIE,
+            "Toff",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0, 1), _vote(0, -1, True, 1)],
+            -1,
+            CorridorRule.JOIN_TIE,
+            "T2",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 1), _vote(0, -1, False, 0)],
+            -1,
+            CorridorRule.FIRST_SECTION_TIE,
+            "T3",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0), _vote(0, -1, False, 0)._replace(placed=True)],
+            -1,
+            CorridorRule.PLACED_TIE,
+            "Tplaced",
+        ),
     ],
 )
 def test_a_tier_decides_a_tie_of_the_tiers_before_it(
-    votes: list[Any], decision: int, mutant: str
+    votes: list[Any], decision: int, rule: CorridorRule, mutant: str
 ) -> None:
     keyed = {i: vote for i, vote in enumerate(votes)}
-    assert _Rule.decide([0], keyed)[0] == {0: decision}
+    decided, _margin, why = _Rule.decide([0], keyed)
+    assert decided == {0: decision}
+    assert (why[0].rule, why[0].over) == (rule, LADDER[: LADDER.index(rule)])
     with MUTANTS[mutant]():
         assert _Rule.decide([0], keyed)[0] != {0: decision}
 
