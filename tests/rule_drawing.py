@@ -15,6 +15,7 @@ from lane_witnesses import lateral
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.corridor_order import CorridorRecord, strip_name
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan, lane_plan_of
 from nf_metro.layout.lane_rules import LaneRule, LaneWhy
 from nf_metro.layout.routing.common import segments_properly_cross
@@ -37,9 +38,9 @@ class Drawn:
 
     @property
     def record(self) -> CorridorRecord:
-        plan = self.source._corridor_plan
-        assert plan is not None and plan.record is not None
-        return plan.record
+        record = corridor_record_of(self.source)
+        assert record is not None
+        return record
 
     @cached_property
     def corridor_legs(self) -> list[Entry]:

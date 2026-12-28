@@ -31,6 +31,7 @@ from rule_witnesses import (
     Shown,
     Unwitnessed,
     Witness,
+    _each,
     _gut,
     _swap,
 )
@@ -40,6 +41,7 @@ import nf_metro.layout.corridor_order as co
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     EDGE_TO_BUNDLE_CLEARANCE,
+    SAME_COORD_TOLERANCE,
 )
 from nf_metro.layout.corridor_rules import CorridorRule, CorridorWhy, VoteKind
 from nf_metro.layout.pass_metrics import bypass_clearance, graph_layout_context
@@ -82,14 +84,6 @@ def _row(
 
 def _says(name: str, *values: str) -> Says:
     return Says(((name, values),))
-
-
-def _all(*claims: Claim) -> Claim:
-    def check(d: Drawn) -> None:
-        for claim in claims:
-            claim(d)
-
-    return check
 
 
 # ---- what a map draws
@@ -240,14 +234,14 @@ def _minority_wins(select: Any, votes: list[Any]) -> list[Any]:
     return [v._replace(relation=-v.relation) for v in counted]
 
 
-def _rigid_reversed(member: CorridorRule) -> Plant:
+def _answer_reversed(owner: Any, method: str, member: CorridorRule) -> Plant:
     def around(real: Any, self: Any, a: Any, b: Any) -> Any:
         found = real(self, a, b)
         if found is not None and found[1].rule is member:
             return not found[0], found[1]
         return found
 
-    return _wrap(co.Rigid, "low_why", around)
+    return _wrap(owner, method, around)
 
 
 def _never_apart() -> Plant:
@@ -307,8 +301,8 @@ def _first_chain_only() -> Plant:
 
 
 def _merge_says(member: CorridorRule, instead: Callable[[Any, Any], Any]) -> Plant:
-    """A merge that would name *member* gives *instead* of that why and the
-    merge key's."""
+    """Where ``merge_why`` names *member*, it returns ``instead(why, keyed)``,
+    *keyed* being the why of the merge key's order."""
 
     def around(real: Any, *args: Any) -> Any:
         found = real(*args)
@@ -359,13 +353,19 @@ def _no_crossings(member: CorridorRule) -> Plant:
     return _wrap(co, "decide_orders", around)
 
 
+def _backwards(inputs: Any) -> Any:
+    """*inputs* with every line's declared priority negated."""
+    return replace(
+        inputs, priority={line: -rank for line, rank in inputs.priority.items()}
+    )
+
+
 def _priority_reversed(owner: Any, name: str) -> Plant:
     """``owner.name`` reads every line's declared priority backwards."""
 
     def around(real: Any, self: Any, *args: Any) -> Any:
         inputs = self.inputs
-        backwards = {line: -rank for line, rank in inputs.priority.items()}
-        self.inputs = replace(inputs, priority=backwards)
+        self.inputs = _backwards(inputs)
         try:
             return real(self, *args)
         finally:
@@ -376,9 +376,7 @@ def _priority_reversed(owner: Any, name: str) -> Plant:
 
 def _inputs_priority_reversed() -> Plant:
     def around(real: Any, *args: Any, **kwargs: Any) -> Any:
-        inputs = real(*args, **kwargs)
-        backwards = {line: -rank for line, rank in inputs.priority.items()}
-        return replace(inputs, priority=backwards)
+        return _backwards(real(*args, **kwargs))
 
     return _wrap(co, "order_inputs", around)
 
@@ -433,16 +431,6 @@ def _seat_order_reversed(member: CorridorRule) -> Plant:
     return _wrap(co._Seating, "groups", around)
 
 
-def _node_reversed(member: CorridorRule) -> Plant:
-    def around(real: Any, self: Any, a: Any, b: Any) -> Any:
-        found = real(self, a, b)
-        if found is not None and found[1].rule is member:
-            return not found[0], found[1]
-        return found
-
-    return _wrap(co._Seating, "low_at_one_node", around)
-
-
 def _without_own_hug() -> Plant:
     def around(real: Any, self: Any, block: Any, members: Any) -> Any:
         with pytest.MonkeyPatch.context() as inner:
@@ -461,7 +449,8 @@ def _rooms_reversed() -> Plant:
 
 
 def _sits(member: CorridorRule, side: Callable[[int], int]) -> Plant:
-    """A block *member* seats lies against *side* of the side it was given."""
+    """A block that *member* seats takes ``side(found)`` in place of the side
+    ``block_seat`` finds."""
 
     def around(real: Any, block: Any, stretch: Any) -> Any:
         found, why = real(block, stretch)
@@ -475,8 +464,8 @@ def _lane_moved(
     moves: Callable[[Any, Any], bool],
     to: Callable[[Any, Any], int],
 ) -> Plant:
-    """A lane *member* indexes that *moves* accepts, given its block's lanes
-    before it, takes the index *to* gives it among its block's lanes."""
+    """Each lane indexed by *member* for which ``moves(lane, earlier_lanes)``
+    holds takes the index ``to(lane, block_lanes)``."""
 
     def around(real: Any, self: Any, ordered: Any, members_of: Any) -> Any:
         for key, block, span in real(self, ordered, members_of):
@@ -579,6 +568,15 @@ def _leg_turner() -> Plant:
 
 # ---- order tiers
 
+_SRC_CONT_INSIDE = _says(
+    "item x:src|cont:D green<red",
+    "MAJORITY votes(TURN_INSIDE+ J:src__exit_right>far__entry_top(green) 2 end)",
+)
+_SRC_CONT_LEFT = _travel_left(
+    "x:src|cont:D J:src__exit_right>far__entry_top(green)",
+    "x:src|cont:D J:src__exit_right>mid__entry_left(red)",
+)
+
 _row(
     CorridorRule.MAJORITY,
     REGRESSIONS / "approach_order_interleaved_feeders.mmd",
@@ -596,15 +594,8 @@ _row(
     also=(
         Shown(
             TOPOLOGIES / "same_line_fan_distinct_descent.mmd",
-            records=_says(
-                "item x:src|cont:D green<red",
-                "MAJORITY votes(TURN_INSIDE+ J:src__exit_right>far__entry_top(green) "
-                "2 end)",
-            ),
-            draws=_travel_left(
-                "x:src|cont:D J:src__exit_right>far__entry_top(green)",
-                "x:src|cont:D J:src__exit_right>mid__entry_left(red)",
-            ),
+            records=_SRC_CONT_INSIDE,
+            draws=_SRC_CONT_LEFT,
             plant=_tier(CorridorRule.MAJORITY, lambda select, votes: list(votes)),
         ),
     ),
@@ -698,7 +689,7 @@ _row(
     CorridorRule.PLACED_TIE,
     TOPOLOGIES / "disjoint_sameline_trunks.mmd",
     records=_SEC_C_D_WEIGHED,
-    draws=_all(*_SEC_C_D_BELOW),
+    draws=_each(*_SEC_C_D_BELOW),
     plant=_reversed_tier(CorridorRule.PLACED_TIE),
 )
 
@@ -719,6 +710,15 @@ _row(
     "order it names is the one its first chain states.",
 )
 
+_FEEDER_MARGIN_FORCED = _says(
+    "low x:feeder_l2|margin",
+    "U LOW_FORCED read(l1 beside l2 for, l1 beside l1 for, l1 beside l3 for)",
+)
+_FEEDER_MARGIN_BELOW = _below(
+    "x:feeder_l2|margin:U J:feeder_l2__exit_right>report__entry_left(l1)",
+    "x:feeder_l2|margin:D J:align__exit_right>feeder_l1__entry_right(l1)",
+)
+
 _row(
     CorridorRule.APART,
     FIXTURE_TOPOLOGIES / "convergence_shared_terminal_exit_turn.mmd",
@@ -729,15 +729,8 @@ _row(
     also=(
         Shown(
             FIXTURES / "target_entry_runway_bypass.mmd",
-            records=_says(
-                "low x:feeder_l2|margin",
-                "U LOW_FORCED read(l1 beside l2 for, l1 beside l1 for, "
-                "l1 beside l3 for)",
-            ),
-            draws=_below(
-                "x:feeder_l2|margin:U J:feeder_l2__exit_right>report__entry_left(l1)",
-                "x:feeder_l2|margin:D J:align__exit_right>feeder_l1__entry_right(l1)",
-            ),
+            records=_FEEDER_MARGIN_FORCED,
+            draws=_FEEDER_MARGIN_BELOW,
             plant=_never_apart(),
         ),
     ),
@@ -751,7 +744,7 @@ _row(
         "x:margin|middle:D J:source__exit_right>middle__entry_left(a)",
         "x:margin|middle:D J:source__exit_right>target__entry_left(a)",
     ),
-    plant=_rigid_reversed(CorridorRule.TURNED),
+    plant=_answer_reversed(co.Rigid, "low_why", CorridorRule.TURNED),
 )
 
 _row(
@@ -767,7 +760,7 @@ _row(
         "x:upstream|lower_target:D "
         "J:upstream__exit_right>upstream_branch__entry_left(second)",
     ),
-    plant=_rigid_reversed(CorridorRule.REST),
+    plant=_answer_reversed(co.Rigid, "low_why", CorridorRule.REST),
     also=(
         Shown(
             TOPOLOGIES / "rest_blocks_opposite_flanks.mmd",
@@ -886,7 +879,7 @@ _row(
     CorridorRule.LOW_WEIGHED,
     TOPOLOGIES / "disjoint_sameline_trunks.mmd",
     records=_SEC_C_D_WEIGHED,
-    draws=_all(*_SEC_C_D_BELOW),
+    draws=_each(*_SEC_C_D_BELOW),
     plant=_low_decided_by(CorridorRule.LOW_WEIGHED),
 )
 
@@ -902,15 +895,8 @@ _row(
     also=(
         Shown(
             FIXTURES / "target_entry_runway_bypass.mmd",
-            records=_says(
-                "low x:feeder_l2|margin",
-                "U LOW_FORCED read(l1 beside l2 for, l1 beside l1 for, "
-                "l1 beside l3 for)",
-            ),
-            draws=_below(
-                "x:feeder_l2|margin:U J:feeder_l2__exit_right>report__entry_left(l1)",
-                "x:feeder_l2|margin:D J:align__exit_right>feeder_l1__entry_right(l1)",
-            ),
+            records=_FEEDER_MARGIN_FORCED,
+            draws=_FEEDER_MARGIN_BELOW,
             plant=_gut(co, "_FORCED", 0.25),
         ),
     ),
@@ -1009,7 +995,7 @@ _row(
         "votes(TURN_INSIDE+ tall__exit_right>target__entry_left(a) 0 end, "
         "TURN_INSIDE+ tall__exit_right>target__entry_left(a) 0 start)]",
     ),
-    draws=_all(
+    draws=_each(
         _below(
             "x:tall|margin:D tall__exit_right>target__entry_left(a)",
             "x:tall|margin:D source__exit_right>target__entry_left(b)",
@@ -1055,7 +1041,9 @@ _row(
         "y:s|t:R J:s__exit_bottom>t__entry_bottom(a)",
         "y:s|t:L J:s__exit_bottom>u__entry_right(a)",
     ),
-    plant=_node_reversed(CorridorRule.NODE_TIE_DECLARED),
+    plant=_answer_reversed(
+        co._Seating, "low_at_one_node", CorridorRule.NODE_TIE_DECLARED
+    ),
 )
 
 _row(
@@ -1127,11 +1115,9 @@ _row(
     CorridorRule.OWN_SEAT,
     REPROS / "trunk_lane_taken_by_turning_line.mmd",
     records=_says("order l4<l2+l0", "OWN_SEAT over(MEETING_TURN)"),
-    draws=_all(
-        _below(
-            "y:sec3|margin:R J:sec2__exit_right>sec4__entry_left(l4)",
-            "y:sec1|margin:R J:sec0__exit_right>sec2__entry_left(l2)",
-        ),
+    draws=_below(
+        "y:sec3|margin:R J:sec2__exit_right>sec4__entry_left(l4)",
+        "y:sec1|margin:R J:sec0__exit_right>sec2__entry_left(l2)",
     ),
     plant=_gut(co._Seating, "own_seat", lambda self, block, members: 0.0),
     also=(
@@ -1177,7 +1163,7 @@ _row(
         "side -1 AGAINST read(low, target)",
         "side 1 AGAINST read(high, target)",
     ),
-    draws=_all(
+    draws=_each(
         _off_box(
             "x:source|margin:D source__exit_right>target__entry_right(a)",
             "source",
@@ -1400,7 +1386,9 @@ def _detours_nest(d: Drawn) -> None:
 
 def _lowest_run(points: list[tuple[float, float]]) -> float:
     return max(
-        y0 for (_x0, y0), (_x1, y1) in zip(points, points[1:]) if abs(y0 - y1) < 0.5
+        y0
+        for (_x0, y0), (_x1, y1) in zip(points, points[1:])
+        if abs(y0 - y1) < SAME_COORD_TOLERANCE
     )
 
 
@@ -1423,7 +1411,7 @@ _row(
 _row(
     CorridorRule.CHAINS,
     REGRESSIONS / "perp_entry_column_two_feeders.mmd",
-    draws=_all(
+    draws=_each(
         _lies("x:sec3|margin:D sec3__exit_right>sec4__entry_bottom(l1)", 323),
         _lies("x:sec3|margin:D sec3__exit_right>sec4__entry_bottom(l2)", 319),
         _lies("x:sec2|margin:D J:sec2__exit_right>sec3__entry_left(l1)", 323),
@@ -1462,7 +1450,7 @@ def _rises_beside_tr_calling(d: Drawn) -> None:
     (rise_x,) = {
         x0
         for (x0, y0), (x1, y1) in zip(points, points[1:])
-        if abs(x0 - x1) < 0.5 and abs(y0 - y1) > 0.5
+        if abs(x0 - x1) < SAME_COORD_TOLERANCE and abs(y0 - y1) > SAME_COORD_TOLERANCE
     }
     box = d.graph.sections["tr_calling"]
     assert box.bbox_x - rise_x == pytest.approx(EDGE_TO_BUNDLE_CLEARANCE)
@@ -1541,14 +1529,8 @@ _row(
 _row(
     VoteKind.TURN_INSIDE,
     TOPOLOGIES / "same_line_fan_distinct_descent.mmd",
-    records=_says(
-        "item x:src|cont:D green<red",
-        "MAJORITY votes(TURN_INSIDE+ J:src__exit_right>far__entry_top(green) 2 end)",
-    ),
-    draws=_travel_left(
-        "x:src|cont:D J:src__exit_right>far__entry_top(green)",
-        "x:src|cont:D J:src__exit_right>mid__entry_left(red)",
-    ),
+    records=_SRC_CONT_INSIDE,
+    draws=_SRC_CONT_LEFT,
     plant=_turned_round(VoteKind.TURN_INSIDE),
 )
 
@@ -1596,7 +1578,7 @@ _row(
     "turn-together one, so the order holds without it.",
 )
 
-# ---- what no map shows yet
+# ---- members no map witnesses
 
 UNWITNESSED.append(
     Unwitnessed(

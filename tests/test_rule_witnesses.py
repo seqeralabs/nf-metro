@@ -31,8 +31,11 @@ from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.port_order_plan import OrderRule
 from nf_metro.layout.routing.centrelines import SeamError
 from nf_metro.layout.routing.invariants import CurveInvariantError
+from nf_metro.parser.model import Edge
 
 REFUSALS = (SeatError, SeamError, ValueError)
+
+_OWNER = re.compile(r"#\d+|7[a-z]{2}-[0-9a-z]+")
 
 
 def _draw(source: Path | str) -> Drawn:
@@ -60,15 +63,17 @@ def _member_key(member: object) -> tuple[str, str]:
 
 def _refused_subject(error: BaseException) -> set[str]:
     """What a refusal is about: the subject it states, else the connection
-    whose route raised it."""
+    passed to the innermost call on the way to the raise that takes one."""
     if isinstance(error, SeatError):
         return set(error.subject)
     frame = error.__traceback__
     found: set[str] = set()
     while frame is not None:
-        edge = frame.tb_frame.f_locals.get("edge")
-        if hasattr(edge, "line_id"):
-            found = {edge.source, edge.target, edge.line_id}
+        code = frame.tb_frame.f_code
+        for name in code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]:
+            value = frame.tb_frame.f_locals.get(name)
+            if isinstance(value, Edge):
+                found = {value.source, value.target, value.line_id}
         frame = frame.tb_next
     return found
 
@@ -156,20 +161,20 @@ def test_every_branch_gap_is_a_witnessed_rule_s_with_an_owner() -> None:
     for gap in corridor_rule_witnesses.BRANCH_GAPS:
         assert _member_key(gap.member) in witnessed, gap.member
         assert gap.branch and gap.reason
-        assert re.fullmatch(r"#\d+|7[a-z]{2}-[0-9a-z]+", gap.owner), gap.owner
+        assert _OWNER.fullmatch(gap.owner), gap.owner
 
 
 def test_every_unwitnessed_rule_has_a_verdict_and_an_owner() -> None:
     for entry in UNWITNESSED:
         assert entry.verdict in {"DEAD", "NO_WITNESS_YET", "FAIL_CLOSED"}
         assert entry.reason
-        assert re.fullmatch(r"#\d+|7[a-z]{2}-[0-9a-z]+", entry.owner), entry.owner
+        assert _OWNER.fullmatch(entry.owner), entry.owner
 
 
 def test_every_witness_is_a_committed_map_read_as_its_rule_says() -> None:
-    """A rule some entry names is shown with its record; a kill that is not a
-    drawn one says what it is, and one other than a refusal says why.  The one
-    map a test holds as text is PAST_EACH_OTHER's."""
+    """Every map is committed, save PAST_EACH_OTHER's, held as source text.  A
+    rule a committed map records is shown with that record, and a witness whose
+    ``kill_by`` is neither ``drawn`` nor ``refused`` carries a note."""
     for witness in WITNESSES:
         for case in (witness, *witness.also):
             if isinstance(case.path, str):
@@ -199,7 +204,8 @@ def test_every_witness_is_a_committed_map_read_as_its_rule_says() -> None:
 
 
 def test_every_corridor_witness_records_an_entry_naming_its_member() -> None:
-    """Save a statement no entry names, and THROUGH, whose statement an entry
+    """Each corridor rule or vote kind witness asserts a record value naming its
+    member, except a member no entry names and THROUGH, whose statement an entry
     shows without naming it."""
     unnamed = CORRIDOR_STATEMENT_ONLY | {CorridorRule.THROUGH}
     for witness in WITNESSES:

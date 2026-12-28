@@ -14,14 +14,13 @@ import nf_metro.layout.envelope_settlement as envelope_settlement
 from nf_metro.api import prepare_graph
 
 ROOT = Path(__file__).resolve().parent.parent
-GENOMEASSEMBLY = ROOT / "examples" / "genomeassembly.mmd"
 
 
 @pytest.mark.parametrize(
     "path",
     (
         ROOT / "examples" / "topologies" / "convergence_fold_diamond.mmd",
-        GENOMEASSEMBLY,
+        ROOT / "examples" / "genomeassembly.mmd",
     ),
     ids=lambda path: path.stem,
 )
