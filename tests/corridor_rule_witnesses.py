@@ -857,7 +857,7 @@ _row(
     plant=_last_visit_first(),
     kill_by="refused",
     guard="travels against its record's sign",
-    subject=("a",),
+    subject=("__junction_s__exit_top", "u__entry_right", "a"),
 )
 
 _row(
@@ -1080,7 +1080,7 @@ _row(
     plant=_seat_order_reversed(CorridorRule.JOG),
     kill_by="refused",
     guard="travels against its record's sign",
-    subject=("side",),
+    subject=("c__exit_right", "d__entry_left", "side"),
 )
 
 _row(
