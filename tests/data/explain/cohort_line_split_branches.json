@@ -427,7 +427,7 @@
       "decision": "low side travels U",
       "source": "planned",
       "rule": "low-weighed",
-      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`; resting on majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end)",
       "sections": [
         "__implicit__",
         "sec2"
@@ -442,7 +442,62 @@
         ],
         "votes": [],
         "over": [],
-        "by": []
+        "by": [
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          }
+        ]
       }
     },
     {
@@ -452,7 +507,7 @@
       "decision": "low side travels R",
       "source": "planned",
       "rule": "low-weighed",
-      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`; resting on majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play)",
       "sections": [
         "__implicit__"
       ],
@@ -466,7 +521,116 @@
         ],
         "votes": [],
         "over": [],
-        "by": []
+        "by": [
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          }
+        ]
       }
     },
     {
@@ -476,7 +640,7 @@
       "decision": "low side travels R",
       "source": "planned",
       "rule": "low-weighed",
-      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`; resting on majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play)",
       "sections": [
         "sec1"
       ],
@@ -490,7 +654,116 @@
         ],
         "votes": [],
         "over": [],
-        "by": []
+        "by": [
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          },
+          {
+            "rule": "majority",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+              },
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end"
+              }
+            ],
+            "over": [],
+            "by": []
+          },
+          {
+            "rule": "first-section-tie",
+            "read": [],
+            "votes": [
+              {
+                "kind": "turn-inside",
+                "agrees": true,
+                "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+              }
+            ],
+            "over": [
+              "majority",
+              "together-tie",
+              "turn-off-tie",
+              "join-tie"
+            ],
+            "by": []
+          }
+        ]
       }
     },
     {
@@ -1188,7 +1461,7 @@
       "decision": "l3+l2 below l2+l1+l0",
       "source": "planned",
       "rule": "low-travel",
-      "detail": "reads `y:margin|sec1`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`)",
+      "detail": "reads `y:margin|sec1`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`; resting on majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end); first-section-tie (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start; with majority, together-tie, turn-off-tie, join-tie in play))",
       "sections": [
         "__implicit__",
         "sec0",
@@ -1213,7 +1486,116 @@
             ],
             "votes": [],
             "over": [],
-            "by": []
+            "by": [
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              },
+              {
+                "rule": "first-section-tie",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+                  }
+                ],
+                "over": [
+                  "majority",
+                  "together-tie",
+                  "turn-off-tie",
+                  "join-tie"
+                ],
+                "by": []
+              },
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              },
+              {
+                "rule": "first-section-tie",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+                  }
+                ],
+                "over": [
+                  "majority",
+                  "together-tie",
+                  "turn-off-tie",
+                  "join-tie"
+                ],
+                "by": []
+              },
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              },
+              {
+                "rule": "first-section-tie",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+                  }
+                ],
+                "over": [
+                  "majority",
+                  "together-tie",
+                  "turn-off-tie",
+                  "join-tie"
+                ],
+                "by": []
+              }
+            ]
           }
         ]
       }
@@ -1441,7 +1823,7 @@
       "decision": "l3 below l2+l1+l0",
       "source": "planned",
       "rule": "low-travel",
-      "detail": "reads `x:sec2|__implicit__`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`)",
+      "detail": "reads `x:sec2|__implicit__`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`; resting on majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end); majority (votes turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start, turn-inside for at __junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end))",
       "sections": [
         "__implicit__",
         "sec2"
@@ -1464,7 +1846,62 @@
             ],
             "votes": [],
             "over": [],
-            "by": []
+            "by": [
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              },
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              },
+              {
+                "rule": "majority",
+                "read": [],
+                "votes": [
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 1 start"
+                  },
+                  {
+                    "kind": "turn-inside",
+                    "agrees": true,
+                    "end": "__junction_sec0__exit_left -> __implicit____entry_left (l2) leg 3 end"
+                  }
+                ],
+                "over": [],
+                "by": []
+              }
+            ]
           }
         ]
       }

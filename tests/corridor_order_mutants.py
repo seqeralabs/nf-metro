@@ -81,8 +81,8 @@ def _other_block_low() -> Mutant:
     """Each two-way strip's other travel block on its low side."""
     real = _Rule._low_travel
 
-    def low_travel(self: _Rule, pairs: Sequence[Any], *args: Any) -> Any:
-        low, why = real(self, pairs, *args)
+    def low_travel(self: _Rule, pairs: Sequence[Any], *args: Any, **kwargs: Any) -> Any:
+        low, why = real(self, pairs, *args, **kwargs)
         return next(k.travel for k in pairs[0] if k.travel is not low), why
 
     return _patched(_Rule, "_low_travel", low_travel)

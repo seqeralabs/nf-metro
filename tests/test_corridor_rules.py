@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from collections.abc import Set as AbstractSet
 from itertools import pairwise, product
@@ -289,7 +289,9 @@ def test_every_corridor_entry_names_a_rule_that_agrees(path: Path) -> None:
 @corpus_check(CURATED)
 def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
     """Re-reading the score a low side was decided from: forced terms decide
-    where they do not cancel, then weighed relations, then the lead line."""
+    where they do not cancel, then weighed relations, then the lead line.  A
+    weighed side rests on the chains that say it, and names the rule of each
+    chain that says the other."""
     _record(path)
     inputs = CORRIDOR_REDECISIONS[path].order_inputs
     assert inputs is not None
@@ -304,8 +306,19 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         beside: Any,
         forced_low: Any,
         turned: Any = (),
+        *,
+        chain_why: Any,
     ) -> Any:
-        low, why = real(self, pairs, orders, rels, beside, forced_low, turned)
+        low, why = real(
+            self,
+            pairs,
+            orders,
+            rels,
+            beside,
+            forced_low,
+            turned,
+            chain_why=chain_why,
+        )
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         forced = sum(
@@ -330,6 +343,26 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         )
         expected = R.LOW_FORCED if forced else R.LOW_WEIGHED if score else R.LOW_LEAD
         seen.append((why.rule, expected))
+        if why.rule is R.LOW_WEIGHED:
+            said: dict[bool, set[CorridorWhy]] = {True: set(), False: set()}
+            for (ia, ib), w in rels.items():
+                if (
+                    ia[0] != ib[0]
+                    and ia[0] in keys
+                    and (ia, ib) in beside
+                    and forced_low(ia, ib) is None
+                ):
+                    lower = ia if (1 if w > 0 else -1) * travel_right(ia[0]) < 0 else ib
+                    said[lower[0].travel is low].add(chain_why(ia, ib))
+            cancelled = any(
+                forced_low(ia, ib) is not None
+                for pair in pairs
+                for ia, ib in product(*(orders[key] for key in pair))
+            ) or bool(turned)
+            assert set(why.by) == said[True], why
+            assert Counter(why.over) == Counter(
+                [R.LOW_FORCED] * cancelled + [chain.rule for chain in said[False]]
+            ), why
         return low, why
 
     with pytest.MonkeyPatch.context() as mp:
