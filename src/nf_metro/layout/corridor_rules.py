@@ -142,8 +142,9 @@ class CorridorRule(Enum):
 
     LANE_SET_TIE = "lane-set-tie"
     """Two lanes of one line whose lowest visits are equal, and that nothing
-    relates, keep the iteration order of the set of their lane ids.  No ruling
-    sets the order that gives.  Reads: the visits compared."""
+    relates, keep the order their lane ids take in a set built from the
+    channel's items, which can follow the items' hash order.  No ruling sets
+    the order that gives.  Reads: the visits compared."""
 
     ROOT_TIE = "root-tie"
     """Two lanes of one line in a channel that no key order relates lie in
