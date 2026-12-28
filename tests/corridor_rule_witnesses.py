@@ -1134,6 +1134,16 @@ _row(
         ),
     ),
     plant=_gut(co._Seating, "own_seat", lambda self, block, members: 0.0),
+    also=(
+        Shown(
+            TOPOLOGIES / "packed_cell_right_exit_left_entry_wrap.mmd",
+            draws=_below(
+                "x:margin|polish:D assemble__exit_right>polish__entry_left(assembled)",
+                "x:input|prep:D J:input__exit_right>annot__entry_left(reference)",
+            ),
+            plant=_without_own_hug(),
+        ),
+    ),
 )
 
 _row(
@@ -1351,6 +1361,18 @@ _row(
         0,
     ),
     plant=_owes("spacing_why", CorridorRule.ONE_FAN, BUNDLE_TO_BUNDLE_CLEARANCE),
+    also=(
+        Shown(
+            FIXTURES / "target_entry_runway_bypass.mmd",
+            records=_says("spacing l2|l2+l1+l3", "22 CORNER"),
+            draws=_apart(
+                "x:feeder_l2|margin:D J:feeder_l2__exit_right>target__entry_left(l2)",
+                "x:feeder_l2|margin:U J:feeder_l2__exit_right>report__entry_left(l2)",
+                22,
+            ),
+            plant=_fan_shares_lines(),
+        ),
+    ),
 )
 
 # ---- statements no entry names
@@ -1388,6 +1410,8 @@ _row(
     draws=_two_l0_connections_share_a_lane,
     plant=_gut(co, "parts", lambda a, b, hangs: True),
     also=(
+        # The nesting asserted here also rests on the order LANE_SET_TIE breaks
+        # the detours in.
         Shown(
             EXAMPLES / "genomeassembly.mmd",
             draws=_detours_nest,
@@ -1395,8 +1419,6 @@ _row(
         ),
     ),
 )
-"""The nesting of genomeassembly's detours also rests on the order
-:attr:`~CorridorRule.LANE_SET_TIE` breaks them in."""
 
 _row(
     CorridorRule.CHAINS,
