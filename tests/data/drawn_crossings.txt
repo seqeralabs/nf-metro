@@ -212,6 +212,7 @@ examples/topologies/left_exit_fan_perp_entry_landing.mmd 0
 examples/topologies/left_exit_sink_below.mmd 0
 examples/topologies/left_exit_wrap_under_own_section.mmd 0
 examples/topologies/leftward_up_exit_turn_order.mmd 1
+examples/topologies/low_side_forced_terms_cancel.mmd 0
 examples/topologies/lr_bottom_exit_rl_top_entry_jog.mmd 0
 examples/topologies/lr_perp_bottom_exit_perp_entry.mmd 0
 examples/topologies/lr_perp_bottom_exit_side_entry.mmd 0
@@ -267,6 +268,7 @@ examples/topologies/orbit_perp_exit_flow_entry.mmd 0
 examples/topologies/orbit_perp_exit_perp_entry.mmd 0
 examples/topologies/orbit_perp_exit_turning_entry.mmd 0
 examples/topologies/out_of_section_retag_fan.mmd 6
+examples/topologies/own_return_wide_radius.mmd 0
 examples/topologies/packed_cell_cellmate_bypass.mmd 6
 examples/topologies/packed_cell_cellmate_bypass_adjacent.mmd 6
 examples/topologies/packed_cell_cellmate_bypass_cross_row.mmd 0
@@ -297,6 +299,7 @@ examples/topologies/rail_symmetric_fork_join_spans.mmd 0
 examples/topologies/recompacted_fanout_exit.mmd 0
 examples/topologies/reconverge_reversed_fold.mmd 2
 examples/topologies/render_labelwrap_row_gap.mmd 0
+examples/topologies/rest_blocks_opposite_flanks.mmd 0
 examples/topologies/return_trunk_over_member_run.mmd 4
 examples/topologies/reversed_section_junction_reseat.mmd 1
 examples/topologies/riboseq_fold_two_dir_entry.mmd 0
@@ -312,6 +315,7 @@ examples/topologies/rl_entry_right_exit_left.mmd 0
 examples/topologies/rl_entry_runway.mmd 1
 examples/topologies/rl_left_exit_top_entry_overflow.mmd 0
 examples/topologies/rnaseq_lite.mmd 6
+examples/topologies/room_meeting_walled_strips.mmd 0
 examples/topologies/root_fan_trunk_feeder_row.mmd 0
 examples/topologies/route_around_far_column_top_entry.mmd 0
 examples/topologies/route_around_intervening.mmd 0

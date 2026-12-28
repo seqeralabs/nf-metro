@@ -174,7 +174,11 @@
     "topologies/twoline_fanout_up.mmd",
     "topologies/variant_calling.mmd",
     "topologies/wide_fan_out.mmd",
-    "variant_calling_tuned.mmd"
+    "variant_calling_tuned.mmd",
+    "topologies/low_side_forced_terms_cancel.mmd",
+    "topologies/own_return_wide_radius.mmd",
+    "topologies/rest_blocks_opposite_flanks.mmd",
+    "topologies/room_meeting_walled_strips.mmd"
   ],
   "downward_output": [
     "off_track_outputs.mmd"
@@ -578,7 +582,8 @@
     "topologies/junction_left_exit_loop_round.mmd",
     "topologies/junction_left_exit_loop_round_below.mmd",
     "topologies/junction_left_exit_loop_round_hop.mmd",
-    "topologies/bt_side_entry_clamp.mmd"
+    "topologies/bt_side_entry_clamp.mmd",
+    "topologies/own_return_wide_radius.mmd"
   ],
   "vertical_passthrough": [
     "guide/04_directions.mmd",

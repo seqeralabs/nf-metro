@@ -1,0 +1,27 @@
+%%metro title: Room orders two drops meeting in walled strips
+%%metro line: a | Alpha | #e6007e
+%%metro line: b | Beta | #2b6cb0
+%%metro grid: s1, s2, s3 | 0,0
+%%metro grid: t0, t1, t2 | 0,1
+
+graph LR
+    subgraph s1 [S1]
+        n1[N1]
+    end
+    subgraph s2 [S2]
+        n2[N2]
+    end
+    subgraph s3 [S3]
+        n3[N3]
+    end
+    subgraph t0 [T0 wide section]
+        m0[M0 a much longer label to widen]
+    end
+    subgraph t1 [T1]
+        m1[M1]
+    end
+    subgraph t2 [T2]
+        m2[M2]
+    end
+    n1 -->|a| m1
+    n2 -->|b| m2

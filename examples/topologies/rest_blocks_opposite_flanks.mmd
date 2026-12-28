@@ -1,0 +1,23 @@
+%%metro title: Runs resting on opposite flanks of one strip
+%%metro line: d | Down | #e6007e
+%%metro line: u | Up | #2b6cb0
+%%metro grid: up | 0,1
+%%metro grid: low | 2,1
+%%metro grid: br | 0,2
+%%metro grid: src | 1,2
+
+graph LR
+    subgraph up [Upstream]
+        n0[N0]
+    end
+    subgraph low [Lower target]
+        m1[M1]
+    end
+    subgraph br [Branch]
+        m2[M2]
+    end
+    subgraph src [Source]
+        n2[N2]
+    end
+    n0 -->|d| m2
+    n2 -->|u| m1
