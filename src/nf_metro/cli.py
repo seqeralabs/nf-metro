@@ -2143,8 +2143,11 @@ def explain(
     Reports the rule behind each inferred decision (section direction, port
     sides, fold and row layout), each element the engine inserted, and each
     lane, perpendicular port offset, forced crossing and port order the lane
-    plan decided, with the ids its rule read, from the map's layout with no
-    render options; a map that layout refuses or aborts reports that instead.
+    plan decided, with the ids its rule read, then each corridor order, low
+    side, crossing, lane index, block side, block order and spacing the
+    corridor record decided, with what its rule read and rests on, from the
+    map's layout with no render options; a map that layout refuses or aborts
+    reports that instead.
     [code]nf-metro info[/] shows what was built; this shows why.
     """
     text = input_file.read_text()

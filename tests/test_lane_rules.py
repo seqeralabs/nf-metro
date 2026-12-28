@@ -9,17 +9,17 @@ with every later move.
 from __future__ import annotations
 
 import ast
-import re
 import warnings
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 
 import pytest
-from lane_witnesses import member_docstrings
+from lane_witnesses import member_docstrings, repeated_statements
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph
+from nf_metro.layout.corridor_rules import CorridorRule, VoteKind
 from nf_metro.layout.lane_rules import LaneRule, LaneWhy, Step
 from nf_metro.layout.port_order_plan import OrderRule
 
@@ -33,24 +33,21 @@ RULE_ENUMS = [
 ]
 
 
-@pytest.mark.parametrize(("path", "name", "enum"), RULE_ENUMS, ids=lambda v: str(v))
+@pytest.mark.parametrize(
+    ("path", "name", "enum"),
+    [
+        *RULE_ENUMS,
+        (SRC / "corridor_rules.py", "VoteKind", VoteKind),
+        (SRC / "corridor_rules.py", "CorridorRule", CorridorRule),
+    ],
+    ids=lambda v: str(v),
+)
 def test_every_rule_member_states_its_rule(
     path: Path, name: str, enum: type[Enum]
 ) -> None:
     docs = member_docstrings(path, name)
     assert set(docs) == {member.name for member in enum}
     assert [m for m, doc in docs.items() if len(doc.split()) < 6] == []
-
-
-def _sentences(text: str) -> list[str]:
-    """*text*'s statements: the drawing rules served and the facts read are
-    citations, which members may share."""
-    flat = " ".join(text.split()).split(" Reads: ")[0]
-    return [
-        s
-        for s in re.split(r"(?<=[.;:])\s+", flat)
-        if len(s.split()) >= 5 and not s.startswith("Serves drawing")
-    ]
 
 
 def test_no_rule_is_stated_twice() -> None:
@@ -60,17 +57,8 @@ def test_no_rule_is_stated_twice() -> None:
         " ".join((ast.get_docstring(ast.parse(p.read_text())) or "").split())
         for p in (SRC / "lane_plan.py", SRC / "port_order_plan.py")
     )
-    seen: dict[str, str] = {}
-    repeated = []
-    for path, name, _enum in RULE_ENUMS:
-        for member, doc in member_docstrings(path, name).items():
-            for sentence in _sentences(doc):
-                if sentence in modules:
-                    repeated.append((member, "module docstring", sentence))
-                if sentence in seen:
-                    repeated.append((member, seen[sentence], sentence))
-                seen[sentence] = member
-    assert repeated == []
+    enums = [(path, name) for path, name, _enum in RULE_ENUMS]
+    assert repeated_statements(enums, modules) == []
 
 
 def test_a_why_ends_on_its_last_move() -> None:

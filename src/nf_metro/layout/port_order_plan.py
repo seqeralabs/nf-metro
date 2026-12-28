@@ -561,6 +561,26 @@ def merge_with_plan(
     return merge_relations(items, chain_successors(items, chains), position.__getitem__)
 
 
+STALL = object()
+"""What :func:`merge_relations` tells *on_release* freed the item a stall
+picked."""
+
+
+def reaches(
+    succ: Mapping[_Item, AbstractSet[_Item]], start: _Item, goal: _Item
+) -> bool:
+    """Whether *goal* follows *start* through *succ*."""
+    seen, stack = {start}, [start]
+    while stack:
+        for nxt in succ[stack.pop()]:
+            if nxt == goal:
+                return True
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return False
+
+
 def merge_relations(
     items: Sequence[_Item],
     succ: Mapping[_Item, AbstractSet[_Item]],
@@ -568,6 +588,7 @@ def merge_relations(
     *,
     weight: Mapping[tuple[_Item, _Item], float] | None = None,
     on_cycle: Callable[[AbstractSet[_Item]], None] | None = None,
+    on_release: Callable[[_Item, Any], None] | None = None,
 ) -> list[_Item]:
     """*items* in one order keeping every ``a`` before each of ``succ[a]``,
     the least *key* first among those free to go.
@@ -575,7 +596,9 @@ def merge_relations(
     Where the relations cycle, the merge is stuck: *on_cycle* is told the
     items left, and the least *key* of them goes next, or with *weight* (one
     entry per relation) the one whose relations from them weigh least.
-    *key* is distinct per item.
+    *key* is distinct per item.  *on_release* is told each item as it
+    becomes free to go, with the item whose placing freed it: ``None`` for
+    one free from the start, :data:`STALL` for a stall's pick.
     """
     indeg = dict.fromkeys(items, 0)
     for item in items:
@@ -584,6 +607,9 @@ def merge_relations(
     heap: list[tuple[Any, _Item]] = [
         (key(item), item) for item in items if indeg[item] == 0
     ]
+    if on_release is not None:
+        for _key, item in heap:
+            on_release(item, None)
     heapify(heap)
     out: list[_Item] = []
     left = set(items)
@@ -607,6 +633,8 @@ def merge_relations(
                 )
             )
             heap = [(key(stuck), stuck)]
+            if on_release is not None:
+                on_release(stuck, STALL)
         _, item = heappop(heap)
         if item not in left:
             continue
@@ -616,6 +644,8 @@ def merge_relations(
             indeg[nxt] -= 1
             if indeg[nxt] == 0 and nxt in left:
                 heappush(heap, (key(nxt), nxt))
+                if on_release is not None:
+                    on_release(nxt, item)
     return out
 
 

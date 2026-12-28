@@ -15,6 +15,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.corridor_membership import MARGIN
 from nf_metro.layout.corridor_order import _Seating
+from nf_metro.layout.corridor_rules import CorridorRule, CorridorWhy
 from nf_metro.render.svg import build_render_plan
 from nf_metro.themes import resolve_theme
 
@@ -79,7 +80,8 @@ def test_only_a_gap_no_grid_boundary_parts_owes_the_least_spacing() -> None:
     least = 4.0
 
     def owed(a: list, b: list, fork: bool = False) -> float:
-        return _Seating.spacing(seating, a, b, least, fork)  # type: ignore[arg-type]
+        gap = (least, CorridorWhy(CorridorRule.BUNDLE))
+        return _Seating.spacing_why(seating, a, b, gap, fork)[0]  # type: ignore[arg-type]
 
     assert owed(block(packed), block(packed)) == least
     assert owed(block(packed), block(packed_below)) == least
@@ -101,12 +103,12 @@ def test_one_lines_two_strokes_travelling_one_way_stand_clear_of_a_split() -> No
     other = [SimpleNamespace(line="b")]
     for radius in (3.0, 7.0, 8.0):
         seating = SimpleNamespace(radius=radius)
-        owed = _Seating.gap(seating, low, line, high, line)  # type: ignore[arg-type]
+        owed = _Seating.gap_why(seating, low, line, high, line)[0]  # type: ignore[arg-type]
         assert owed > EDGE_TO_BUNDLE_CLEARANCE
-        unshared = _Seating.gap(seating, low, line, high, other)  # type: ignore[arg-type]
+        unshared = _Seating.gap_why(seating, low, line, high, other)[0]  # type: ignore[arg-type]
         assert unshared == BUNDLE_TO_BUNDLE_CLEARANCE
     seating = SimpleNamespace(radius=15.0)
-    assert _Seating.gap(seating, low, line, high, line) == 30.0  # type: ignore[arg-type]
+    assert _Seating.gap_why(seating, low, line, high, line)[0] == 30.0  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

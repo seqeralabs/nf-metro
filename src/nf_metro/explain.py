@@ -5,14 +5,18 @@ nf-metro do that?".  It surfaces the rule that fired for each non-trivial
 inferred decision and each synthetic element the engine inserted, then the
 lane plan's decisions: every lane, perpendicular port offset, forced
 crossing and port order, each with the rule that decided it and the ids that
-rule read.
+rule read; then the corridor record's: every order of items in a corridor,
+strip low side, corridor crossing, lane index, block side, block order and
+spacing, each with the rule that decided it, what it read and the rules it
+rests on.  Why a lane belongs to its block is not recorded.
 
 :mod:`nf_metro.introspect` answers "what did nf-metro build" (structure);
 this module answers "why did it choose that" (causation).
 
 The inferred and synthetic decisions are read from the parsed graph, the lane
-plan's from a layout of a copy with no render options, never permissive: one
-the plan refuses or that aborts reports that state in their place.
+plan's and the corridor record's from a layout of a copy with no render
+options, never permissive: one the plan refuses or that aborts reports that
+state in their place.
 """
 
 from __future__ import annotations
@@ -20,9 +24,12 @@ from __future__ import annotations
 import copy
 import json
 import warnings as warnings_module
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_order import CorridorRecord, LegEnd
+    from nf_metro.layout.corridor_rules import CorridorWhy
     from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan
     from nf_metro.layout.lane_rules import LaneWhy, Step
     from nf_metro.layout.port_order_plan import PortOrder
@@ -31,6 +38,12 @@ if TYPE_CHECKING:
 from nf_metro.api import prepare_graph
 from nf_metro.errors import NfMetroError, PlanError
 from nf_metro.introspect import station_kind
+from nf_metro.layout.corridor_order import (
+    block_name,
+    edge_name,
+    key_name,
+    strip_name,
+)
 from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.routing.common import resolve_section
@@ -56,6 +69,9 @@ _A_LANE = "lane"
 _A_PERPENDICULAR = "perpendicular"
 _A_CROSSING = "crossing"
 _A_PORT_ORDER = "port_order"
+_A_CORRIDOR_ORDER = "corridor_order"
+_A_CORRIDOR_CROSSING = "corridor_crossing"
+_A_CORRIDOR_SEAT = "corridor_seat"
 
 # Source labels
 _SRC_INFERRED = "inferred"
@@ -74,6 +90,9 @@ _ASPECT_HEADERS = {
     _A_PERPENDICULAR: "Perpendicular port offsets (planned)",
     _A_CROSSING: "Forced crossings (planned)",
     _A_PORT_ORDER: "Port orders (planned)",
+    _A_CORRIDOR_ORDER: "Corridor orders (planned)",
+    _A_CORRIDOR_CROSSING: "Corridor crossings (planned)",
+    _A_CORRIDOR_SEAT: "Corridor seats (planned)",
 }
 _ASPECT_ORDER = list(_ASPECT_HEADERS)
 
@@ -82,6 +101,8 @@ _PLAN_SEALED = "sealed"
 _PLAN_NONE = "none"
 _PLAN_REFUSED = "refused"
 _PLAN_ABORTED = "aborted"
+_RECORDED = "recorded"
+_RECORDED_EMPTY = "no corridors"
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +178,7 @@ def format_explain_text(data: dict[str, Any]) -> str:
 
     out.append("")
     out.append(_plan_state_line(data["plans"]))
+    out.append(_record_state_line(data["plans"]))
 
     decisions = data["decisions"]
     if not decisions:
@@ -539,15 +561,27 @@ def _plan_state_line(plans: dict[str, Any]) -> str:
     return f"Lane plan: aborted ({error['class']}: {message})"
 
 
+def _record_state_line(plans: dict[str, Any]) -> str:
+    state = plans["corridor_record"]
+    if state == _RECORDED:
+        return "Corridor record: recorded (each row names the rule that decided it)"
+    if state == _RECORDED_EMPTY:
+        return "Corridor record: recorded, no corridors"
+    if state == _PLAN_NONE:
+        return "Corridor record: none (this layout records no corridors)"
+    return f"Corridor record: {state} with the lane plan"
+
+
 def _add_planned_decisions(
     graph: MetroGraph,
     laid_out: MetroGraph | None,
     decisions: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Emit the lane plan's decisions; return the plan's state."""
+    """Emit the lane plan's and the corridor record's decisions; return
+    their states."""
     if laid_out is None:
         if not graph.stations:
-            return {"lane_plan": _PLAN_NONE, "error": None}
+            return _states(_PLAN_NONE, None)
         laid = copy.deepcopy(graph)
         laid.permissive = False
         # Layout warnings describe the render, not the map being explained.
@@ -556,10 +590,10 @@ def _add_planned_decisions(
             try:
                 laid_out = prepare_graph(laid, source_dir=graph.source_dir or "")
             except PlanError as exc:
-                return {"lane_plan": _PLAN_REFUSED, "error": _error(exc)}
+                return _states(_PLAN_REFUSED, exc)
             # Routing aborts reject a layout without being NfMetroErrors.
             except (NfMetroError, *ROUTING_ABORTS) as exc:
-                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
+                return _states(_PLAN_ABORTED, exc)
             # A logo path that resolves nowhere rejects the map before layout.
             except ValueError as exc:
                 logos = (getattr(graph, a) for a in graph.LOGO_PATH_FIELDS)
@@ -567,17 +601,34 @@ def _add_planned_decisions(
                     resolve_logo_file(p, graph.source_dir or "") for p in logos if p
                 ):
                     raise
-                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
+                return _states(_PLAN_ABORTED, exc)
+    corridors = laid_out._corridor_plan
+    record = None if corridors is None else corridors.record
+    rows = [] if record is None else _corridor_rows(record)
+    states = {
+        "corridor_record": _PLAN_NONE
+        if record is None
+        else _RECORDED
+        if rows
+        else _RECORDED_EMPTY
+    }
     plan = recorded_lane_plan(laid_out)
-    if plan is None:
-        return {"lane_plan": _PLAN_NONE, "error": None}
-    decisions.extend(_why_rows(laid_out, plan))
-    decisions.extend(_crossing_row(crossing) for crossing in plan.tracks.forced)
-    decisions.extend(
-        _port_order_row(laid_out, order)
-        for _port_id, order in sorted(plan.port_orders.orders.items())
-    )
-    return {"lane_plan": _PLAN_SEALED, "error": None}
+    if plan is not None:
+        decisions.extend(_why_rows(laid_out, plan))
+        decisions.extend(_crossing_row(crossing) for crossing in plan.tracks.forced)
+        decisions.extend(
+            _port_order_row(laid_out, order)
+            for _port_id, order in sorted(plan.port_orders.orders.items())
+        )
+    decisions.extend(rows)
+    lane_plan = _PLAN_NONE if plan is None else _PLAN_SEALED
+    return {"lane_plan": lane_plan, **states, "error": None}
+
+
+def _states(state: str, exc: BaseException | None) -> dict[str, Any]:
+    """The lane plan and the corridor record both in *state*, for *exc*."""
+    error = None if exc is None else _error(exc)
+    return {"lane_plan": state, "corridor_record": state, "error": error}
 
 
 def _error(exc: BaseException) -> dict[str, Any]:
@@ -681,6 +732,149 @@ def _crossing_row(crossing: ForcedCrossing) -> dict[str, Any]:
         turn=crossing.turn,
         run=crossing.run,
     )
+
+
+def _end(end: LegEnd) -> str:
+    at = "start" if end.at_start else "end"
+    return f"{edge_name(end.edge)} leg {end.leg} {at}"
+
+
+def _corridor_why(why: CorridorWhy) -> dict[str, Any]:
+    return {
+        "rule": why.rule.value,
+        "read": list(why.read),
+        "votes": [
+            {"kind": v.kind.value, "agrees": v.agrees, "end": _end(v.end)}
+            for v in why.votes
+        ],
+        "over": [rule.value for rule in why.over],
+        "by": [_corridor_why(by) for by in why.by],
+    }
+
+
+def _corridor_detail(why: CorridorWhy) -> str:
+    """*why* in words: what it read, the votes it counted, the other rules
+    in play and the reasons it rests on."""
+    votes = [
+        f"{v.kind.value} {'for' if v.agrees else 'against'}" + f" at {_end(v.end)}"
+        for v in why.votes
+    ]
+    rests = [
+        f"{by.rule.value} ({detail})"
+        if (detail := _corridor_detail(by))
+        else by.rule.value
+        for by in why.by
+    ]
+    parts = [
+        f"reads {_names(why.read)}" if why.read else "",
+        f"votes {', '.join(votes)}" if votes else "",
+        f"with {', '.join(r.value for r in why.over)} in play" if why.over else "",
+        f"resting on {'; '.join(rests)}" if rests else "",
+    ]
+    return "; ".join(filter(None, parts))
+
+
+def _corridor_row(
+    aspect: str, subject: str, decision: str, sections: Iterable[str], why: CorridorWhy
+) -> dict[str, Any]:
+    return _decision(
+        subject,
+        "corridor",
+        aspect,
+        decision,
+        _SRC_PLANNED,
+        why.rule.value,
+        _corridor_detail(why),
+        sorted(set(sections)),
+        why=_corridor_why(why),
+    )
+
+
+def _corridor_rows(record: CorridorRecord) -> list[dict[str, Any]]:
+    """A row per corridor order of two items, strip low side and corridor
+    crossing, then per seat group's lane index, block side, block order and
+    spacing."""
+    orders = record.orders
+    rows = [
+        _corridor_row(
+            _A_CORRIDOR_ORDER,
+            key_name(key),
+            f"{a.line} before {b.line}",
+            (*key.low, *key.high),
+            b.why,
+        )
+        for key, items in sorted(orders.orders.items(), key=lambda kv: key_name(kv[0]))
+        for a, b in zip(items, items[1:], strict=False)
+        if b.why is not None
+    ]
+    rows += [
+        _corridor_row(
+            _A_CORRIDOR_ORDER,
+            strip_name(strip),
+            f"low side travels {orders.low_travel[strip].name}",
+            (*strip[1], *strip[2]),
+            why,
+        )
+        for strip, why in sorted(orders.low_why.items())
+    ]
+    rows += [
+        _corridor_row(
+            _A_CORRIDOR_CROSSING,
+            key_name(c.key),
+            " x ".join(c.lines),
+            (*c.key.low, *c.key.high),
+            c.why,
+        )
+        for c in record.crossings
+    ]
+    for g, group in enumerate(record.seats.groups):
+        strips = sorted(
+            s for b in group.blocks for lane in b.lanes for s in lane.strips
+        )
+        subject = f"{strip_name(strips[0])} group {g}"
+        sections = [name for s in strips for name in (*s[1], *s[2])]
+        names = [block_name(b) for b in group.blocks]
+        side = {-1: "low", 0: "centred", 1: "high"}
+        for name, block in zip(names, group.blocks, strict=True):
+            for lane in block.lanes:
+                at = f"{lane.line} lane {lane.index} of {name}"
+                if lane.after is not None:
+                    after = f"{at} after the lane before it in its channel"
+                    rows.append(
+                        _corridor_row(
+                            _A_CORRIDOR_SEAT, subject, after, sections, lane.after
+                        )
+                    )
+                if lane.why is not None:
+                    rows.append(
+                        _corridor_row(_A_CORRIDOR_SEAT, subject, at, sections, lane.why)
+                    )
+            if block.seat is not None:
+                decision = f"block {name} (membership not recorded) {side[block.side]}"
+                rows.append(
+                    _corridor_row(
+                        _A_CORRIDOR_SEAT, subject, decision, sections, block.seat
+                    )
+                )
+        rows += [
+            _corridor_row(
+                _A_CORRIDOR_SEAT, subject, f"{low} below {high}", sections, why
+            )
+            for (low, high), why in zip(
+                zip(names, names[1:]), group.order_why, strict=True
+            )
+        ]
+        rows += [
+            _corridor_row(
+                _A_CORRIDOR_SEAT,
+                subject,
+                f"{names[a]} to {names[b]} spaced {gap:g}",
+                sections,
+                why,
+            )
+            for (a, b, gap), why in zip(group.spacings, group.spacing_why, strict=True)
+        ]
+    return rows
 
 
 def _port_order_row(graph: MetroGraph, order: PortOrder) -> dict[str, Any]:

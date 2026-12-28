@@ -1,0 +1,1593 @@
+{
+  "title": "Cohort Line Split Branches",
+  "warnings": [],
+  "decisions": [
+    {
+      "subject": "x:sec1|sec0:D",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l2 before l3",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0:D",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l3 before l0",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0:U",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l2 before l1",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0:U",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l1 before l0",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__:D",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l2 before l1",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__:D",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l1 before l0",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l2 before l1",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l1 before l0",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec0:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l3 before l2",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end",
+      "sections": [
+        "sec0"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l2 before l1",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l1 before l0",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l3 before l2",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec3:R",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "l3 before l2",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end",
+      "sections": [
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "low side travels U",
+      "source": "planned",
+      "rule": "low-lead",
+      "detail": "reads `l0`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "low-lead",
+        "read": [
+          "l0"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "low side travels U",
+      "source": "planned",
+      "rule": "low-weighed",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "low-weighed",
+        "read": [
+          "l0",
+          "l1",
+          "l2",
+          "l3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "low side travels R",
+      "source": "planned",
+      "rule": "low-weighed",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "sections": [
+        "__implicit__"
+      ],
+      "why": {
+        "rule": "low-weighed",
+        "read": [
+          "l0",
+          "l1",
+          "l2",
+          "l3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1",
+      "subject_type": "corridor",
+      "aspect": "corridor_order",
+      "decision": "low side travels R",
+      "source": "planned",
+      "rule": "low-weighed",
+      "detail": "reads `l0`, `l1`, `l2`, `l3`",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "low-weighed",
+        "read": [
+          "l0",
+          "l1",
+          "l2",
+          "l3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_crossing",
+      "decision": "l0 x l2",
+      "source": "planned",
+      "rule": "unmet-vote",
+      "detail": "votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "unmet-vote",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": false,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_crossing",
+      "decision": "l1 x l2",
+      "source": "planned",
+      "rule": "unmet-vote",
+      "detail": "votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "unmet-vote",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": false,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|sec1:L",
+      "subject_type": "corridor",
+      "aspect": "corridor_crossing",
+      "decision": "l2 x l2",
+      "source": "planned",
+      "rule": "unmet-vote",
+      "detail": "votes turn-inside against at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start",
+      "sections": [
+        "sec1"
+      ],
+      "why": {
+        "rule": "unmet-vote",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": false,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 0 of l2+l3+l0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 1 of l2+l3+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l2) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 1 of l2+l3+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l2`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l2"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l3+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> sec1__entry_right (l0) leg 0 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l3+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l3`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l2+l3+l0 (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `sec1`, `high`, `sec0`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "sec1",
+          "high",
+          "sec0"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 0 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l2`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l2"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l1`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l2+l1+l0 (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `sec1`, `high`, `sec0`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "sec1",
+          "high",
+          "sec0"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2+l3+l0 below l2+l1+l0",
+      "source": "planned",
+      "rule": "node-tie-declared",
+      "detail": "reads `__junction_sec0__exit_left -> sec1__entry_right (l0)`",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "node-tie-declared",
+        "read": [
+          "__junction_sec0__exit_left -> sec1__entry_right (l0)"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec1|sec0 group 0",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2+l3+l0 to l2+l1+l0 spaced 22",
+      "source": "planned",
+      "rule": "corner",
+      "detail": "",
+      "sections": [
+        "sec0",
+        "sec1"
+      ],
+      "why": {
+        "rule": "corner",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 0 of l3+l2",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 1 of l3+l2 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-inside for at __implicit____exit_right -> sec3__entry_top (l2) leg 1 start, turn-together for at __implicit____exit_right -> sec3__entry_top (l2) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-inside",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 1 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__implicit____exit_right -> sec3__entry_top (l2) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 1 of l3+l2",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l3`",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l3+l2 (membership not recorded) high",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `high`, `__implicit__`, `sec0`, `sec1`, `sec3`",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "high",
+          "__implicit__",
+          "sec0",
+          "sec1",
+          "sec3"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 0 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l2`",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l2"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l1`",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l2+l1+l0 (membership not recorded) high",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `high`, `__implicit__`, `sec1`",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "high",
+          "__implicit__",
+          "sec1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3+l2 below l2+l1+l0",
+      "source": "planned",
+      "rule": "low-travel",
+      "detail": "reads `y:margin|sec1`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`)",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "low-travel",
+        "read": [
+          "y:margin|sec1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": [
+          {
+            "rule": "low-weighed",
+            "read": [
+              "l0",
+              "l1",
+              "l2",
+              "l3"
+            ],
+            "votes": [],
+            "over": [],
+            "by": []
+          }
+        ]
+      }
+    },
+    {
+      "subject": "y:margin|__implicit__ group 1",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3+l2 to l2+l1+l0 spaced 12",
+      "source": "planned",
+      "rule": "bundle",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec0",
+        "sec1",
+        "sec3"
+      ],
+      "why": {
+        "rule": "bundle",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 0 of l3",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l3 (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `sec2`, `high`, `__implicit__`",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "sec2",
+          "high",
+          "__implicit__"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 0 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l1) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l1 lane 1 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l2`",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l2"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0 after the lane before it in its channel",
+      "source": "planned",
+      "rule": "majority",
+      "detail": "votes turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start, turn-together for at __junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "majority",
+        "read": [],
+        "votes": [
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 0 start"
+          },
+          {
+            "kind": "turn-together",
+            "agrees": true,
+            "end": "__junction_sec0__exit_left -> __implicit____entry_left (l0) leg 3 end"
+          }
+        ],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l0 lane 2 of l2+l1+l0",
+      "source": "planned",
+      "rule": "lane-past",
+      "detail": "reads `l1`",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "lane-past",
+        "read": [
+          "l1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l2+l1+l0 (membership not recorded) high",
+      "source": "planned",
+      "rule": "hug",
+      "detail": "reads `high`, `__implicit__`",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "hug",
+        "read": [
+          "high",
+          "__implicit__"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 below l2+l1+l0",
+      "source": "planned",
+      "rule": "low-travel",
+      "detail": "reads `x:sec2|__implicit__`; resting on low-weighed (reads `l0`, `l1`, `l2`, `l3`)",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "low-travel",
+        "read": [
+          "x:sec2|__implicit__"
+        ],
+        "votes": [],
+        "over": [],
+        "by": [
+          {
+            "rule": "low-weighed",
+            "read": [
+              "l0",
+              "l1",
+              "l2",
+              "l3"
+            ],
+            "votes": [],
+            "over": [],
+            "by": []
+          }
+        ]
+      }
+    },
+    {
+      "subject": "x:sec2|__implicit__ group 2",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 to l2+l1+l0 spaced 12",
+      "source": "planned",
+      "rule": "bundle",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec2"
+      ],
+      "why": {
+        "rule": "bundle",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:sec2|margin group 3",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l3 lane 0 of l3",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "sec2"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "y:sec2|margin group 3",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l3 (membership not recorded) low",
+      "source": "planned",
+      "rule": "against",
+      "detail": "reads `low`, `sec2`",
+      "sections": [
+        "sec2"
+      ],
+      "why": {
+        "rule": "against",
+        "read": [
+          "low",
+          "sec2"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:__implicit__|sec1 group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "l2 lane 0 of l2",
+      "source": "planned",
+      "rule": "lane-floor",
+      "detail": "",
+      "sections": [
+        "__implicit__",
+        "sec1"
+      ],
+      "why": {
+        "rule": "lane-floor",
+        "read": [],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    },
+    {
+      "subject": "x:__implicit__|sec1 group 4",
+      "subject_type": "corridor",
+      "aspect": "corridor_seat",
+      "decision": "block l2 (membership not recorded) centred",
+      "source": "planned",
+      "rule": "centre",
+      "detail": "reads `low`, `__implicit__`, `high`, `sec1`",
+      "sections": [
+        "__implicit__",
+        "sec1"
+      ],
+      "why": {
+        "rule": "centre",
+        "read": [
+          "low",
+          "__implicit__",
+          "high",
+          "sec1"
+        ],
+        "votes": [],
+        "over": [],
+        "by": []
+      }
+    }
+  ],
+  "summary": {
+    "inferred": 17,
+    "synthetic": 1,
+    "planned": 105
+  },
+  "plans": {
+    "lane_plan": "sealed",
+    "corridor_record": "recorded",
+    "error": null
+  },
+  "filter": {
+    "section": null,
+    "station": null
+  }
+}

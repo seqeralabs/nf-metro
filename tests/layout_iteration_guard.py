@@ -207,6 +207,7 @@ ROUTING_MODULES = frozenset(
         "corridor_plan.py",
         "corridor_membership.py",
         "corridor_order.py",
+        "corridor_rules.py",
         "envelope_settlement.py",
         "fan_geometry.py",
         "fan_ordering.py",

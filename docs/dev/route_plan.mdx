@@ -563,7 +563,13 @@ Historical population and grant totals from the measurement program are recorded
 `merge_around_below_leftmost` shows where the shared-channel decision lives.
 Its route system converges twice, and both trunks travel one inter-row channel.
 Both trunks are runs of one corridor in the corridor record, which orders them and seats each on its own block of lanes at pitch, so neither convergence plan proposes a lane its sibling holds: each reads its trunk's coordinate from its members' seats.
-Two neighbouring blocks owe each other a spacing stated by what the pair is (`spacing` in `layout/corridor_order.py`): `BUNDLE_TO_BUNDLE_CLEARANCE`, a corner radius more where one crosses or meets the other's turn, and the least spacing where both stand in a strip no grid boundary parts, which no widening can move apart.
+Two neighbouring blocks owe each other a spacing stated by what the pair is (`spacing_why` in `layout/corridor_order.py`): `BUNDLE_TO_BUNDLE_CLEARANCE`, a corner radius more where one crosses or meets the other's turn, and the least spacing where both stand in a strip no grid boundary parts, which no widening can move apart.
+Every rule that orders a corridor's items, picks a strip's low side, records a corridor crossing, or sets a seat's lane index, block side, block order or spacing is a member of `CorridorRule` in `layout/corridor_rules.py`, stated once in that member's docstring with the drawing rule it serves and what it reads.
+The record holds, beside each such value, a `CorridorWhy` taken where the value is decided: the rule, what it read, the votes it counted, the other rules in play and the reasons it rests on (`CorridorItem.why`, `CorridorOrders.low_why`, `CorridorCrossing.why`, `SeatLane.after` and `.why`, `SeatBlock.seat`, `SeatGroup.order_why` and `.spacing_why`).
+Where a merge orders two items nothing relates directly, the reason is read from what the merge recorded as it ran (`merge_relations`' `on_release`), never inferred afterwards.
+None of these fields takes part in equality.
+Provenance stops at the record: which lanes form one block, the cohort compiler's compatibility verdicts, membership templates and `CorridorPlan` paths name no rule.
+`nf-metro explain` prints the record's reasons beside the lane plan's.
 The room is owed before anything routes: `widen_gaps_for_seats` (`layout/envelope_settlement.py`) widens each row and column gap, once per boundary in grid order, by the width `gap_need` reads it short of for the seats.
 `SHARED_TRUNK_CHANNEL` stays as a feasibility condition: two trunks the seats leave inside one turn radius of each other are refused, never re-seated.
 

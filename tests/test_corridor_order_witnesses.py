@@ -26,6 +26,7 @@ import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS
 from corridor_order_mutants import MUTANTS
 from test_corridor_order import ROOT, record_rows, record_seats
+from test_corridor_rules import LADDER
 from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
 
 import nf_metro.layout.corridor_order as order_module
@@ -48,7 +49,6 @@ from nf_metro.layout.corridor_order import (
     PinLane,
     SeatError,
     Vote,
-    VoteKind,
     _Rule,
     corridor_entries,
     headers_passed_clear,
@@ -57,6 +57,7 @@ from nf_metro.layout.corridor_order import (
     without_headers,
 )
 from nf_metro.layout.corridor_order import End as OrderEnd
+from nf_metro.layout.corridor_rules import CorridorRule, CorridorWhy, VoteKind
 from nf_metro.layout.routing.common import Direction
 from nf_metro.render.svg import build_render_plan
 
@@ -65,7 +66,7 @@ TOPOLOGIES = EXAMPLES / "topologies"
 FIXTURES = ROOT / "tests" / "fixtures"
 
 WITNESSES = {
-    "V1": [
+    "turn-together": [
         EXAMPLES / "guide" / "03_fan_out.mmd",
         TOPOLOGIES / "bottom_entry_fan_side_targets.mmd",
         TOPOLOGIES / "right_entry_over_top_tall_upstream.mmd",
@@ -75,20 +76,20 @@ WITNESSES = {
         TOPOLOGIES / "orbit_perp_exit_back_row_entry.mmd",
         TOPOLOGIES / "bt_entry_bundle_bypass.mmd",
     ],
-    "V1s": [
+    "straight-together": [
         FIXTURES
         / "curve_invariant_repros"
         / "bt_bottom_entry_source_beyond_channel.mmd",
         ROOT / "tests" / "data" / "gate_witnesses" / "f8401050.mmd",
     ],
-    "V3": [
+    "turn-inside": [
         TOPOLOGIES / "stacked_right_ports_coincident.mmd",
         EXAMPLES / "longread_variant_calling.mmd",
         FIXTURES / "opposing_entry_partial_port_line.mmd",
         FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
     ],
-    "V3c": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
-    "V3m": [
+    "turn-along-counter": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
+    "meet-run-end": [
         FIXTURES
         / "run_patterns"
         / "fork_top_exit_to_right_entries_below_and_level.mmd",
@@ -112,7 +113,7 @@ WITNESSES = {
     ],
 }
 """Per mutant, maps whose record it changes: the gate's per-orientation map
-witnesses for V1 (LR, TB, BT flows and band orders)."""
+witnesses for turn-together (LR, TB, BT flows and band orders)."""
 
 READING_ORDER_MAPS = (
     EXAMPLES / "genomeassembly.mmd",
@@ -378,7 +379,9 @@ def _decisions(inputs: OrderInputs) -> dict[tuple[Any, ...], int]:
     items = rule.items()
     cos = rule.cooccurrences(items)
     chains = rule.chains(cos, items)
-    decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked, items))
+    decision, _margin, _why = rule.decide(
+        chains.root, rule.votes(cos, chains.linked, items)
+    )
 
     def name(e: Entry) -> tuple[Any, ...]:
         return (e.edge, e.ordinal)
@@ -482,23 +485,53 @@ def test_a_turned_header_is_read_on_the_side_it_stands(turn: _Turn) -> None:
 def _vote(k: int, rel: int, join: bool, rank: int, leg: int = 0) -> Vote:
     edge = ("s", "t", "a")
     end = LegEnd(edge, leg, True)
-    return Vote(k, rel, join, rank, end, VoteKind.V3, runs=frozenset({(edge, leg)}))
+    return Vote(
+        k, rel, join, rank, end, VoteKind.TURN_INSIDE, runs=frozenset({(edge, leg)})
+    )
 
 
 @pytest.mark.parametrize(
-    ("votes", "decision", "mutant"),
+    ("votes", "decision", "rule", "mutant"),
     [
-        pytest.param([_vote(0, 1, False, 0, 1)] * 2 + [_vote(0, -1, True, 0)], 1, "T1"),
-        pytest.param([_vote(0, 1, False, 0), _vote(0, -1, True, 1)], 1, "Toff"),
-        pytest.param([_vote(0, 1, False, 0, 1), _vote(0, -1, True, 1)], -1, "T2"),
-        pytest.param([_vote(0, 1, False, 1), _vote(0, -1, False, 0)], -1, "T3"),
+        pytest.param(
+            [_vote(0, 1, False, 0, 1)] * 2 + [_vote(0, -1, True, 0)],
+            1,
+            CorridorRule.MAJORITY,
+            "T1",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0), _vote(0, -1, True, 1)],
+            1,
+            CorridorRule.TURN_OFF_TIE,
+            "Toff",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0, 1), _vote(0, -1, True, 1)],
+            -1,
+            CorridorRule.JOIN_TIE,
+            "T2",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 1), _vote(0, -1, False, 0)],
+            -1,
+            CorridorRule.FIRST_SECTION_TIE,
+            "T3",
+        ),
+        pytest.param(
+            [_vote(0, 1, False, 0), _vote(0, -1, False, 0)._replace(placed=True)],
+            -1,
+            CorridorRule.PLACED_TIE,
+            "Tplaced",
+        ),
     ],
 )
 def test_a_tier_decides_a_tie_of_the_tiers_before_it(
-    votes: list[Any], decision: int, mutant: str
+    votes: list[Any], decision: int, rule: CorridorRule, mutant: str
 ) -> None:
     keyed = {i: vote for i, vote in enumerate(votes)}
-    assert _Rule.decide([0], keyed)[0] == {0: decision}
+    decided, _margin, why = _Rule.decide([0], keyed)
+    assert decided == {0: decision}
+    assert (why[0].rule, why[0].over) == (rule, LADDER[: LADDER.index(rule)])
     with MUTANTS[mutant]():
         assert _Rule.decide([0], keyed)[0] != {0: decision}
 
@@ -583,8 +616,15 @@ def test_a_cycle_breaks_at_its_lightest_relation() -> None:
     assert [item.line for item in found.orders[_KEY]] == ["a", "c", "b"]
     assert [item.line for item in unweighted.orders[_KEY]] != ["a", "c", "b"]
     assert [c for c in found.crossings if c.corner is None] == [
-        order_module.CorridorCrossing(_KEY, ("a", "b", "c"), None)
+        order_module.CorridorCrossing(
+            _KEY,
+            ("a", "b", "c"),
+            None,
+            why=CorridorWhy(CorridorRule.CYCLE, ("a", "b", "c")),
+        )
     ]
+    (cycle,) = [c for c in found.crossings if c.corner is None]
+    assert cycle.why == CorridorWhy(CorridorRule.CYCLE, ("a", "b", "c"))
 
 
 def test_a_chain_weighs_once_however_often_its_pair_cooccurs() -> None:
@@ -637,12 +677,20 @@ def test_the_position_model_orders_bands_and_gaps() -> None:
 def _decided(orders: CorridorOrders) -> tuple[Any, ...]:
     return (
         {
-            key: [(item.line, frozenset(item.entries)) for item in items]
+            key: [
+                (item.line, frozenset(item.entries), _why(item.why)) for item in items
+            ]
             for key, items in orders.orders.items()
         },
         dict(orders.low_travel),
-        Counter(orders.crossings),
+        {strip: _why(why) for strip, why in orders.low_why.items()},
+        Counter((c, _why(c.why)) for c in orders.crossings),
     )
+
+
+def _why(why: CorridorWhy | None) -> tuple[Any, ...] | None:
+    """*why* whatever order its votes were cast in."""
+    return why and (why.rule, why.read, frozenset(why.votes), why.over)
 
 
 @pytest.mark.parametrize("path", READING_ORDER_MAPS, ids=lambda p: p.stem)
@@ -652,7 +700,8 @@ def test_no_decision_follows_the_order_leg_pairs_are_read_in(
     """Every order decision a render of the map takes, taken again with the
     pairs of legs that lie beside each other read in four other orders,
     gives the same orders, low sides and crossings, each at the same corner
-    with the same leg ends."""
+    with the same leg ends, and each named by the same rule reading the same
+    votes."""
     decide = order_module.decide_orders
     pairs = _Rule.cooccurrences
     seed: list[int] = []
