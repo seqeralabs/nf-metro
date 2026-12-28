@@ -255,7 +255,7 @@ def _perpendicular_seams(
         port_id: offsets
         for port_id, seamed in planner.perpendicular_seams().items()
         if plan.tracks.perpendicular.get(port_id)
-        == (offsets := {lid: s.offset for lid, s in seamed.items()})
+        == (offsets := {lid: s.lane for lid, s in seamed.items()})
     }
 
 

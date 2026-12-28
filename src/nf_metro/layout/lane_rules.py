@@ -170,37 +170,36 @@ class LaneRule(Enum):
     """A line on no entry of the section is *born* in it.  A born line that
     leaves a flow-side exit, on whose level run it is born, beside lines that
     entered the section moves past each of them whose nearest consumer lies,
-    across the exit's travel, beyond its own: to the end of the order when
-    that holds of all of them on one side, else just past the last it lies
-    beyond.  A consumer's side is its grid cell's lateral from the exit
-    (reversed for a far-side approach); one on the exit's band takes the
-    approach the exit records to it, or the entry's own when it states a side
-    across a parallel travel.  Where no consumer separates them, the born
-    line lies on the side it joins its consumer entries from (level from the
-    exit, else each other source's side in the entry's travel), when all its
-    sides lie at or past all of theirs and differ; else, where the exit
-    carries only it and them, they all head for one entry and nothing else,
-    and no other node feeds that entry, on the side it *turns off* that
-    entry's travel to, as the bundle keeps its sides from the exit to the
-    entry (a second feeding bundle merges into the entry's order, and a
-    second born line at the exit takes its own side of them, so either way
-    the turn-offs of the exit's lines say nothing of the side the line lies
-    there).  A line turns off a perpendicular entry where it turns into its
-    consumer, toward that turn, and a flow-side entry at the last node it
-    reaches on the port's lane coordinate, toward the side it then steps to;
-    one ending on that coordinate turns off to no side at the node it ends
-    at, and one leaving by a flow-side exit on it turns off nowhere, never
-    nearer than another.  Paired with one of them, it lies on the side it
-    turns to where it turns off nearer, and away from that line's turn where
-    that line turns off nearer, so on its own turn's side of a line turning
-    the other way whichever is nearer; the pair gives no side where the
-    nearer of the two turns off to no side (one ending there is not crossed
-    by the other turning off past it), or they turn off level.  It lies on
-    the side every pairing gives where all agree, so a line turning off
-    between two of them can still take a side; on neither where two pairings
-    differ or one gives no side, or a turn-off is unknown (it forks, leaves
-    the section, reaches a consumer level with a perpendicular entry, or a
-    perpendicular exit first).  With no side it keeps its place in the order.
+    across the exit's travel, beyond its own: to the end of the order when that
+    holds of all of them on one side, else just past the last it lies beyond.
+    A consumer's side is its grid cell's lateral from the exit (reversed for a
+    far-side approach); one on the exit's band takes the approach the exit
+    records to it, or the entry's own when it states a side across a parallel
+    travel.  Where no consumer separates them, the born line lies on the side
+    it joins its consumer entries from (level from the exit, else each other
+    source's side in the entry's travel: its cell, else its approach), when all
+    its sides lie at or past all of theirs and differ; else, where the exit
+    carries only it and them, they all head for one entry and nothing else, and
+    no other node feeds that entry, on the side it *turns off* that entry's
+    travel to, as the bundle keeps its sides from the exit to the entry (a
+    second feeding bundle merges into the entry's order, and a second born line
+    at the exit takes its own side of them, so either way the turn-offs of the
+    exit's lines say nothing of the side the line lies there).  A line turns
+    off a perpendicular entry where it turns into its consumer, toward that
+    turn, and a flow-side entry at the last node it reaches on the port's lane
+    coordinate, toward the side it then steps to; one ending on that coordinate
+    turns off to no side at the node it ends at, and one leaving by a flow-side
+    exit on it turns off nowhere, never nearer than another.  Paired with one
+    of them, it lies on the side it turns to where it turns off nearer, and
+    away from that line's turn where that line turns off nearer, so on its own
+    turn's side of a line turning the other way whichever is nearer; the pair
+    gives no side where the nearer of the two turns off to no side (one ending
+    there is not crossed by the other turning off past it), or they turn off
+    level.  It lies on the side every pairing gives where all agree, so a line
+    turning off between two of them can still take a side; on neither where two
+    pairings differ or one gives no side, or a turn-off is unknown (it forks,
+    leaves the section, reaches a consumer level with a perpendicular entry, or
+    a perpendicular exit first).  With no side it keeps its place in the order.
     A run moves its born lines this way too, and applies its section's
     :attr:`PEEL_ORDER` and :attr:`PARTING_ORDER`.  Serves drawing rule 1."""
 
@@ -230,8 +229,13 @@ class LaneRule(Enum):
     the run feeding its first node in its own travel along the run (a node of
     another part of the same level run, read through bypass-V helpers, is not
     off it), or for a line nothing feeds there, of the nearest consumer its
-    last node leaves to.  Ties fall to the source's lane, then the section
-    slot.  Serves drawing rule 1."""
+    last node leaves to.  A line fed from several sources arrives from the
+    one running level into the run's port along its travel, whose lane cannot
+    step on that straight; else from the one bringing the most of the run's
+    other lines with it, the nearest among those: a lone feeder that turns in
+    joins its line's lane in the bundle rather than ordering the bundle.
+    Ties fall to the source's lane, then the section slot.  Serves drawing
+    rule 1."""
 
     TURNED_IN = "turned-in"
     """A line a perpendicular entry of the section turns into the run
@@ -260,9 +264,9 @@ class LaneRule(Enum):
     Serves drawing rules 5 and 2."""
 
     CARRIED_ORDER = "carried-order"
-    """An exit carries, on lines it shares with an upstream exit it descends
-    from, that exit's order where both reach one entry, or where a U-turn
-    from the upstream exit into an entry of the section passes it on the
+    """An exit carries, on two or more lines it shares with an upstream exit it
+    descends from, that exit's order where both reach one entry, or where a
+    U-turn from the upstream exit into an entry of the section passes it on the
     side the exit's lines head for, into the band next to it at or behind the
     exit: both then run back along the one gap as one trunk.  Serves drawing
     rules 5 and 12."""

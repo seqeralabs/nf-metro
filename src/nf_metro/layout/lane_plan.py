@@ -681,9 +681,8 @@ class _Tracks:
     def _turn_crossings(
         self, port_id: str, consumers: Sequence[ConsumerTurn], own: Mapping[str, int]
     ) -> None:
-        """Record each line a perpendicular entry hands a farther consumer
-        that lies, at the port, on the turn's side of lines turning the same
-        way into a nearer one: it crosses them where they turn."""
+        """Record each :attr:`LaneRule.TURN_CROSSING` at perpendicular entry
+        *port_id*, *own* its lines' offsets."""
         graph = self.graph
         reach = {t.consumer_id: self._turn_reach(port_id, t) for t in consumers}
         for far in consumers:
@@ -1009,9 +1008,8 @@ class _Tracks:
         pins: Mapping[str, object],
         lanes: Mapping[str, int],
     ) -> None:
-        """A pinned line whose lane at *entry_id* lies across lines of a
-        feeding bundle that does not carry it from the side *ascending* puts it
-        crosses those lines there."""
+        """Record each :attr:`LaneRule.SEAM_PIN_CROSSING` at *entry_id*,
+        *ascending* its order up the lanes."""
         rank = {lid: i for i, lid in enumerate(ascending)}
         section_id = self.graph.ports[entry_id].section_id
         feeders = sorted(self._feeders(entry_id).items())
@@ -1045,8 +1043,7 @@ class _Tracks:
         return feeding
 
     def _record_interleaves(self, entry_id: str) -> None:
-        """A line whose lane at *entry_id* lies between the lanes of a
-        feeding exit's bundle that does not carry it crosses that bundle."""
+        """Record each :attr:`LaneRule.INTERLEAVE_CROSSING` at *entry_id*."""
         graph = self.graph
         lines = graph.station_lines(entry_id)
         if any((entry_id, lid) not in self.lanes for lid in lines):
@@ -1067,10 +1064,7 @@ class _Tracks:
                     )
 
     def _record_corridor_joins(self, entry_id: str) -> None:
-        """Sources off *entry_id*'s level, ahead along its travel axis, join one
-        corridor toward it from their side: a later joiner's line lying past an
-        earlier one's from that side, across the entry's travel, crosses it (a
-        bundle keeps its travel order round its turns)."""
+        """Record each :attr:`LaneRule.CORRIDOR_JOIN_CROSSING` at *entry_id*."""
         graph, port, lanes = self.graph, self.graph.stations[entry_id], self.lanes
         tx, ty = direction_vector(port_travel(graph.ports[entry_id]))
         ux, uy = abs(tx), abs(ty)
@@ -1226,8 +1220,7 @@ class _Tracks:
     def _born_order(
         self, sec: _Section, order: Sequence[str], born: set[str]
     ) -> list[str]:
-        """*order* with each born line moved past the lines it leaves an exit
-        with to the side its consumer lies, or joins its consumer from."""
+        """*order* with its born lines moved by :attr:`LaneRule.BORN_SIDE`."""
         graph = self.graph
         out = list(order)
         exits = [
@@ -1290,9 +1283,8 @@ class _Tracks:
 
     def _joined_side(self, exit_id: str, lid: str, kept: Sequence[str]) -> int:
         """The side, across *exit_id*'s travel, *lid* takes of *kept* by the
-        sides each also joins its consumers from, else by the side it turns
-        off the entry they reach (:meth:`_turn_side`); ``0`` when that gives
-        none."""
+        sides each joins its consumers from, else by :meth:`_turn_side`
+        (:attr:`LaneRule.BORN_SIDE`); ``0`` for none."""
         mine = self._join_sides(exit_id, lid)
         theirs = [self._join_sides(exit_id, m) for m in kept]
         known = [t for t in theirs if t is not None]
@@ -1306,18 +1298,9 @@ class _Tracks:
         return self._turn_side(exit_id, lid, kept)
 
     def _turn_side(self, exit_id: str, lid: str, mates: Sequence[str]) -> int:
-        """The side, across *exit_id*'s travel, *lid* takes of *mates* where
-        *exit_id* carries them and nothing else, they all leave it for one
-        entry and nothing else, and that entry is fed by *exit_id* alone, so
-        it crosses none of them where they turn off the entry's travel (a
-        bundle keeps its sides from the exit to the entry, and no other line
-        joins it on the way): the side every pairing of it with one mate
-        gives (:func:`_turn_order`), where all agree, so a line turning off
-        nearer than one mate and farther than another can still take a side.
-        ``0`` where two pairings differ, or one gives none: the nearer of it
-        and the mate turns off to no side, or they turn off level; or where
-        any turn-off is unknown
-        (:meth:`_turn_off`)."""
+        """The side, across *exit_id*'s travel, *lid* takes of *mates* by where
+        they turn off the entry they reach (:attr:`LaneRule.BORN_SIDE`), every
+        pairing by :func:`_turn_order`; ``0`` for none."""
         if set(self.graph.station_lines(exit_id)) != {lid, *mates}:
             return 0
         ends = {
@@ -1346,8 +1329,7 @@ class _Tracks:
 
     def _join_sides(self, exit_id: str, lid: str) -> set[int] | None:
         """The sides, across *exit_id*'s travel, *lid* joins its consumer
-        entries from: level for the connector from *exit_id*, and each other
-        source's side in the entry's travel (its cell, else its approach)."""
+        entries from (:attr:`LaneRule.BORN_SIDE`)."""
         graph, builder = self.graph, self.builder
         sides = {0}
         for node in _consumers(builder.graph, exit_id, lid):
@@ -1410,8 +1392,8 @@ class _Tracks:
         return _closest(r.lateral for r in reaches)
 
     def _peel_chains(self, section_id: str, born: set[str]) -> list[list[str]]:
-        """Per flow-side exit opening one divergence fan, its born lines in
-        the fan's peel order, ascending the section's lanes."""
+        """Per exit, its born lines by :attr:`LaneRule.PEEL_ORDER`, ascending
+        the section's lanes."""
         graph = self.graph
         section = graph.sections[section_id]
         out = []
@@ -1475,9 +1457,9 @@ class _Tracks:
         side: Callable[[str], tuple[float, float]],
         sense: int,
     ) -> list[str]:
-        """*chain* with the lines of each tie on *side* that land on one
-        flow-side entry's fan-plan carrier, in their places, in the carrier's
-        slot order read across the exit's lanes (*sense*)."""
+        """*chain* with each tie on *side* ordered by
+        :attr:`LaneRule.FAN_LANDING` in the places it holds, *sense* the
+        exit's lane sense."""
         graph = self.graph
         landing: dict[tuple[tuple[float, float], str], list[tuple[int, str]]] = {}
         for lid in chain:
@@ -1499,10 +1481,10 @@ class _Tracks:
         return out
 
     def _parting(self, exit_id: str, group: Sequence[str]) -> dict[str, _Reach] | None:
-        """Each line's nearest reach, across the travel of the exit where the
-        bundle leaving *exit_id* first parts, of the side it heads for there;
-        ``None`` where the bundle parts inside a section or the sides of a
-        line forking right past that exit straddle another's."""
+        """Each line's nearest reach toward the side it heads for where the
+        bundle leaving *exit_id* first parts, the key
+        :attr:`LaneRule.PARTING_ORDER` sorts by; ``None`` where that rule does
+        not apply."""
         graph = self.graph
         followed: set[str] = set()
         while exit_id not in followed:
@@ -1882,8 +1864,7 @@ class _Tracks:
         return order
 
     def _carried_orders(self, section_id: str) -> dict[str, list[list[str]]]:
-        """Per exit, the orders it carries: on two or more lines it shares
-        with an upstream exit it descends from, where both reach one entry."""
+        """Per exit, the orders :attr:`LaneRule.CARRIED_ORDER` has it carry."""
         graph = self.graph
         out: dict[str, list[list[str]]] = {}
         for exit_id in graph.sections[section_id].exit_ports:
@@ -2519,7 +2500,7 @@ class _Tracks:
     def _keep_bundles(
         self, run: _Run, order: Sequence[str], mates: Sequence[tuple[str, str]]
     ) -> list[str]:
-        """*order* with every bundle-mate pair in its bundle's order."""
+        """*order* by :attr:`LaneRule.LATER_PART_BUNDLES`."""
         position = {lid: i for i, lid in enumerate(order)}
         succ: dict[str, set[str]] = {lid: set() for lid in run.present}
         for a, b in mates:
@@ -2534,11 +2515,7 @@ class _Tracks:
 
     def _arrival(self, run: _Run, lid: str) -> _Arrival:
         """*lid*'s arrival key, neighbour lane, nest key and joining station on
-        *run*.  A line fed from several sources arrives from the one running
-        level into the run's port along its travel, whose lane cannot step on
-        that straight; else from the one bringing the most of the run's other
-        lines with it, the nearest among those: a lone feeder that turns in
-        joins its line's lane in the bundle rather than ordering the bundle."""
+        *run* (:attr:`LaneRule.ARRIVAL`)."""
         graph, sec, sid = self.graph, run.sec, run.sec.id
         carriers = sorted(
             (n for n in run.members if lid in graph.station_lines(n)),
@@ -2999,10 +2976,8 @@ class _Tracks:
         self, run: _Run, lid: str, fixed: Mapping[str, int]
     ) -> tuple[int, _Mates]:
         """The side, in lanes, *lid* takes of the fixed lines it is born
-        beside and parts from, with those lines: past them where it heads
-        for a side beyond theirs, else, where it and they all head for one
-        side through one flow-side exit, the side it turns off the entry
-        beyond to (:meth:`_turn_side`); ``0`` when undecided."""
+        beside and parts from by :attr:`LaneRule.SEAMED_SIDE`, with those
+        lines; ``0`` when undecided."""
         graph = self.graph
         start = min(
             (n for n in run.members if lid in graph.station_lines(n)),
@@ -3058,8 +3033,8 @@ class _Tracks:
     def _arrival_mates(
         self, joins: str | None, side: float, fixed: Mapping[str, int]
     ) -> tuple[int, _Mates]:
-        """A line joining the run from an in-section source on one side takes
-        that side of the fixed lines at the station it joins."""
+        """The side and fixed lines :attr:`LaneRule.SEAMED_SIDE` gives a line
+        joining the run from an in-section source."""
         if joins is None or abs(side) <= _SIDED:
             return 0, ()
         mates = tuple(m for m in fixed if m in self.graph.station_lines(joins))
@@ -3397,11 +3372,7 @@ def _past(mine: set[int], theirs: Sequence[set[int]]) -> int:
 
 def _turn_order(mine: _TurnOff, theirs: _TurnOff) -> int:
     """The side a line turning off at *mine* lies of one turning off at
-    *theirs* so the two do not cross: the side of the nearer turn-off, which
-    for two turning to opposite sides is the line's own turn either way; a
-    line that runs on turns off at infinity and is never nearer.  ``0``
-    where the nearer turns off to no side (a line ending there), neither
-    turns to a side, or they turn off level."""
+    *theirs*, one pairing of :attr:`LaneRule.BORN_SIDE`; ``0`` for none."""
     (a, s), (b, t) = mine, theirs
     if abs(a - b) <= SAME_COORD_TOLERANCE:
         return 0
