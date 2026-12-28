@@ -167,6 +167,7 @@ examples/topologies/fan_bypass_nesting.mmd 4
 examples/topologies/fan_bypass_shared_band.mmd 0
 examples/topologies/fan_in_merge.mmd 0
 examples/topologies/fan_over_top_reach_order.mmd 0
+examples/topologies/fan_seam_straight_carrier.mmd 4
 examples/topologies/fan_top_entry_over_tall_section.mmd 0
 examples/topologies/fanin_distant_terminus.mmd 0
 examples/topologies/fanin_join_diff_length_branches.mmd 0

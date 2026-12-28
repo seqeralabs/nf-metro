@@ -1,0 +1,37 @@
+%%metro diamond_style: symmetric
+%%metro title: Fan Seam Straight Carrier
+%%metro line: a | Line A
+%%metro line: c | Line C
+%%metro line: d | Line D
+%%metro grid: source | 0,0
+%%metro grid: first | 1,0
+%%metro grid: second | 2,0
+%%metro grid: sink | 3,0
+
+graph LR
+    subgraph source [Source]
+        %%metro exit: right | a, c, d
+        input[Input]
+    end
+
+    subgraph first [Align]
+        %%metro entry: left | a
+        %%metro exit: right | a
+        align[Align]
+    end
+
+    subgraph second [Call]
+        %%metro entry: left | c, d
+        %%metro exit: right | c, d
+        call[Call]
+    end
+
+    subgraph sink [Report]
+        %%metro entry: left | a, c, d
+        report[Report]
+    end
+
+    input -->|a| align
+    input -->|c,d| call
+    align -->|a| report
+    call -->|c,d| report
