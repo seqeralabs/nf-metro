@@ -151,6 +151,14 @@ def test_the_unwitnessed_rules_are_these() -> None:
     }
 
 
+def test_every_branch_gap_is_a_witnessed_rule_s_with_an_owner() -> None:
+    witnessed = {_member_key(w.member) for w in WITNESSES}
+    for gap in corridor_rule_witnesses.BRANCH_GAPS:
+        assert _member_key(gap.member) in witnessed, gap.member
+        assert gap.branch and gap.reason
+        assert re.fullmatch(r"#\d+|7[a-z]{2}-[0-9a-z]+", gap.owner), gap.owner
+
+
 def test_every_unwitnessed_rule_has_a_verdict_and_an_owner() -> None:
     for entry in UNWITNESSED:
         assert entry.verdict in {"DEAD", "NO_WITNESS_YET", "FAIL_CLOSED"}

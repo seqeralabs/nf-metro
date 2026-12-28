@@ -47,43 +47,41 @@ def show(why: CorridorWhy) -> str:
     return " ".join(parts)
 
 
-def _entries(record: CorridorRecord) -> Iterator[tuple[str, str]]:
+def whys(record: CorridorRecord) -> Iterator[tuple[str, str, CorridorWhy]]:
+    """Every why of *record*, with the name of the place holding it and what
+    that place states beside it."""
     orders = record.orders
     for key, items in orders.orders.items():
         for x, y in pairwise(items):
             assert y.why is not None
-            yield f"item {key_name(key)} {x.line}<{y.line}", show(y.why)
+            yield f"item {key_name(key)} {x.line}<{y.line}", "", y.why
     for strip, why in orders.low_why.items():
-        low = orders.low_travel[strip].value
-        yield f"low {strip_name(strip)}", f"{low} {show(why)}"
+        yield f"low {strip_name(strip)}", f"{orders.low_travel[strip].value} ", why
     for c in record.crossings:
         corner = "" if c.corner is None else f"at {_end(c.corner)} "
-        name = f"crossing {key_name(c.key)} {'x'.join(c.lines)}"
-        yield name, corner + show(c.why)
+        assert c.why is not None
+        yield f"crossing {key_name(c.key)} {'x'.join(c.lines)}", corner, c.why
     for group in record.seats.groups:
         for block in group.blocks:
             name = block_name(block)
             if block.seat is not None:
-                yield f"block {name}", f"side {block.side} {show(block.seat)}"
+                yield f"block {name}", f"side {block.side} ", block.seat
             for lane in block.lanes:
                 at = f"{name} {lane.line}@{lane.index}"
                 if lane.why is not None:
-                    yield f"lane {at}", show(lane.why)
+                    yield f"lane {at}", "", lane.why
                 if lane.after is not None:
-                    yield f"after {at}", show(lane.after)
+                    yield f"after {at}", "", lane.after
         for (low, high), why in zip(pairwise(group.blocks), group.order_why):
-            yield f"order {block_name(low)}<{block_name(high)}", show(why)
+            yield f"order {block_name(low)}<{block_name(high)}", "", why
         for (low_at, high_at, gap), why in zip(group.spacings, group.spacing_why):
             low, high = group.blocks[low_at], group.blocks[high_at]
-            yield (
-                f"spacing {block_name(low)}|{block_name(high)}",
-                f"{gap:g} {show(why)}",
-            )
+            yield f"spacing {block_name(low)}|{block_name(high)}", f"{gap:g} ", why
 
 
 def entries(record: CorridorRecord) -> dict[str, list[str]]:
     """Every entry of *record*, shown, under its name."""
     found: dict[str, list[str]] = defaultdict(list)
-    for name, shown in _entries(record):
-        found[name].append(shown)
+    for name, stated, why in whys(record):
+        found[name].append(stated + show(why))
     return {name: sorted(shown) for name, shown in found.items()}

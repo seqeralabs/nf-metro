@@ -9,12 +9,13 @@ drawn along and the connection it belongs to, with a fork junction written
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from corridor_record import entries, whys
 from rule_drawing import Drawn, Edge
 from rule_witnesses import (
     FIXTURES,
@@ -40,8 +41,8 @@ from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     EDGE_TO_BUNDLE_CLEARANCE,
 )
-from nf_metro.layout.corridor_rules import CorridorRule, VoteKind
-from nf_metro.layout.pass_metrics import bypass_clearance
+from nf_metro.layout.corridor_rules import CorridorRule, CorridorWhy, VoteKind
+from nf_metro.layout.pass_metrics import bypass_clearance, graph_layout_context
 
 EXAMPLES = ROOT / "examples"
 RUN_PATTERNS = FIXTURES / "run_patterns"
@@ -1585,4 +1586,188 @@ UNWITNESSED.append(
         "on both sides of it or the spans did not meet.",
         "#2320",
     )
+)
+
+
+# ---- branches no map takes
+
+
+@dataclass(frozen=True)
+class Decided:
+    """One map's corridor record and the inputs it is decided from."""
+
+    record: co.CorridorRecord
+    inputs: co.OrderInputs
+    ctx: Any
+    """The routing context the inputs were read in."""
+
+    def all_whys(self) -> Iterator[tuple[str, CorridorWhy]]:
+        """Every why of the record, those another rests on included, with the
+        kind of place that names it."""
+        for name, _stated, why in whys(self.record):
+            pending = [why]
+            while pending:
+                found = pending.pop()
+                pending.extend(found.by)
+                yield name.split(" ")[0], found
+
+    def names(self, member: Rule) -> bool:
+        return any(
+            why.rule is member
+            or member in why.over
+            or any(vote.kind is member for vote in why.votes)
+            for _kind, why in self.all_whys()
+        )
+
+    def redecided(self) -> co.CorridorRecord:
+        with graph_layout_context(self.ctx.graph):
+            orders = co.orders_of(self.inputs)
+            seats = co.corridor_seats(
+                self.inputs,
+                orders,
+                pitch=self.ctx.offset_step,
+                radius=self.ctx.curve_radius,
+                clearance=bypass_clearance(),
+            )
+        return replace(
+            self.record, seats=seats, orders=orders, crossings=orders.crossings
+        )
+
+    def moved_by(self, plant: Plant) -> bool:
+        """Whether *plant* changes any entry of the record."""
+        with pytest.MonkeyPatch.context() as planted:
+            plant(planted)
+            return entries(self.redecided()) != entries(self.record)
+
+
+@dataclass(frozen=True)
+class BranchGap:
+    """A way a rule decides or is labelled that no committed map takes."""
+
+    member: Rule
+    branch: str
+    reason: str
+    owner: str
+    taken: Callable[[Decided], bool]
+    """Whether a map takes the branch, so that the gap owes a witness."""
+
+
+def _some(applies: Callable[[str, CorridorWhy], bool]) -> Callable[[Decided], bool]:
+    return lambda decided: any(applies(*found) for found in decided.all_whys())
+
+
+def _moved(plant: Plant) -> Callable[[Decided], bool]:
+    return lambda decided: decided.moved_by(plant)
+
+
+def _runway_read_one_way() -> Plant:
+    return _wrap(
+        co._Seating,
+        "runway_binds",
+        lambda real, self, a, b, leave_minus_join: (
+            leave_minus_join == 1 and real(self, a, b, leave_minus_join)
+        ),
+    )
+
+
+def _later_statements_unlisted() -> Plant:
+    def state(self: Any, low: int, high: int, why: CorridorWhy) -> None:
+        self.before[low].add(high)
+        self.why.setdefault((low, high), why)
+
+    return _gut(co._Stated, "state", state)
+
+
+BRANCH_GAPS = (
+    BranchGap(
+        CorridorRule.JOG,
+        "the jog's spacing binds",
+        "A jog's spacing is named only where it exceeds what the two blocks owe "
+        "each other anyway, and on every map the pair owes at least as much.",
+        "7go-4",
+        _some(lambda kind, why: kind == "spacing" and why.rule is CorridorRule.JOG),
+    ),
+    BranchGap(
+        CorridorRule.RUNWAY,
+        "the leaver lies low of the joiner",
+        "Every map on which the runway term binds has the joiner on the low side.",
+        "7go-4",
+        _moved(_runway_read_one_way()),
+    ),
+    BranchGap(
+        CorridorRule.CYCLE,
+        "an item is placed ahead of one stalled behind it",
+        "Every item a cycle places has the stalled lane second, so none lists the "
+        "relation it reverses in over.",
+        "7go-4",
+        _some(
+            lambda kind, why: (
+                kind == "item" and why.rule is CorridorRule.CYCLE and bool(why.over)
+            )
+        ),
+    ),
+    BranchGap(
+        CorridorRule.LOW_WEIGHED,
+        "forced terms cancel and the weights decide",
+        "It needs forced terms of opposite sense in a strip where opposite lanes "
+        "also stand beside one another, and every such construction drew a "
+        "crossing or made a cycle of sections.",
+        "7go-4",
+        _some(
+            lambda kind, why: (
+                why.rule is CorridorRule.LOW_WEIGHED
+                and CorridorRule.LOW_FORCED in why.over
+            )
+        ),
+    ),
+    BranchGap(
+        CorridorRule.MAJORITY,
+        "the casts of one turn state different kinds",
+        "No map casts one turn as two kinds that a tier tells apart.",
+        "7go-4",
+        _moved(_gut(co, "_KINDS", co._KINDS[::-1])),
+    ),
+    BranchGap(
+        CorridorRule.MEETING_TURN,
+        "a later statement of one order is listed in over",
+        "No map states the order of two blocks twice.",
+        "7go-4",
+        _moved(_later_statements_unlisted()),
+    ),
+    BranchGap(
+        CorridorRule.HELD,
+        "a merge of blocks or lanes holds a relation",
+        "Unreachable: the two it names are neighbours in the merged order, so no "
+        "third lies on a path between them, and whatever freed the second went "
+        "before the first.",
+        "7go-4",
+        _some(
+            lambda kind, why: (
+                kind in {"order", "after"} and why.rule is CorridorRule.HELD
+            )
+        ),
+    ),
+    BranchGap(
+        CorridorRule.WEIGHED,
+        "chains stand behind the heavier relation",
+        "It needs chains ordering one lane pair oppositely, the lighter one tied "
+        "on its votes; every construction had a single chain or one decided by "
+        "majority on the losing side.",
+        "7go-4",
+        _some(lambda kind, why: why.rule is CorridorRule.WEIGHED and bool(why.over)),
+    ),
+    BranchGap(
+        CorridorRule.NODE_TIE_DECLARED,
+        "the turns at the node give both sides",
+        "It needs one pair of opposite-travel blocks whose legs at a node turn "
+        "off to both sides; every construction turned all one way or none, or "
+        "was refused.",
+        "7go-4",
+        _some(
+            lambda kind, why: (
+                why.rule is CorridorRule.NODE_TIE_DECLARED
+                and CorridorRule.TURNED in why.over
+            )
+        ),
+    ),
 )

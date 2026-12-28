@@ -21,7 +21,9 @@ from typing import Any
 
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
+from corridor_rule_witnesses import BRANCH_GAPS, Decided
 from lane_witnesses import repeated_statements
+from rule_witnesses import UNWITNESSED
 from test_corridor_order import CURATED
 
 import nf_metro.layout.corridor_order as order_module
@@ -719,3 +721,22 @@ def test_a_seat_without_its_rule_is_refused() -> None:
     block = SeatBlock((lane,), 1, 0)
     with pytest.raises(PlanMisuseError):
         CorridorSeats((SeatGroup((block,), ()),), 1.0, 1.0, 1.0)
+
+
+@corpus_check(CURATED, path_of=Path)
+def test_no_map_takes_what_is_declared_unwitnessed(path: Path) -> None:
+    """A member or a branch declared to have no witness is taken by no map; the
+    map that takes one is the witness it owes."""
+    record = _record(path)
+    found = CORRIDOR_REDECISIONS[path]
+    assert found.order_inputs is not None and found.stage is not None
+    decided = Decided(record, found.order_inputs, found.stage[0])
+    taken = [
+        entry.member.name
+        for entry in UNWITNESSED
+        if isinstance(entry.member, R | VoteKind) and decided.names(entry.member)
+    ]
+    taken += [
+        f"{gap.member.name}: {gap.branch}" for gap in BRANCH_GAPS if gap.taken(decided)
+    ]
+    assert not taken, taken
