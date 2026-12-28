@@ -1,0 +1,34 @@
+%%metro title: Held behind a feeder
+%%metro line: y | Y line | #e6007e
+%%metro line: x | X line | #2db572
+%%metro line: c | By line | #2b6cb0
+%%metro line: w | W line | #999999
+%%metro grid: e | 1,0
+%%metro grid: l1 | 0,1
+%%metro grid: l2 | 0,2
+%%metro grid: r2 | 1,2
+%%metro grid: l3 | 0,3
+
+graph LR
+    subgraph e [E]
+        ec[EC]
+        ey[EY]
+    end
+    subgraph l1 [L1]
+        lc[LC]
+    end
+    subgraph l2 [L2]
+        ly[LY]
+    end
+    subgraph r2 [R2]
+        w1[W1]
+        w2[W2]
+        w1 -->|w| w2
+        rx[RX]
+    end
+    subgraph l3 [L3]
+        lx[LX]
+    end
+    ly -->|y| ey
+    lc -->|c| ec
+    lx -->|x| rx

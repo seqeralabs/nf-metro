@@ -583,7 +583,8 @@
     "topologies/junction_left_exit_loop_round_below.mmd",
     "topologies/junction_left_exit_loop_round_hop.mmd",
     "topologies/bt_side_entry_clamp.mmd",
-    "topologies/own_return_wide_radius.mmd"
+    "topologies/own_return_wide_radius.mmd",
+    "topologies/held_behind_feeder_disjoint_lanes.mmd"
   ],
   "vertical_passthrough": [
     "guide/04_directions.mmd",

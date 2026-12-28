@@ -189,6 +189,7 @@ examples/topologies/fork_join_interior_label.mmd 86
 examples/topologies/funcprofiler_upstream.mmd 52
 examples/topologies/header_nudge.mmd 0
 examples/topologies/header_side_rotated.mmd 0
+examples/topologies/held_behind_feeder_disjoint_lanes.mmd 0
 examples/topologies/inrow_skip_breeze.mmd 0
 examples/topologies/inter_row_drop_section_clearance.mmd 0
 examples/topologies/inter_row_drop_section_clearance_row1.mmd 0
