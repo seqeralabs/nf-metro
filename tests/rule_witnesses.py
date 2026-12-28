@@ -39,7 +39,7 @@ Plant = Callable[[pytest.MonkeyPatch], None]
 
 @dataclass(frozen=True)
 class Shown:
-    """A second map, for a part of the rule the witness's own map does not
+    """Another map, for a part of the rule the witness's own map does not
     show; only the unbroken planner draws it."""
 
     path: Path
@@ -60,7 +60,7 @@ class Witness:
     kill_by: str
     guard: str | None
     note: str
-    also: Shown | None
+    also: tuple[Shown, ...]
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ def _witness(
     kill_by: str = "drawn",
     guard: str | None = None,
     note: str = "",
-    also: Shown | None = None,
+    also: tuple[Shown, ...] = (),
 ) -> Callable[[Callable[[Drawn], None]], Callable[[Drawn], None]]:
     def register(draws: Callable[[Drawn], None]) -> Callable[[Drawn], None]:
         WITNESSES.append(
@@ -319,6 +319,12 @@ def _fill_in_reverse_order(fill: Callable[..., Any]) -> Callable[..., Any]:
     return reversed_order
 
 
+def _lines_before_a_pin_fill_below_it_nearest_first(d: Drawn) -> None:
+    pin = d.off("target__entry_right", "direct")
+    assert d.off("target__entry_right", "feed_b") == pin - d.step
+    assert d.off("target__entry_right", "feed_a") == pin - 2 * d.step
+
+
 @_witness(
     LaneRule.SEAM_FILL,
     ROOT / "examples" / "variantprioritization.mmd",
@@ -327,6 +333,16 @@ def _fill_in_reverse_order(fill: Callable[..., Any]) -> Callable[..., Any]:
         _decides(LaneRule.SEAM_FILL, "run_pcgr__entry_left", "reference"),
     ),
     plant=_swap(lp, "_fill_round_pins", _fill_in_reverse_order),
+    also=(
+        Shown(
+            FIXTURES / "opposing_entry_partial_port_line.mmd",
+            _each(
+                _decides(LaneRule.SEAM_FILL, "target__entry_right", "feed_a"),
+                _decides(LaneRule.SEAM_FILL, "target__entry_right", "feed_b"),
+            ),
+            _lines_before_a_pin_fill_below_it_nearest_first,
+        ),
+    ),
 )
 def _a_filled_line_takes_the_next_lane_on_its_side(d: Drawn) -> None:
     before = d.off("run_cpsr__entry_left", "germline")
@@ -727,6 +743,12 @@ def _run_floor_a_lane_up(book: Any, key: Any, why: LaneWhy) -> LaneWhy:
     return why
 
 
+def _assert_on_lowest_slot(d: Drawn, node: str, line: str) -> None:
+    """*line* lies on the lowest section slot among *node*'s lines."""
+    slot = list(d.graph.lines).index
+    assert d.off(node, line) == min(map(slot, d.graph.station_lines(node))) * d.step
+
+
 @_witness(
     LaneRule.RUN_FLOOR,
     TOPOLOGIES / "tb_convergence_straight_drop.mmd",
@@ -735,13 +757,17 @@ def _run_floor_a_lane_up(book: Any, key: Any, why: LaneWhy) -> LaneWhy:
         _decides(LaneRule.RUN_FLOOR, "merge", "a"),
     ),
     plant=_rewrite_lanes(_run_floor_a_lane_up),
+    also=(
+        Shown(
+            TOPOLOGIES / "co_row_feeders_shared_diagonal.mmd",
+            _decides(LaneRule.RUN_FLOOR, "s0n1", "l2"),
+            lambda d: _assert_on_lowest_slot(d, "s0n1", "l2"),
+        ),
+    ),
 )
 def _a_run_takes_its_lowest_section_slot(d: Drawn) -> None:
-    slot = list(d.graph.lines).index
-    assert d.off("side", "b") == slot("b") * d.step
-    assert (
-        d.off("merge", "a") == min(map(slot, d.graph.station_lines("merge"))) * d.step
-    )
+    _assert_on_lowest_slot(d, "side", "b")
+    _assert_on_lowest_slot(d, "merge", "a")
 
 
 @_witness(
@@ -834,8 +860,19 @@ def _born_beside_nothing(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(lp._Tracks, "_arrival_mates", lambda self, joins, side, fixed: (0, ()))
 
 
-def _the_born_line_takes_the_first_lane_past(d: Drawn) -> None:
+def _the_born_line_takes_the_first_lane_below(d: Drawn) -> None:
     assert d.off("humann3", "multiqc") == d.off("humann3", "humann3") - d.step
+
+
+def _the_born_line_takes_the_first_lane_above(d: Drawn) -> None:
+    mates = (d.off("sec1__exit_right", m) for m in ("l0", "l3"))
+    assert d.off("sec1__exit_right", "l1") == max(mates) + d.step
+
+
+def _a_lane_is_left_for_the_later_line_below(d: Drawn) -> None:
+    mate = d.off("feed", "wrap")
+    assert d.off("feed", "straight") == mate - 2 * d.step
+    assert d.off("feed", "lower") == mate - d.step
 
 
 @_witness(
@@ -843,10 +880,25 @@ def _the_born_line_takes_the_first_lane_past(d: Drawn) -> None:
     TOPOLOGIES / "born_line_turns_off_first_perp_entry.mmd",
     records=_decides(LaneRule.SEAMED_SIDE, "m2", "l0"),
     plant=_born_beside_nothing,
-    also=Shown(
-        TOPOLOGIES / "funcprofiler_upstream.mmd",
-        _decides(LaneRule.SEAMED_SIDE, "humann3", "multiqc"),
-        _the_born_line_takes_the_first_lane_past,
+    also=(
+        Shown(
+            TOPOLOGIES / "funcprofiler_upstream.mmd",
+            _decides(LaneRule.SEAMED_SIDE, "humann3", "multiqc"),
+            _the_born_line_takes_the_first_lane_below,
+        ),
+        Shown(
+            REGRESSIONS / "cohort_reverse_frame_seating.mmd",
+            _decides(LaneRule.SEAMED_SIDE, "sec1__exit_right", "l1"),
+            _the_born_line_takes_the_first_lane_above,
+        ),
+        Shown(
+            TOPOLOGIES / "terminated_exit_lane_compaction.mmd",
+            _each(
+                _decides(LaneRule.SEAMED_SIDE, "feed", "lower"),
+                _decides(LaneRule.SEAMED_SIDE, "feed", "straight"),
+            ),
+            _a_lane_is_left_for_the_later_line_below,
+        ),
     ),
 )
 def _a_born_line_lies_beside_on_the_side_it_heads_for(d: Drawn) -> None:
