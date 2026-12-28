@@ -22,14 +22,22 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from test_lane_plan import recorded_seam_pins
 
 import nf_metro.layout.fan_ordering as fan_ordering_module
 import nf_metro.layout.fan_plans as fan_plans_module
 import nf_metro.layout.lane_plan as lane_plan_module
+import nf_metro.layout.lane_rules as lane_rules_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
 import nf_metro.layout.trailing_exits as trailing_exits_module
+from nf_metro.errors import PlanMisuseError
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.port_order_plan import PortOrderPlan
+from nf_metro.layout.port_order_plan import (
+    OrderRule,
+    PairWhy,
+    PortOrder,
+    PortOrderPlan,
+)
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
     Edge,
@@ -85,6 +93,7 @@ STATED_INPUTS = {
     lane_plan_module: frozenset({"fan_plans"}),
     fan_ordering_module: frozenset[str](),
     trailing_exits_module: frozenset[str](),
+    lane_rules_module: frozenset[str](),
 }
 
 # Ways to reach any of the above, or run a phase on a copy, without naming it.
@@ -117,13 +126,16 @@ ALLOWED_IMPORTS = {
             ("collections.abc", "Mapping"),
             ("collections.abc", "Sequence"),
             ("dataclasses", "dataclass"),
+            ("dataclasses", "field"),
             ("dataclasses", "replace"),
             ("enum", "Enum"),
             ("functools", "partial"),
+            ("typing", "NamedTuple"),
             ("heapq", "heapify"),
             ("heapq", "heappop"),
             ("heapq", "heappush"),
             ("nf_metro.errors", "PlanError"),
+            ("nf_metro.errors", "PlanMisuseError"),
             ("nf_metro.layout.constants", "SAME_Y_TOLERANCE"),
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "flow_port_sides"),
@@ -177,6 +189,7 @@ ALLOWED_IMPORTS = {
             ("contextlib", "contextmanager"),
             ("dataclasses", "dataclass"),
             ("dataclasses", "field"),
+            ("dataclasses", "replace"),
             ("functools", "partial"),
             ("itertools", "combinations"),
             ("nf_metro.errors", "PlanError"),
@@ -189,6 +202,10 @@ ALLOWED_IMPORTS = {
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "perpendicular_port_sides"),
             ("nf_metro.layout.level_runs", "level_runs"),
+            ("nf_metro.layout.lane_rules", "LaneRule"),
+            ("nf_metro.layout.lane_rules", "LaneWhy"),
+            ("nf_metro.layout.lane_rules", "Step"),
+            ("nf_metro.layout.port_order_plan", "SeamLanes"),
             ("nf_metro.layout.port_order_plan", "ApproachKind"),
             ("nf_metro.layout.port_order_plan", "PortOrderPlan"),
             ("nf_metro.layout.port_order_plan", "PortOrderBuilder"),
@@ -220,6 +237,15 @@ ALLOWED_IMPORTS = {
             ("nf_metro.parser.model", "is_bypass_v"),
             ("typing", "NamedTuple"),
             ("nf_metro.layout.port_order_plan", "SideRule"),
+        }
+    ),
+    lane_rules_module: frozenset(
+        {
+            ("__future__", "annotations"),
+            ("collections.abc", "Iterator"),
+            ("dataclasses", "dataclass"),
+            ("dataclasses", "replace"),
+            ("enum", "Enum"),
         }
     ),
     fan_ordering_module: frozenset(
@@ -380,8 +406,9 @@ def test_seam_pins_decide_an_entry_its_sort_key_cannot() -> None:
 
     assert order.lines == tuple(by_lane)
     assert line_id in order.lines
-    assert line_id not in {lid for e, lid in planner.seam_sources if e == entry_id}
-    free = [lid for lid in sorted(lanes) if (entry_id, lid) not in planner.seam_sources]
+    pinned = recorded_seam_pins(plan)
+    assert (entry_id, line_id) not in pinned
+    free = [lid for lid in sorted(lanes) if (entry_id, lid) not in pinned]
     assert sorted(free, key=lanes.__getitem__) == free
 
 
@@ -411,6 +438,84 @@ def test_lines_tied_at_an_entry_fall_to_priority() -> None:
     order = _port_orders(_tied_entry()).orders["b_in"]
 
     assert order.lines == ("l2", "l1")
+    assert order.rule is OrderRule.SORT_KEY
+    assert order.pairs == (PairWhy(OrderRule.PRIORITY),)
+
+
+_KEYS = {
+    "a": (0, (0.0, 0.0, 0.0), 0),
+    "b": (1, (0.0, 0.0, 0.0), 0),
+    "c": (1, (1.0, 0.0, 0.0), 0),
+    "d": (1, (1.0, 1.0, 0.0), 0),
+    "e": (1, (1.0, 1.0, 1.0), 0),
+    "f": (1, (1.0, 1.0, 1.0), 1),
+    "g": (1, (1.0, 1.0, 1.0), 1),
+}
+_REFS = {lid: f"src_{lid}" for lid in _KEYS}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "chains", "movers", "want"),
+    [
+        ("a", "b", (), {"b"}, PairWhy(OrderRule.PARTING)),
+        ("b", "a", [("x", ["b", "a"])], (), PairWhy(OrderRule.BUNDLE, ("x",))),
+        (
+            "b",
+            "a",
+            [("x", ["b", "c"]), ("y", ["c", "a"])],
+            (),
+            PairWhy(OrderRule.BUNDLE, ("x", "y")),
+        ),
+        (
+            "a",
+            "b",
+            [("x", ["a", "b"]), ("y", ["b", "a"])],
+            (),
+            PairWhy(OrderRule.CYCLE),
+        ),
+        ("b", "a", (), (), PairWhy(OrderRule.CYCLE)),
+        ("a", "b", (), (), PairWhy(OrderRule.LATERAL, ("src_a", "src_b"))),
+        ("b", "c", (), (), PairWhy(OrderRule.PLACED, ("src_b", "src_c"))),
+        ("c", "d", (), (), PairWhy(OrderRule.JOINS, ("src_c", "src_d"))),
+        ("d", "e", (), (), PairWhy(OrderRule.UPSTREAM_RANK, ("src_d", "src_e"))),
+        ("e", "f", (), (), PairWhy(OrderRule.PRIORITY)),
+        ("f", "g", (), (), PairWhy(OrderRule.LINE_ID)),
+    ],
+    ids=[
+        "parting",
+        "bundle",
+        "bundle-chain",
+        "bundles-both-ways",
+        "against-key",
+        "lateral",
+        "placed",
+        "joins",
+        "upstream-rank",
+        "priority",
+        "line-id",
+    ],
+)
+def test_the_pair_labeller_names_the_first_rule_that_orders_a_pair(
+    a: str, b: str, chains: object, movers: object, want: PairWhy
+) -> None:
+    label = port_order_plan_module._pair_rule
+    assert label(_KEYS, _REFS, chains, frozenset(movers), a, b) == want
+
+
+@pytest.mark.parametrize(
+    ("lines", "pairs"),
+    [
+        (("a", "b", "c"), (PairWhy(OrderRule.LINE_ID),)),
+        (("a", "b"), ()),
+        (("a",), (PairWhy(OrderRule.LINE_ID),)),
+        (None, (PairWhy(OrderRule.LINE_ID),)),
+    ],
+)
+def test_an_order_takes_one_reason_per_adjacent_pair(
+    lines: tuple[str, ...] | None, pairs: tuple[PairWhy, ...]
+) -> None:
+    with pytest.raises(PlanMisuseError, match="adjacent pair"):
+        PortOrder("p", True, lines, rule=OrderRule.SORT_KEY, pairs=pairs)
 
 
 def _two_section_loop() -> MetroGraph:

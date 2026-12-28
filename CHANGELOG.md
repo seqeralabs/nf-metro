@@ -17,6 +17,11 @@ history.
 
 ### Added
 
+- `nf-metro explain` lists the lane plan's decisions after the inferred
+  ones: every lane, perpendicular port offset, forced crossing and port
+  order, each with the rule that decided it and what that rule read. A map
+  whose layout the plan refuses, or that aborts, reports that state and its
+  error instead; `--json` carries the rows and a `plans` state.
 - Playground: double-click a station label, section name, legend entry or
   the title to rename it on the map. Enter saves and Escape cancels; in
   Free edit, undo and redo step through a rename with the hand edits.

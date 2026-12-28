@@ -212,6 +212,7 @@ ROUTING_MODULES = frozenset(
         "fan_ordering.py",
         "fan_plans.py",
         "lane_plan.py",
+        "lane_rules.py",
         "level_runs.py",
         "port_order_plan.py",
         "route_plan.py",

@@ -246,19 +246,9 @@ A section packed into a shared cell sits at its own slot of the cell, in the pac
 An entry port of a section spanning several grid bands lies in the one band whose extent (the boxes of the sections occupying that band alone) holds its coordinate.
 Two nodes whose sections' grid extents overlap across the travel share a band, and their lateral is zero.
 
-An entry's lines are sorted by three fields, the earlier deciding:
-
-1. **Lateral.** The line's reference source across the port's travel: its grid lateral, or for a source on the port's own band its approach (below).
-   A line fed from several sources rides the one most of the port's other lines come from.
-   A perpendicular entry whose off-band sources all lie level with or ahead of it is reached round its own side, so within each side the nearer source lands outermost.
-2. **Refined.** The source's placed lateral; then the side the source joins the shared approach from (the source further along the travel joins later, on its own side; concentric U-turn loops put the nearer source inner); then the line's rank in the source exit's order.
-3. **Priority.** Line declaration order.
-
-Every feeding exit's bundle keeps its order across the seam: the entry order is the merge of those orders, the sort key deciding only between lines no bundle orders.
-Where a flow-side entry's lines part at the port, some running on level and the rest leaving at once for one side, a line that arrives by a same-band bypass on the side it leaves to, in no feeding bundle with another of the entry's lines, takes the outermost place on that side, nearer consumers inside.
-An entry some of whose lines cross a straight seam (below) takes instead the order of its seam lanes: the lanes the seam's pins and the fill round them give its lines.
-An exit's order is its lines' lanes at the port in the track plan (below), read across the exit's travel.
-
+Every rule that orders a port is a member of `OrderRule` in `layout/port_order_plan.py`, stated once in that member's docstring.
+An entry's lines sort by a key (lateral, then the refined fields, then priority, then line id), which the merge of its feeding bundles' orders and a parting override; an entry some of whose lines cross a straight seam takes the order of its seam lanes instead, and an exit reads its order from its lanes.
+Each `PortOrder` names the rule its order follows as a whole and, per adjacent pair, the rule that put that pair in order and the ids it read.
 A port whose order needs an input the plan cannot supply is undecided and names that input, rather than taking a value a later phase wrote.
 
 ### Approaches
@@ -271,27 +261,14 @@ Every other bypass or U-turn keeps the screen-below convention, which is the tra
 
 A connector from a flow-side exit to an off-band entry that the same line also reaches by a bypass from the entry's own band, on the side facing the exit, leaves the exit's band on its far side: the record lists it as a far-side approach.
 
-### Seams
+### Seams and perpendicular ports
 
 A line crosses a straight seam when it reaches a flow-side entry, through junctions only, from a facing flow-side exit on the same lane coordinate, with the two ports' grid cells level in one band and no section between them.
-Such a line is pinned to the entry lane that keeps the exit lane's coordinate, below lane zero if need be, provided that lane lands on the entry's lane grid and the line's other straight seams agree.
-A pin on a line that another feeding bundle also carries holds only where every such bundle carries its pinned lines in its own lane order.
-A fan plan's carrier slot at the entry fixes its line's lane as a pin does, and a pin on another line's slot lane is dropped.
-The entry's other lines fill round the fixed lanes in the entry's order (by line declaration order when that order is undecided): those before the first fixed line take the free lanes below it, nearest first, and each later one the first free lane past the line before it.
-Where that passes a pinned line a feeding bundle carries it ahead of, the line takes instead the nearest free lane below the line before it, when no feeding bundle carries a line it then passes ahead of it: every feeding bundle keeps its order where one side allows it.
-Where two bundles into the entry carry the same lines in opposite orders, one of them crosses the seam whatever the entry's order: the track plan records the entry and those lines as a forced crossing.
-Each such entry's seam lanes are its track lanes.
-
-A perpendicular port every line of which crosses a straight seam, past no section box, to a facing flow-side port centred on it takes each line's offset from the port on the flow-side port's lane, read across the seam's travel, where those offsets are the port's own (below) shifted by one constant.
-
-### Perpendicular ports
+The rules that pin such lines, fill an entry's other lines round them and record the crossings two opposed bundles force are `LaneRule` members in `layout/lane_rules.py`: `SEAM_PIN`, `FAN_SLOT`, `SEAM_FILL`, `SEAM_OPPOSED_CROSSING` and `SEAM_PIN_CROSSING`.
 
 A perpendicular port's lines are offsets from the port, across its travel, not lanes of its section.
-Where they all turn into (an entry) or out of (an exit) one in-section node holding them on distinct lanes, the port carries that column's lanes, gaps kept, so the turn stays concentric: on the side of the port its drawing reads offsets toward, the column's lane zero on the port, or, where the column's lanes would fall on the other side, its highest lane.
-An entry whose column holds no lane zero keeps the column's lane zero on the port; any other entry's innermost line lies on the port.
-Otherwise the lines lie side by side in the port's order.
-A perpendicular entry feeding several in-section consumers lays its lines side by side in the merge of each consumer's lines in the order they hold after turning into it, the port's order deciding the rest.
 The side a port's drawing reads offsets toward is the drawing's convention: across an LR or RL section's TOP or BOTTOM edge an entry's travel's right, an exit's on the BOTTOM edge reflected, every other port's as it stands.
+The rules that lay the offsets out are the `PERPENDICULAR_*` members; the record keeps each offset's reason apart from the port's own lane.
 
 ### Turns and lane senses
 
@@ -305,38 +282,10 @@ Sections are decided upstream first, because a section's lanes need its entries'
 A section reached again round a cycle while its own lanes are being decided leaves the exit asked for undecided.
 
 Within a section, nodes joined by edges whose ends share the lane coordinate form level runs; a run the flow leaves and re-enters is split into parts at each re-entry node.
-The section order merges every entry's order read up the lane index, line priority deciding between lines no entry orders, and gives each line a section slot one past the highest slot of an earlier line it coexists with.
-Each run sorts its lines by where they arrive from across the lane axis (zero for lines riding an entry of the run), nests lines arriving from one side by where they leave their sources, ranks a line that parts to the opposite side by the side it leaves to, keeps the bundles entering a later part in their order, and lets an exit carry an upstream exit's order on the lines both bring to one entry.
-Fan plans' carriers keep their slots, a line entering a part along its level run keeps its lane, and a line riding a seam-pinned entry keeps its entry lane; every other line takes the lowest lane past the earlier lines it coexists with, or the lane of a line it hands over to at a shared station.
-A run with pinned lanes may fill from below lane zero, as far as a pin needs to fit the free lines ordered before it.
-No line takes a lane beside a line that runs from the run's entry port past one of its stations where it stops.
-Two lines coexist when the flow spans of their connected pieces on the run overlap; touching at one station is a hand-over when one ends there and the other starts there.
-A cycle among the bundle orders a section or part must keep is recorded as a forced crossing, broken by the merge's tie-break.
-A fan plan's carrier keeps its slot even where bundles entering a pinned part drop a pin on its line.
-A bypass helper holds no lane of its own.
-One whose run holds a station, or a port it does not alone feed, lies on that straight and takes the run's lanes, so its line changes lane on the leg from its source and never along the level.
-A run of helpers alone is a loop's leg: each line on it holds the lane it holds at the loop's sources, the stations and ports it runs level into along the leg, else the nodes it reaches back through leg helpers.
-A leg rides its sources' run instead of its own, and so does a flow-side exit port carrying one line that the helper alone feeds.
-A leg on a straight whose sources lie on two runs is where a loop joins the straight, and its own part orders them.
-A leg off every straight whose sources lie on two runs, a line's sources on two lanes, two lines riding one lane of a node, and a riding line stepping lanes along a level edge all raise.
-A run feeding a perpendicular exit beside a loop riding another run orders its lines by one merge of two partial orders: the loop's order on the lines they share, taken where the loop left its sources, and each entry's order on the lines the run takes from it, since a bundle keeps its order across a section boundary.
-Where the two cycle, the plan raises.
-
-A line on no entry of its section is born there.
-A born line leaving an exit on whose level run it is born, beside lines that entered the section, moves in the section order past each of them whose nearest consumer lies beyond its own across the exit's travel; where no consumer separates them, by the side it joins its consumer entries from.
-Where that leaves no side, the exit carries only it and them, they all head for one entry and nothing else, and no other node feeds that entry, it takes the side it turns off that entry's travel to, since a bundle keeps its sides from the exit to the entry.
-A second bundle feeding the entry merges into its order there, and a second born line at the exit takes its own side of them, so in either case the turn-offs give no side.
-A line turns off a perpendicular entry where it turns into its consumer, and a flow-side entry at the last node it reaches on the port's lane coordinate, toward the side it then steps to; one ending on that coordinate turns off to no side where it ends, and one leaving by a flow-side exit on it turns off nowhere, never nearer than another.
-Paired with one of them, it lies toward its own turn where it turns off nearer, and away from that line's turn where that line turns off nearer, so toward its own turn either way where the two turn to opposite sides.
-Where the nearer of the two turns off to no side, that line ends before the other turns off and neither crosses the other, so the pair gives no side; nor does a pair turning off level.
-It takes the side every pairing gives where all agree, so a line turning off nearer than one of them and farther than another can still take a side.
-It takes none where two pairings differ or one gives none, where any line forks, leaves the section, turns into a consumer level with a perpendicular entry, or leaves by a perpendicular exit first.
-With no side from any of these, it keeps its place in the section order, which line declaration order decides.
-Born lines leaving one exit through a divergence fan take the fan's peel order, read in the section flow's frame; other born lines leaving one exit together take the order of the sides they head for where their bundle first parts.
-Lines tied on that side which head for one flow-side entry where a fan plan's carrier gives each a slot leave the exit in those slots' order, so the bundle reaches the entry without exchanging lanes; a tie no carrier orders keeps the section order.
-Each run applies the same moves to its own order.
-In a run holding a seam-pinned entry, a line no entry of the run carries lies beside the fixed lines it is born among, on the side it heads for (or, where they all head for one side through one exit, the side it turns off the entry beyond to, as above; or, joining from an in-section source, the side it joins from), on the first lane there no line it coexists with holds.
-With no side from any of these, it takes the first free lane up from the lowest fixed lane.
+A line's section slot is one past the highest slot of an earlier line it coexists with in the section, and two lines coexist on a run when the flow spans of their connected pieces overlap.
+Every rule that orders a run's lines or gives a line its lane is a member of `LaneRule` in `layout/lane_rules.py`, stated once in that member's docstring with the drawing rule it serves and what it reads.
+The record holds, beside each lane, a `LaneWhy`: the rule that set the value, the ids that rule read and every later move with its own rule (`TrackPlan.why`; perpendicular offsets under `TrackPlan.perpendicular_why`), and each forced crossing names its rule.
+`nf-metro explain` prints them, from a layout that is never permissive.
 
 The lane frame is the drawing's convention, not one frame turned to each flow.
 TB and BT sections' lanes run as an LR section's turned a quarter (TB toward -x, BT toward +x), except that a TB section entered from the right, receiving a reversed bundle or joined to no other section runs its lanes toward +x.

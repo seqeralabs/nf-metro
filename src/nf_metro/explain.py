@@ -2,31 +2,46 @@
 
 This is the data behind ``nf-metro explain``: a causal answer to "why did
 nf-metro do that?".  It surfaces the rule that fired for each non-trivial
-inferred decision and each synthetic element the engine inserted.
+inferred decision and each synthetic element the engine inserted, then the
+lane plan's decisions: every lane, perpendicular port offset, forced
+crossing and port order, each with the rule that decided it and the ids that
+rule read.
 
 :mod:`nf_metro.introspect` answers "what did nf-metro build" (structure);
 this module answers "why did it choose that" (causation).
 
-Everything reported is available immediately after
-:func:`~nf_metro.parser.parse_metro_mermaid`; no full layout pass is
-required.
+The inferred and synthetic decisions are read from the parsed graph, the lane
+plan's from a layout of a copy with no render options, never permissive: one
+the plan refuses or that aborts reports that state in their place.
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import warnings as warnings_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan
+    from nf_metro.layout.lane_rules import LaneWhy, Step
+    from nf_metro.layout.port_order_plan import PortOrder
     from nf_metro.parser.model import MetroGraph, Section
 
+from nf_metro.api import prepare_graph
+from nf_metro.errors import NfMetroError, PlanError
 from nf_metro.introspect import station_kind
+from nf_metro.layout.lane_plan import recorded_lane_plan
+from nf_metro.layout.lane_rules import LaneRule
+from nf_metro.layout.routing.common import resolve_section
 from nf_metro.parser.model import MERGE_JUNCTION_PREFIX
 from nf_metro.parser.provenance import (
     ConnectorEndpointRole,
     DecisionReason,
     EffectiveDecision,
 )
+from nf_metro.render.legend import resolve_logo_file
+from nf_metro.render.svg import ROUTING_ABORTS
 
 __all__ = ["build_explain", "format_explain_json", "format_explain_text"]
 
@@ -37,13 +52,17 @@ _A_ENTRY = "entry_side"
 _A_EXIT = "exit_side"
 _A_JUNCTION = "junction"
 _A_BYPASS = "bypass"
+_A_LANE = "lane"
+_A_PERPENDICULAR = "perpendicular"
+_A_CROSSING = "crossing"
+_A_PORT_ORDER = "port_order"
 
 # Source labels
 _SRC_INFERRED = "inferred"
 _SRC_INFERRED_PINNED = "inferred-then-pinned"
 _SRC_SYNTHETIC = "synthetic"
+_SRC_PLANNED = "planned"
 
-_ASPECT_ORDER = [_A_LAYOUT, _A_DIRECTION, _A_ENTRY, _A_EXIT, _A_JUNCTION, _A_BYPASS]
 _ASPECT_HEADERS = {
     _A_LAYOUT: "Layout structure",
     _A_DIRECTION: "Section directions (inferred)",
@@ -51,7 +70,18 @@ _ASPECT_HEADERS = {
     _A_EXIT: "Exit port sides (inferred)",
     _A_JUNCTION: "Fan-out junctions (synthetic)",
     _A_BYPASS: "Bypass stations (synthetic)",
+    _A_LANE: "Lane plan (planned)",
+    _A_PERPENDICULAR: "Perpendicular port offsets (planned)",
+    _A_CROSSING: "Forced crossings (planned)",
+    _A_PORT_ORDER: "Port orders (planned)",
 }
+_ASPECT_ORDER = list(_ASPECT_HEADERS)
+
+# Lane plan states
+_PLAN_SEALED = "sealed"
+_PLAN_NONE = "none"
+_PLAN_REFUSED = "refused"
+_PLAN_ABORTED = "aborted"
 
 
 # ---------------------------------------------------------------------------
@@ -65,6 +95,7 @@ def build_explain(
     *,
     section_filter: str | None = None,
     station_filter: str | None = None,
+    laid_out: MetroGraph | None = None,
 ) -> dict[str, Any]:
     """Build the structured explanation dict for a parsed graph.
 
@@ -72,6 +103,7 @@ def build_explain(
 
     *section_filter* restricts decisions to those involving the named section.
     *station_filter* restricts decisions to those involving the named station.
+    *laid_out* is a layout of *graph* the caller holds, read for its lane plan.
     """
     dag = graph.section_dag
     dag_succs: dict[str, set[str]] = dag.successors if dag is not None else {}
@@ -84,6 +116,7 @@ def build_explain(
     _add_port_decisions(graph, dag_preds, decisions)
     _add_junction_decisions(graph, decisions)
     _add_bypass_decisions(graph, decisions)
+    plans = _add_planned_decisions(graph, laid_out, decisions)
 
     if section_filter:
         decisions = [d for d in decisions if section_filter in d.get("sections", [])]
@@ -94,12 +127,14 @@ def build_explain(
         1 for d in decisions if d["source"] in (_SRC_INFERRED, _SRC_INFERRED_PINNED)
     )
     synthetic = sum(1 for d in decisions if d["source"] == _SRC_SYNTHETIC)
+    planned = sum(1 for d in decisions if d["source"] == _SRC_PLANNED)
 
     return {
         "title": graph.title or None,
         "warnings": list(warnings or []),
         "decisions": decisions,
-        "summary": {"inferred": inferred, "synthetic": synthetic},
+        "summary": {"inferred": inferred, "synthetic": synthetic, "planned": planned},
+        "plans": plans,
         "filter": {"section": section_filter, "station": station_filter},
     }
 
@@ -120,6 +155,9 @@ def format_explain_text(data: dict[str, Any]) -> str:
         for w in data["warnings"]:
             out.append(f"  ! {w}")
 
+    out.append("")
+    out.append(_plan_state_line(data["plans"]))
+
     decisions = data["decisions"]
     if not decisions:
         out.append("")
@@ -131,12 +169,7 @@ def format_explain_text(data: dict[str, Any]) -> str:
             out.append("No layout decisions to explain (all settings are explicit).")
         return "\n".join(out)
 
-    summary = data["summary"]
-    parts = []
-    if summary["inferred"]:
-        parts.append(f"{summary['inferred']} inferred")
-    if summary["synthetic"]:
-        parts.append(f"{summary['synthetic']} synthetic")
+    parts = [f"{count} {source}" for source, count in data["summary"].items() if count]
     if parts:
         out.append(f"({', '.join(parts)})")
 
@@ -158,6 +191,10 @@ def format_explain_text(data: dict[str, Any]) -> str:
                 out.append(f"  {detail}")
             elif aspect in (_A_JUNCTION, _A_BYPASS):
                 out.append(f"  {subject}: {detail}")
+            elif d["source"] == _SRC_PLANNED:
+                line = f" {d['line']}" if "line" in d else ""
+                why = f" ({detail})" if detail else ""
+                out.append(f"  [{subject}]{line} -> {decision}: {d['rule']}{why}")
             else:
                 state = d.get("state")
                 state_suffix = f" [{state}]" if state else ""
@@ -181,6 +218,7 @@ def _decision(
     detail: str,
     sections: list[str],
     provenance: EffectiveDecision[Any] | None = None,
+    **extra: object,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "subject": subject,
@@ -204,6 +242,7 @@ def _decision(
                 ],
             }
         )
+    result.update(extra)
     return result
 
 
@@ -485,6 +524,195 @@ def _add_bypass_decisions(graph: MetroGraph, decisions: list[dict[str, Any]]) ->
         )
 
 
+def _plan_state_line(plans: dict[str, Any]) -> str:
+    state, error = plans["lane_plan"], plans["error"]
+    message = error and (error["message"].splitlines() or [""])[0]
+    if state == _PLAN_SEALED:
+        return "Lane plan: sealed (each row names the rule that decided it)"
+    if state == _PLAN_NONE:
+        return "Lane plan: none (this layout plans no lanes)"
+    if state == _PLAN_REFUSED:
+        return (
+            f"Lane plan: refused by the {error['plan']} plan, rule "
+            f"{error['rule']} on {', '.join(error['subject'])}: {message}"
+        )
+    return f"Lane plan: aborted ({error['class']}: {message})"
+
+
+def _add_planned_decisions(
+    graph: MetroGraph,
+    laid_out: MetroGraph | None,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Emit the lane plan's decisions; return the plan's state."""
+    if laid_out is None:
+        if not graph.stations:
+            return {"lane_plan": _PLAN_NONE, "error": None}
+        laid = copy.deepcopy(graph)
+        laid.permissive = False
+        # Layout warnings describe the render, not the map being explained.
+        with warnings_module.catch_warnings():
+            warnings_module.simplefilter("ignore")
+            try:
+                laid_out = prepare_graph(laid, source_dir=graph.source_dir or "")
+            except PlanError as exc:
+                return {"lane_plan": _PLAN_REFUSED, "error": _error(exc)}
+            # Routing aborts reject a layout without being NfMetroErrors.
+            except (NfMetroError, *ROUTING_ABORTS) as exc:
+                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
+            # A logo path that resolves nowhere rejects the map before layout.
+            except ValueError as exc:
+                logos = (getattr(graph, a) for a in graph.LOGO_PATH_FIELDS)
+                if all(
+                    resolve_logo_file(p, graph.source_dir or "") for p in logos if p
+                ):
+                    raise
+                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
+    plan = recorded_lane_plan(laid_out)
+    if plan is None:
+        return {"lane_plan": _PLAN_NONE, "error": None}
+    decisions.extend(_why_rows(laid_out, plan))
+    decisions.extend(_crossing_row(crossing) for crossing in plan.tracks.forced)
+    decisions.extend(
+        _port_order_row(laid_out, order)
+        for _port_id, order in sorted(plan.port_orders.orders.items())
+    )
+    return {"lane_plan": _PLAN_SEALED, "error": None}
+
+
+def _error(exc: BaseException) -> dict[str, Any]:
+    error: dict[str, Any] = {"class": type(exc).__name__, "message": str(exc)}
+    if isinstance(exc, PlanError):
+        error.update(message=exc.message, plan=exc.plan, rule=exc.rule)
+        error["subject"] = list(exc.subject)
+    return error
+
+
+def _names(ids: tuple[str, ...]) -> str:
+    return ", ".join(f"`{i}`" for i in ids)
+
+
+def _why_detail(why: LaneWhy, line: str) -> str:
+    """*why* in words: what it read, then each later move; the lane it gave
+    only where a later move changed it."""
+    names, own = _names(why.read), why.read == (line,)
+    if why.rule is LaneRule.FILL_PAST:
+        read = f"one past {names}; after {names} in run order (order not recorded)"
+    elif why.rule is LaneRule.RUN_FLOOR:
+        read = ("its own" if own else f"{names}'s") + " section slot"
+    elif why.rule is LaneRule.BUNDLED_PART and own:
+        read = "its own section slot among the part's lines"
+    else:
+        read = f"reads {names}" if names else ""
+    if why.then:
+        read = ", ".join(filter(None, [f"lane {why.lane}", read]))
+    parts = [read] if read else []
+    parts += [_move(step) for step in why.then]
+    if why.also:
+        agreed = [f"{a.rule.value} reading {_names(a.read)}" for a in why.also]
+        parts.append("agreed by " + " and ".join(agreed))
+    if why.over is not None:
+        moved = "".join(f", {_move(step)}" for step in why.over.then)
+        parts.append(f"replacing {why.over.rule.value} at {why.over.lane}{moved}")
+    return "; ".join(parts)
+
+
+def _move(step: Step) -> str:
+    reading = f", reading {_names(step.read)}" if step.read else ""
+    return f"then {step.rule.value} to {step.lane}{reading}"
+
+
+def _why_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
+    """A row per recorded lane, then per perpendicular port offset."""
+    keyed = [
+        (_A_LANE, node, lid, why)
+        for (node, lid), why in sorted(plan.tracks.why.items())
+    ] + [
+        (_A_PERPENDICULAR, port_id, lid, why)
+        for port_id, laid in sorted(plan.tracks.perpendicular_why.items())
+        for lid, why in sorted(laid.items())
+    ]
+    rows = []
+    for aspect, node, lid, why in keyed:
+        section = resolve_section(graph, graph.stations[node])
+        rows.append(
+            _decision(
+                node,
+                "station",
+                aspect,
+                str(why.final),
+                _SRC_PLANNED,
+                why.rule.value,
+                _why_detail(why, lid),
+                [section.id if section else "?"],
+                line=lid,
+                read=list(why.read),
+                steps=[_entry(step) for step in why.then],
+                agreed=[agreed.rule.value for agreed in why.also],
+                replaced=None
+                if why.over is None
+                else {**_entry(why.over), "steps": [_entry(s) for s in why.over.then]},
+            )
+        )
+    return rows
+
+
+def _entry(entry: LaneWhy | Step) -> dict[str, Any]:
+    return {"rule": entry.rule.value, "lane": entry.lane, "read": list(entry.read)}
+
+
+def _crossing_row(crossing: ForcedCrossing) -> dict[str, Any]:
+    """A forced crossing: at its port, or across its section's run."""
+    where = {"across": crossing.across, "turn": crossing.turn, "run": crossing.run}
+    return _decision(
+        crossing.port or crossing.section_id,
+        "station" if crossing.port else "section",
+        _A_CROSSING,
+        " x ".join(crossing.lines),
+        _SRC_PLANNED,
+        crossing.rule.value,
+        " ".join(
+            [f"lines {', '.join(crossing.lines)} cross"]
+            + [f"{key} {value}" for key, value in where.items() if value]
+        ),
+        [crossing.section_id],
+        lines=list(crossing.lines),
+        across=crossing.across,
+        turn=crossing.turn,
+        run=crossing.run,
+    )
+
+
+def _port_order_row(graph: MetroGraph, order: PortOrder) -> dict[str, Any]:
+    lines = order.lines or ()
+    pairs = [
+        {"lines": [a, b], "rule": pair.rule.value, "via": list(pair.via)}
+        for (a, b), pair in zip(zip(lines, lines[1:]), order.pairs, strict=True)
+    ]
+    detail = [
+        f"{p['lines'][0]} before {p['lines'][1]}: {p['rule']}"
+        + (f" reading {', '.join(p['via'])}" if p["via"] else "")
+        for p in pairs
+    ]
+    if order.lanes:
+        detail.append("on lanes " + ", ".join(map(str, order.lanes)))
+    return _decision(
+        order.port_id,
+        "station",
+        _A_PORT_ORDER,
+        " < ".join(lines) if order.lines is not None else "undecided",
+        _SRC_PLANNED,
+        order.rule.value,
+        f"missing {order.missing}"
+        if order.lines is None
+        else "; ".join(detail) or "one line",
+        [graph.ports[order.port_id].section_id],
+        lines=list(lines),
+        pairs=pairs,
+        lanes=list(order.lanes),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Rule derivation helpers
 # ---------------------------------------------------------------------------
@@ -513,8 +741,8 @@ def _explain_direction(
 ) -> tuple[str, str]:
     """Return (rule, detail) explaining why *section* got its direction."""
     direction = section.direction
-    succs = dag_succs.get(sec_id, set())
-    preds = dag_preds.get(sec_id, set())
+    succs = sorted(dag_succs.get(sec_id, set()))
+    preds = sorted(dag_preds.get(sec_id, set()))
     my_col = _section_grid_col(graph, sec_id)
     my_row = _section_grid_row(graph, sec_id)
 
@@ -618,7 +846,7 @@ def _explain_entry_side(
     side_str = ", ".join(sides)
     direction = section.direction
 
-    preds = dag_preds.get(sec_id, set())
+    preds = sorted(dag_preds.get(sec_id, set()))
     for src in preds:
         src_sec = graph.sections.get(src)
         if not src_sec:

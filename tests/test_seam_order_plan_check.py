@@ -16,6 +16,7 @@ from nf_metro.layout.lane_plan import (
     recorded_lane_plan,
     seam_order_breaches,
 )
+from nf_metro.layout.lane_rules import LaneRule
 from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
@@ -63,7 +64,13 @@ def test_a_recorded_crossing_at_the_entry_excuses_the_swap(
     reversed_plan = _entry_reversed(plan)
     lines = reversed_plan.port_orders.orders[ENTRY].lines
     assert lines is not None
-    crossing = ForcedCrossing(graph.ports[ENTRY].section_id, None, lines, ENTRY)
+    crossing = ForcedCrossing(
+        graph.ports[ENTRY].section_id,
+        None,
+        lines,
+        ENTRY,
+        rule=LaneRule.SEAM_OPPOSED_CROSSING,
+    )
     excused = replace(
         reversed_plan,
         tracks=replace(plan.tracks, forced=(*plan.tracks.forced, crossing)),

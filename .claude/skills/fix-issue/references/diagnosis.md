@@ -98,7 +98,8 @@ Require the diagnostic worker to decide which of three things it is looking at:
   (wrong line on a station, a missing edge, a bad directive). The fix *is* to
   edit the input. `probe_layout.py` labels many of these ("authoring
   mistakes vs engine bugs"); `nf-metro explain` shows the rule each inferred
-  decision followed.
+  decision followed, and the rule behind each lane, offset, crossing and port
+  order the lane plan decided, with what that rule read.
 - **(b) An engine bug on correct mmd** - the input faithfully describes the
   pipeline and the *engine* lays it out badly. The fix goes in `src/`
   (layout / routing / parser). The reproducing `.mmd` stays untouched.
@@ -170,7 +171,9 @@ PYTHONPATH=~/projects/nf-metro-fix-<N>/src \
 ```
 
 Plus `PYTHONPATH=<worktree>/src python -m nf_metro explain <file.mmd>` (the rule
-behind each inferred layout decision) and `PYTHONPATH=<worktree>/src python -m nf_metro info --json <file.mmd>` (the
+behind each inferred layout decision, and behind each lane, perpendicular
+offset, forced crossing and port order of the default-options layout's lane
+plan, or that plan's refusal or abort) and `PYTHONPATH=<worktree>/src python -m nf_metro info --json <file.mmd>` (the
 structural model; the file argument is required). **`PYTHONPATH` is not optional on any of these.** Without it
 they raise `ModuleNotFoundError`; worse, once the env has a non-editable install
 they silently diagnose the *installed* snapshot instead of the worktree under
