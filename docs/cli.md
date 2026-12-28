@@ -436,6 +436,8 @@ It does the same for each synthetic element the engine inserted, such as fan-out
 It then lists the lane plan's decisions: every lane, perpendicular port offset, forced crossing and port order, each with the rule that decided it and the stations, ports or lines that rule read.
 These come from the map's layout with no render options, the one `nf-metro render` draws when given none.
 A map whose layout the lane plan refuses, or that aborts, reports that state and its error in their place.
+Explain never lays a map out in permissive mode, so it can report an abort for a map that `nf-metro render --permissive` (or `%%metro permissive: true`) draws with a warning.
+The JSON output carries the error's full message; the text output shows its first line.
 It pairs with `nf-metro info`, which shows _what_ was built.
 
 ```bash frame="terminal"

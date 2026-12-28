@@ -10,10 +10,9 @@ rule read.
 :mod:`nf_metro.introspect` answers "what did nf-metro build" (structure);
 this module answers "why did it choose that" (causation).
 
-The inferred and synthetic decisions are read from the parsed graph.  The
-lane plan's are read from a layout of a copy of it with no render options,
-the layout ``nf-metro render`` gives the map with none: one the plan refuses
-or that aborts reports that state in their place.
+The inferred and synthetic decisions are read from the parsed graph, the lane
+plan's from a layout of a copy with no render options, never permissive: one
+the plan refuses or that aborts reports that state in their place.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from nf_metro.layout.lane_plan import ForcedCrossing, LanePlan
-    from nf_metro.layout.lane_rules import LaneWhy
+    from nf_metro.layout.lane_rules import LaneWhy, Step
     from nf_metro.layout.port_order_plan import PortOrder
     from nf_metro.parser.model import MetroGraph, Section
 
@@ -41,6 +40,7 @@ from nf_metro.parser.provenance import (
     DecisionReason,
     EffectiveDecision,
 )
+from nf_metro.render.legend import resolve_logo_file
 from nf_metro.render.svg import ROUTING_ABORTS
 
 __all__ = ["build_explain", "format_explain_json", "format_explain_text"]
@@ -103,9 +103,7 @@ def build_explain(
 
     *section_filter* restricts decisions to those involving the named section.
     *station_filter* restricts decisions to those involving the named station.
-
-    *laid_out* is a layout of *graph* the caller already holds, read for the
-    lane plan in place of laying out a copy.
+    *laid_out* is a layout of *graph* the caller holds, read for its lane plan.
     """
     dag = graph.section_dag
     dag_succs: dict[str, set[str]] = dag.successors if dag is not None else {}
@@ -171,12 +169,7 @@ def format_explain_text(data: dict[str, Any]) -> str:
             out.append("No layout decisions to explain (all settings are explicit).")
         return "\n".join(out)
 
-    summary = data["summary"]
-    parts = [
-        f"{summary[source]} {source}"
-        for source in ("inferred", "synthetic", "planned")
-        if summary[source]
-    ]
+    parts = [f"{count} {source}" for source, count in data["summary"].items() if count]
     if parts:
         out.append(f"({', '.join(parts)})")
 
@@ -533,6 +526,7 @@ def _add_bypass_decisions(graph: MetroGraph, decisions: list[dict[str, Any]]) ->
 
 def _plan_state_line(plans: dict[str, Any]) -> str:
     state, error = plans["lane_plan"], plans["error"]
+    message = error and (error["message"].splitlines() or [""])[0]
     if state == _PLAN_SEALED:
         return "Lane plan: sealed (each row names the rule that decided it)"
     if state == _PLAN_NONE:
@@ -540,9 +534,9 @@ def _plan_state_line(plans: dict[str, Any]) -> str:
     if state == _PLAN_REFUSED:
         return (
             f"Lane plan: refused by the {error['plan']} plan, rule "
-            f"{error['rule']} on {', '.join(error['subject'])}: {error['message']}"
+            f"{error['rule']} on {', '.join(error['subject'])}: {message}"
         )
-    return f"Lane plan: aborted ({error['class']}: {error['message']})"
+    return f"Lane plan: aborted ({error['class']}: {message})"
 
 
 def _add_planned_decisions(
@@ -566,6 +560,14 @@ def _add_planned_decisions(
             # Routing aborts reject a layout without being NfMetroErrors.
             except (NfMetroError, *ROUTING_ABORTS) as exc:
                 return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
+            # A logo path that resolves nowhere rejects the map before layout.
+            except ValueError as exc:
+                logos = (getattr(graph, a) for a in graph.LOGO_PATH_FIELDS)
+                if all(
+                    resolve_logo_file(p, graph.source_dir or "") for p in logos if p
+                ):
+                    raise
+                return {"lane_plan": _PLAN_ABORTED, "error": _error(exc)}
     plan = recorded_lane_plan(laid_out)
     if plan is None:
         return {"lane_plan": _PLAN_NONE, "error": None}
@@ -579,8 +581,7 @@ def _add_planned_decisions(
 
 
 def _error(exc: BaseException) -> dict[str, Any]:
-    error: dict[str, Any] = {"class": type(exc).__name__}
-    error["message"] = (str(exc).splitlines() or [""])[0]
+    error: dict[str, Any] = {"class": type(exc).__name__, "message": str(exc)}
     if isinstance(exc, PlanError):
         error.update(message=exc.message, plan=exc.plan, rule=exc.rule)
         error["subject"] = list(exc.subject)
@@ -594,25 +595,31 @@ def _names(ids: tuple[str, ...]) -> str:
 def _why_detail(why: LaneWhy, line: str) -> str:
     """*why* in words: what it read, then each later move; the lane it gave
     only where a later move changed it."""
-    names = _names(why.read)
+    names, own = _names(why.read), why.read == (line,)
     if why.rule is LaneRule.FILL_PAST:
         read = f"one past {names}; after {names} in run order (order not recorded)"
     elif why.rule is LaneRule.RUN_FLOOR:
-        read = ("its own" if why.read == (line,) else f"{names}'s") + " section slot"
+        read = ("its own" if own else f"{names}'s") + " section slot"
+    elif why.rule is LaneRule.BUNDLED_PART and own:
+        read = "its own section slot among the part's lines"
     else:
         read = f"reads {names}" if names else ""
     if why.then:
         read = ", ".join(filter(None, [f"lane {why.lane}", read]))
     parts = [read] if read else []
-    for step in why.then:
-        reading = f", reading {_names(step.read)}" if step.read else ""
-        parts.append(f"then {step.rule.value} to {step.lane}{reading}")
+    parts += [_move(step) for step in why.then]
     if why.also:
         agreed = [f"{a.rule.value} reading {_names(a.read)}" for a in why.also]
         parts.append("agreed by " + " and ".join(agreed))
     if why.over is not None:
-        parts.append(f"replacing {why.over.rule.value} at {why.over.final}")
+        moved = "".join(f", {_move(step)}" for step in why.over.then)
+        parts.append(f"replacing {why.over.rule.value} at {why.over.lane}{moved}")
     return "; ".join(parts)
+
+
+def _move(step: Step) -> str:
+    reading = f", reading {_names(step.read)}" if step.read else ""
+    return f"then {step.rule.value} to {step.lane}{reading}"
 
 
 def _why_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
@@ -640,17 +647,18 @@ def _why_rows(graph: MetroGraph, plan: LanePlan) -> list[dict[str, Any]]:
                 [section.id if section else "?"],
                 line=lid,
                 read=list(why.read),
-                steps=[
-                    {"rule": t.rule.value, "lane": t.lane, "read": list(t.read)}
-                    for t in why.then
-                ],
+                steps=[_entry(step) for step in why.then],
                 agreed=[agreed.rule.value for agreed in why.also],
                 replaced=None
                 if why.over is None
-                else {"rule": why.over.rule.value, "lane": why.over.final},
+                else {**_entry(why.over), "steps": [_entry(s) for s in why.over.then]},
             )
         )
     return rows
+
+
+def _entry(entry: LaneWhy | Step) -> dict[str, Any]:
+    return {"rule": entry.rule.value, "lane": entry.lane, "read": list(entry.read)}
 
 
 def _crossing_row(crossing: ForcedCrossing) -> dict[str, Any]:

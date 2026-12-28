@@ -6,13 +6,15 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from corpus_sweep import corpus_check
+from PIL import Image
 from test_lane_plan import _laid_out
 
 import nf_metro.explain as explain_module
 from nf_metro.cli import cli
+from nf_metro.errors import NfMetroError
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
 from nf_metro.layout.lane_plan import ForcedCrossing
-from nf_metro.layout.lane_rules import LaneRule
+from nf_metro.layout.lane_rules import LaneRule, LaneWhy, Step
 from nf_metro.parser import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 
@@ -494,15 +496,108 @@ def test_explain_reports_a_map_its_layout_rejects(tmp_path: Path):
     assert "Lane plan: aborted (CyclicGraphError" in format_explain_text(data)
 
 
+@pytest.mark.parametrize("error", [RuntimeError, ValueError])
 def test_explain_raises_what_is_not_a_layout_refusal(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ):
+    """An error the layout raises that rejects no input, a plain
+    ``ValueError`` included, is an engine fault and propagates."""
+
     def broken(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("not a refusal")
+        raise error("not a refusal")
 
     monkeypatch.setattr(explain_module, "prepare_graph", broken)
-    with pytest.raises(RuntimeError, match="not a refusal"):
+    with pytest.raises(error, match="not a refusal"):
         build_explain(_parsed(SNAPSHOT_MMD))
+
+
+def _logo_map(tmp_path: Path, logo: str) -> Path:
+    Image.new("RGB", (4, 2)).save(tmp_path / "beside_the_map.png")
+    mmd = tmp_path / "logo.mmd"
+    mmd.write_text(
+        f"%%metro logo: {logo}\n"
+        "%%metro line: a | A | #ff0000\n"
+        "graph LR\n"
+        "    subgraph s [S]\n"
+        "        x[X] -->|a| y[Y]\n"
+        "    end\n"
+    )
+    return mmd
+
+
+def test_explain_reports_a_logo_it_cannot_find_as_an_aborted_layout(
+    tmp_path: Path,
+):
+    """A logo path that resolves nowhere rejects the layout, as it does the
+    render: explain reports it in the plan's place, through the library and
+    the CLI alike, and a relative logo resolves only where the map's
+    directory is known."""
+    missing = _logo_map(tmp_path, "no_such_logo.png")
+    result = CliRunner().invoke(cli, ["explain", str(missing)])
+    assert result.exit_code == 0, result.output
+    assert (
+        "Lane plan: aborted (ValueError: %%metro logo: path 'no_such_logo.png' "
+        "not found)" in result.output
+    )
+
+    relative = _logo_map(tmp_path, "beside_the_map.png")
+    data = build_explain(parse_metro_mermaid(relative.read_text()))
+    assert data["plans"]["lane_plan"] == "aborted"
+    assert data["plans"]["error"]["class"] == "ValueError"
+    assert any(d["source"] == "inferred" for d in data["decisions"])
+    assert build_explain(_parsed(relative))["plans"]["lane_plan"] == "sealed"
+    result = CliRunner().invoke(cli, ["explain", str(relative)])
+    assert result.exit_code == 0, result.output
+    assert "Lane plan: sealed" in result.output
+
+
+def test_explain_json_keeps_the_whole_error_and_text_its_first_line(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def refusing(*_args: object, **_kwargs: object) -> None:
+        raise NfMetroError("first line\nsecond line")
+
+    monkeypatch.setattr(explain_module, "prepare_graph", refusing)
+    data = build_explain(_parsed(SNAPSHOT_MMD))
+    assert data["plans"]["error"]["message"] == "first line\nsecond line"
+    assert "Lane plan: aborted (NfMetroError: first line)" in format_explain_text(data)
+    assert "second line" not in format_explain_text(data)
+
+
+def test_a_why_names_the_moves_of_the_decision_it_replaced():
+    replaced = LaneWhy(
+        LaneRule.RUN_FLOOR,
+        ("ref",),
+        2,
+        (Step(LaneRule.BELOW_PIN, -1, ("main",)),),
+    )
+    why = LaneWhy(LaneRule.END_PIN, ("main",), -1, over=replaced)
+    assert explain_module._why_detail(why, "ref") == (
+        "reads `main`; replacing run-floor at 2, then below-pin to -1, reading `main`"
+    )
+    data = build_explain(
+        _parsed(EXAMPLES_DIR / "topologies" / "source_sibling_vs_fork_peel_lane.mmd")
+    )
+    (row,) = [
+        d
+        for d in data["decisions"]
+        if (d["aspect"], d["subject"], d.get("line")) == ("lane", "quant", "ref")
+    ]
+    assert row["replaced"] == {
+        "rule": "run-floor",
+        "lane": 2,
+        "read": ["ref"],
+        "steps": [{"rule": "below-pin", "lane": -1, "read": ["main"]}],
+    }
+
+
+def test_a_bundled_part_reading_its_own_line_names_its_slot():
+    why = LaneWhy(LaneRule.BUNDLED_PART, ("hisat2",), 2)
+    assert explain_module._why_detail(why, "hisat2") == (
+        "its own section slot among the part's lines"
+    )
+    other = LaneWhy(LaneRule.BUNDLED_PART, ("star",), 2)
+    assert explain_module._why_detail(other, "hisat2") == "reads `star`"
 
 
 def test_a_section_level_crossing_is_a_section_row():

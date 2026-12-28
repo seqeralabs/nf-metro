@@ -285,7 +285,7 @@ Within a section, nodes joined by edges whose ends share the lane coordinate for
 A line's section slot is one past the highest slot of an earlier line it coexists with in the section, and two lines coexist on a run when the flow spans of their connected pieces overlap.
 Every rule that orders a run's lines or gives a line its lane is a member of `LaneRule` in `layout/lane_rules.py`, stated once in that member's docstring with the drawing rule it serves and what it reads.
 The record holds, beside each lane, a `LaneWhy`: the rule that set the value, the ids that rule read and every later move with its own rule (`TrackPlan.why`; perpendicular offsets under `TrackPlan.perpendicular_why`), and each forced crossing names its rule.
-`nf-metro explain` prints them.
+`nf-metro explain` prints them, from a layout that is never permissive.
 
 The lane frame is the drawing's convention, not one frame turned to each flow.
 TB and BT sections' lanes run as an LR section's turned a quarter (TB toward -x, BT toward +x), except that a TB section entered from the right, receiving a reversed bundle or joined to no other section runs its lanes toward +x.
