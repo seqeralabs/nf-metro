@@ -1269,6 +1269,7 @@ RECORD_USES = {
         "LaneRule",
         "LaneWhy",
         "PortOrder",
+        "Step",
         "recorded_lane_plan",
     },
     "layout/engine.py": {
