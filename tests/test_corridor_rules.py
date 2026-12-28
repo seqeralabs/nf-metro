@@ -10,10 +10,11 @@ of its own family, and each member's predicate holds of the value both ways.
 from __future__ import annotations
 
 import ast
+import math
 import re
 from collections import defaultdict
 from collections.abc import Iterator
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 from typing import Any
 
@@ -24,18 +25,31 @@ from test_corridor_order import CURATED
 
 import nf_metro.layout.corridor_order as order_module
 from nf_metro.errors import PlanMisuseError
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    EDGE_TO_BUNDLE_CLEARANCE,
+    SAME_COORD_TOLERANCE,
+)
 from nf_metro.layout.corridor_membership import CorridorKey
 from nf_metro.layout.corridor_order import (
     CorridorItem,
     CorridorOrders,
     CorridorRecord,
+    CorridorSeats,
+    SeatBlock,
+    SeatGroup,
+    SeatLane,
     _Rule,
+    _Seating,
+    block_intervals,
+    corridor_seats,
     key_name,
     orders_of,
     travel_right,
 )
 from nf_metro.layout.corridor_rules import CorridorRule as R
 from nf_metro.layout.corridor_rules import CorridorWhy, VoteKind
+from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.routing.common import Direction
 
 SRC = Path(order_module.__file__).parent
@@ -336,3 +350,207 @@ def test_an_order_entry_without_its_rule_is_refused() -> None:
         CorridorOrders({_KEY: (named, first)}, {}, ())
     with pytest.raises(PlanMisuseError):
         CorridorOrders({}, {strip: Direction.D}, ())
+
+
+# ---------------------------------------------------------------------------
+# Seats
+# ---------------------------------------------------------------------------
+
+LANE = {R.LANE_FLOOR, R.LANE_PAST}
+BLOCK = {R.PINNED, R.AGAINST, R.HUG, R.CENTRE}
+GROUP = {
+    R.OUTSIDE_PINS,
+    R.CHANNEL_ORDER,
+    R.APART,
+    R.REST,
+    R.LOW_TRAVEL,
+    R.TURNED,
+    R.NODE_TIE_DECLARED,
+    R.THROUGH,
+    R.JOG,
+    R.MEETING_TURN,
+    R.PAST_EACH_OTHER,
+    R.ROOM,
+    R.OWN_SEAT,
+    R.SPAN_MIDDLE,
+    R.HELD,
+}
+SPACING = {
+    R.BUNDLE,
+    R.OWN_STROKES,
+    R.OWN_RETURN,
+    R.RUNWAY,
+    R.CORNER,
+    R.FORK,
+    R.ONE_FAN,
+    R.JOG,
+}
+
+
+def _lane_faults(block: SeatBlock) -> Iterator[str]:
+    for n, lane in enumerate(block.lanes):
+        why = lane.why
+        assert why is not None
+        floor = lane.index == 0
+        past = why.read[:1] in (
+            (earlier.line,)
+            for earlier in block.lanes[:n]
+            if earlier.index == lane.index - 1
+        )
+        if (
+            why.rule not in LANE
+            or (why.rule is R.LANE_FLOOR) != floor
+            or (why.rule is R.LANE_PAST and not past)
+        ):
+            yield f"lane {lane.line} at {lane.index}: {why}"
+
+
+def _block_faults(group: SeatGroup, record: CorridorRecord) -> Iterator[str]:
+    stretches = block_intervals(group, record.stage.boxes, record.stage.lanes)
+    for block, (lo, hi) in zip(group.blocks, stretches, strict=True):
+        why = block.seat
+        assert why is not None
+        pins = tuple(sorted({lane.pin for lane in block.lanes if lane.pin}))
+        side = "low" if block.side < 0 else "high"
+        expected = (
+            R.PINNED
+            if pins
+            else R.AGAINST
+            if math.isinf(lo) != math.isinf(hi)
+            else R.HUG
+            if block.hug
+            else R.CENTRE
+        )
+        holds = {
+            R.PINNED: block.side == 0 and why.read == pins,
+            R.AGAINST: block.side == (1 if math.isinf(lo) else -1)
+            and why.read[0] == side,
+            R.HUG: block.side == block.hug and why.read[0] == side,
+            R.CENTRE: block.side == 0 and why.read[0] == "low",
+        }
+        if why.rule is not expected or not holds[why.rule]:
+            yield f"block of {block.lanes[0].line} on {block.side}: {why}"
+        yield from _lane_faults(block)
+
+
+def _travel(block: SeatBlock) -> int:
+    axis = next(iter(block.lanes[0].strips))[0]
+    return -block.right if axis == "x" else block.right
+
+
+def _order_why_faults(group: SeatGroup, orders: CorridorOrders) -> Iterator[str]:
+    for (low, high), why in zip(pairwise(group.blocks), group.order_why, strict=True):
+        same = low.right == high.right
+        if why.rule not in GROUP:
+            yield f"blocks ordered by {why.rule}"
+        if (why.rule is R.CHANNEL_ORDER) and not (same and why.by):
+            yield f"channel order of counter blocks or with no lanes: {why}"
+        if why.rule is R.SPAN_MIDDLE and (why.read or why.by):
+            yield f"span middle reading {why}"
+        if why.rule is R.LOW_TRAVEL:
+            strips = {s for lane in low.lanes for s in lane.strips} & {
+                s for lane in high.lanes for s in lane.strips
+            }
+            if same or not any(
+                orders.low_travel.get(s) is not None
+                and orders.low_travel[s].sign == _travel(low)
+                and why.by == (orders.low_why[s],)
+                for s in strips
+            ):
+                yield f"low travel of {why}"
+
+
+def _spacing_faults(group: SeatGroup, seats: CorridorSeats) -> Iterator[str]:
+    r, pitch = seats.radius, seats.pitch
+    own_return = cotravelling_lane_clearance(
+        same_line=True, counter_running=True, curve_radius=r
+    )
+    for (low, high, gap), why in zip(group.spacings, group.spacing_why, strict=True):
+        lower, upper = group.blocks[low], group.blocks[high]
+        width = lower.width_steps * pitch
+        inner = {
+            (width - lower.offset_steps(a) * pitch) + upper.offset_steps(b) * pitch
+            for a in lower.lanes
+            for b in upper.lanes
+            if a.line == b.line
+        }
+        terms = {
+            R.BUNDLE: [BUNDLE_TO_BUNDLE_CLEARANCE],
+            R.OWN_STROKES: [
+                max(
+                    BUNDLE_TO_BUNDLE_CLEARANCE,
+                    2 * r,
+                    EDGE_TO_BUNDLE_CLEARANCE + SAME_COORD_TOLERANCE,
+                )
+            ],
+            R.CORNER: [BUNDLE_TO_BUNDLE_CLEARANCE + r],
+            R.FORK: [0.0],
+            R.ONE_FAN: [0.0],
+            R.JOG: [2 * r],
+            R.RUNWAY: [2 * r - n for n in inner],
+            R.OWN_RETURN: [own_return - n for n in inner],
+        }
+        if why.rule not in SPACING or not any(
+            abs(gap - term) < 1e-9 for term in terms[why.rule]
+        ):
+            yield f"spacing {low}-{high} of {gap} by {why}"
+
+
+@corpus_check(CURATED)
+def test_every_seat_names_a_rule_that_agrees(path: Path) -> None:
+    record = _record(path)
+    faults = [
+        fault
+        for group in record.seats.groups
+        for found in (
+            _block_faults(group, record),
+            _order_why_faults(group, record.orders),
+            _spacing_faults(group, record.seats),
+        )
+        for fault in found
+    ]
+    assert faults == []
+
+
+@corpus_check(CURATED)
+def test_a_node_tie_names_the_turns_it_read(path: Path) -> None:
+    """Re-reading the turns between two blocks meeting at one node: one side
+    is the turn's, none or two the declared connection's."""
+    record = _record(path)
+    inputs = CORRIDOR_REDECISIONS[path].order_inputs
+    assert inputs is not None
+    real = _Seating.low_at_one_node
+    seen: list[tuple[R, R, bool]] = []
+
+    def spy(self: _Seating, a: Any, b: Any) -> Any:
+        found = real(self, a, b)
+        if found is not None:
+            sides = {self.turned_off(x, y) for x, y in product(a, b)} - {0}
+            low, why = found
+            expected = R.TURNED if len(sides) == 1 else R.NODE_TIE_DECLARED
+            holds = (
+                low == (sides == {1})
+                if len(sides) == 1
+                else why.over == ((R.TURNED,) if sides else ())
+            )
+            seen.append((why.rule, expected, holds))
+        return found
+
+    seats = record.seats
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_Seating, "low_at_one_node", spy)
+        corridor_seats(
+            inputs,
+            record.orders,
+            pitch=seats.pitch,
+            radius=seats.radius,
+            clearance=seats.clearance,
+        )
+    assert [s for s in seen if s[0] is not s[1] or not s[2]] == []
+
+
+def test_a_seat_without_its_rule_is_refused() -> None:
+    lane = SeatLane("a", (), frozenset(), None, 0)
+    block = SeatBlock((lane,), 1, 0)
+    with pytest.raises(PlanMisuseError):
+        CorridorSeats((SeatGroup((block,), ()),), 1.0, 1.0, 1.0)

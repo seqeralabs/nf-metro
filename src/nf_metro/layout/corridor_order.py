@@ -1038,11 +1038,20 @@ def rest_name(gap: int, flank: int) -> str:
     return f"gap {gap} flank {flank}"
 
 
+def strip_name(strip: Strip) -> str:
+    """*strip* as a why reads it: axis, then low and high boundaries
+    (``margin`` where open)."""
+    axis, *sides = strip
+    low, high = ("+".join(side) or "margin" for side in sides)
+    return f"{axis}:{low}|{high}"
+
+
 def key_name(key: CorridorKey) -> str:
-    """*key* as a why reads it: axis, low and high boundaries (``margin``
-    where open) and travel."""
-    low, high = ("+".join(side) or "margin" for side in (key.low, key.high))
-    return f"{key.axis}:{low}|{high}:{key.travel.name}"
+    return f"{strip_name((key.axis, key.low, key.high))}:{key.travel.name}"
+
+
+def edge_name(edge: EdgeKey) -> str:
+    return f"{edge[0]} -> {edge[1]} ({edge[2]})"
 
 
 _Lane = TypeVar("_Lane", bound=Hashable)
@@ -1714,7 +1723,7 @@ class _Rule:
         for travel, edge in turned_low:
             sign = 1 if travel is first else -1
             score += _FORCED * sign
-            forcing.append((f"{edge[0]} -> {edge[1]} ({edge[2]})", sign))
+            forcing.append((edge_name(edge), sign))
         other = next(k.travel for k in pairs[0] if k.travel is not first)
         cancelled: tuple[CorridorRule, ...] = (
             (CorridorRule.LOW_FORCED,) if forcing else ()
@@ -2178,6 +2187,8 @@ class SeatLane:
     after: CorridorWhy | None = field(default=None, compare=False)
     """What put it after the lane before it in its channel's order; ``None``
     for a channel's first lane."""
+    why: CorridorWhy | None = field(default=None, compare=False)
+    """What set its index."""
 
 
 @dataclass(frozen=True)
@@ -2193,6 +2204,8 @@ class SeatBlock:
     hug: int
     side: int = 0
     """The side the stage read the block lying against (0: it centres)."""
+    seat: CorridorWhy | None = field(default=None, compare=False)
+    """What set its side."""
 
     @property
     def width_steps(self) -> int:
@@ -2220,6 +2233,10 @@ class SeatGroup:
     that lie one pitch apart, as one bundle, wherever each of the *offsets*
     (the lanes a run leaves and reaches) is at least *length* long, so that
     both its corners nest with its neighbour's."""
+    order_why: tuple[CorridorWhy, ...] = field(default=(), compare=False)
+    """What put each block after the block before it."""
+    spacing_why: tuple[CorridorWhy, ...] = field(default=(), compare=False)
+    """What set each of ``spacings``, in its order."""
 
     def spacings_at(
         self, lanes: Mapping[PinLane, float], pitch: float
@@ -2248,6 +2265,16 @@ class CorridorSeats:
     radius: float
     clearance: float
     """Where a block hugs boxes, its distance from them."""
+
+    def __post_init__(self) -> None:
+        for group in self.groups:
+            if (
+                len(group.order_why) != len(group.blocks) - 1
+                or len(group.spacing_why) != len(group.spacings)
+                or any(block.seat is None for block in group.blocks)
+                or any(lane.why is None for b in group.blocks for lane in b.lanes)
+            ):
+                raise PlanMisuseError("a corridor seat names no deciding rule")
 
     def seats(
         self,
@@ -2796,10 +2823,22 @@ def place_group(
 
 
 def block_side(block: SeatBlock, stretch: Interval) -> int:
-    """The side an unpinned *block* lies against in its own *stretch*: an
-    open stretch's closed side, else the side of the boxes its loops round,
-    else none (it centres)."""
+    """The side an unpinned *block* lies against in its own *stretch*
+    (:func:`block_seat`)."""
+    return block_seat(block, stretch)[0]
+
+
+def block_seat(block: SeatBlock, stretch: Interval) -> tuple[int, CorridorWhy]:
+    """The side an unpinned *block* lies against in its own *stretch*, by
+    :attr:`~CorridorRule.AGAINST`, :attr:`~CorridorRule.HUG` or
+    :attr:`~CorridorRule.CENTRE`."""
     lo, hi = stretch
+
+    def bounds(side: int) -> tuple[str, ...]:
+        at = 1 if side < 0 else 2
+        found = {s for lane in block.lanes for strip in lane.strips for s in strip[at]}
+        return ("low" if side < 0 else "high", *sorted(found))
+
     if math.isinf(lo) and math.isinf(hi):
         raise SeatError(
             "a block with no pin lies in a strip open on both sides",
@@ -2807,10 +2846,12 @@ def block_side(block: SeatBlock, stretch: Interval) -> int:
             subject=_lines_of(block),
         )
     if math.isinf(hi):
-        return -1
+        return -1, CorridorWhy(CorridorRule.AGAINST, bounds(-1))
     if math.isinf(lo):
-        return 1
-    return block.hug
+        return 1, CorridorWhy(CorridorRule.AGAINST, bounds(1))
+    if block.hug:
+        return block.hug, CorridorWhy(CorridorRule.HUG, bounds(block.hug))
+    return 0, CorridorWhy(CorridorRule.CENTRE, (*bounds(-1), *bounds(1)))
 
 
 def group_axis(group: SeatGroup) -> str:
@@ -2962,6 +3003,22 @@ def _is_loop(e: Entry) -> int:
     return side if side and side == e.run_end.side else 0
 
 
+class _Stated:
+    """The orders stated between blocks of one strip, each with what stated
+    it first; a later statement of one order is listed in that why's
+    ``over``."""
+
+    def __init__(self, before: dict[int, set[int]]) -> None:
+        self.before = before
+        self.why: dict[tuple[int, int], CorridorWhy] = {}
+
+    def state(self, low: int, high: int, why: CorridorWhy) -> None:
+        self.before[low].add(high)
+        first = self.why.setdefault((low, high), why)
+        if first is not why:
+            self.why[(low, high)] = replace(first, over=(*first.over, why.rule))
+
+
 class _Seating:
     """The corridor stage's seat decisions over one map's entries."""
 
@@ -3019,6 +3076,7 @@ class _Seating:
         self.lane_root: dict[LaneRef, int] = {}
         self.lane_members: Mapping[int, list[Entry]] = {}
         self.after: dict[int, CorridorWhy] = {}
+        self.ordered_of: dict[int, list[int]] = {}
         self.stated: tuple[Sequence[Sequence[Entry]], Callable[[int, int], bool]] = (
             (),
             lambda _a, _b: False,
@@ -3517,6 +3575,7 @@ class _Seating:
             lanes, succ, lane_key, on_cycle=cycle, on_release=released.__setitem__
         )
         place = {r: n for n, r in enumerate(ordered)}
+        self.ordered_of.update(dict.fromkeys(ordered, ordered))
         for a, b in pairwise(ordered):
             keyed = (
                 CorridorWhy(CorridorRule.ROOT_TIE, (line(a),))
@@ -3553,12 +3612,15 @@ class _Seating:
         def kept(r: int) -> Interval:
             return self.ride_cut(members_of[r], spans[r])
 
-        def laid(held: list[int]) -> tuple[Interval, list[int]] | None:
-            """The stretch and the lane indices of *held* as one block,
-            ``None`` where it is not one."""
+        def laid(
+            held: list[int],
+        ) -> tuple[Interval, list[int], list[CorridorWhy]] | None:
+            """The stretch and the lane indices of *held* as one block, with
+            what set each index, ``None`` where it is not one."""
             first = members_of[held[0]][0]
             step = self.pitch * travel_right(first.key)
             idx: list[int] = []
+            why: list[CorridorWhy] = []
             running = seat = (-math.inf, math.inf)
             walled = any(self.walled(members_of[r]) for r in held)
             for n, r in enumerate(held):
@@ -3571,7 +3633,15 @@ class _Seating:
                     members_of[held[m]][0].line == members_of[r][0].line for m in beside
                 ):
                     return None
-                idx.append(1 + max((idx[m] for m in beside), default=-1))
+                past = max(beside, key=idx.__getitem__, default=None)
+                idx.append(0 if past is None else idx[past] + 1)
+                why.append(
+                    CorridorWhy(CorridorRule.LANE_FLOOR)
+                    if past is None
+                    else CorridorWhy(
+                        CorridorRule.LANE_PAST, (members_of[held[past]][0].line,)
+                    )
+                )
                 lo, hi = kept(r)
                 running = _cap(running, spans[r])
                 seat = _cap(seat, (lo - idx[n] * step, hi - idx[n] * step))
@@ -3584,7 +3654,7 @@ class _Seating:
                 )
             ):
                 return None
-            return running, idx
+            return running, idx, why
 
         def parted(held: list[int], stretch: Interval) -> bool:
             """Whether *held*, a block on *stretch*, would break the channel's
@@ -3627,14 +3697,14 @@ class _Seating:
             if found is not None and not parted(joined, found[0]):
                 for r in joined:
                     block_of[r] = joined
-        open_blocks: list[tuple[Interval, list[int], list[int]]] = []
+        open_blocks: list[tuple[Interval, list[int], list[int], list[CorridorWhy]]] = []
         for r in ordered:
             held = block_of[r]
             if held[0] == r:
                 found = laid(held)
                 assert found is not None
-                open_blocks.append((found[0], held, found[1]))
-        for running, held, idx in open_blocks:
+                open_blocks.append((found[0], held, found[1], found[2]))
+        for running, held, idx, whys in open_blocks:
             first = members_of[held[0]][0]
             loops = {
                 _is_loop(e) or self.rests((e,)) for r in held for e in members_of[r]
@@ -3670,6 +3740,7 @@ class _Seating:
                         *(self.port_sides(e) for e in members_of[r])
                     ),
                     self.after.get(r),
+                    whys[n],
                 )
                 for n, r in enumerate(held)
             )
@@ -3895,7 +3966,9 @@ class _Seating:
         before: dict[int, set[int]] = {i: set() for i in range(n)}
         seated: set[tuple[int, int]] = set()
         forks: set[tuple[int, int]] = set()
-        ties: list[tuple[int, int, bool]] = []
+        ties: list[tuple[int, int, bool, CorridorWhy]] = []
+        stated = _Stated(before)
+        state = stated.state
 
         def below(a: int, b: int) -> bool:
             """Whether the statements so far put *a* below *b*, through
@@ -3916,14 +3989,19 @@ class _Seating:
                 if not self.share_stretch(members[i], members[j], True):
                     continue
                 if (i, j) in outside:
-                    low = outside[(i, j)]
+                    low, why = outside[(i, j)]
                 elif _meets(spans[i], spans[j]):
                     pi = self.block_place[id(blocks[i][1])]
                     pj = self.block_place[id(blocks[j][1])]
                     first, second = (i, j) if pi <= pj else (j, i)
                     low = first if travel_right(ki) > 0 else second
+                    why = self.channel_why(blocks[first][1], blocks[second][1])
                 else:
                     low = min((spans[i], i), (spans[j], j))[1]
+                    stretches = (spans[low], spans[j if low == i else i])
+                    why = CorridorWhy(
+                        CorridorRule.APART, tuple(map(interval_name, stretches))
+                    )
             else:
                 if ki.axis != kj.axis or not _meets(spans[i], spans[j]):
                     continue
@@ -3937,40 +4015,60 @@ class _Seating:
                     and any(x.strip == y.strip for x in members[i] for y in members[j])
                 ):
                     low = i if gi < gj else j
+                    rests = {
+                        i: (gi, self.rests(members[i])),
+                        j: (gj, self.rests(members[j])),
+                    }
+                    why = CorridorWhy(
+                        CorridorRule.REST,
+                        (rest_name(*rests[low]), rest_name(*rests[i + j - low])),
+                    )
                 elif strip is not None:
                     low_travel = self.orders.low_travel.get(strip)
                     if low_travel is None:
                         continue
                     low = i if ki.travel is low_travel else j
+                    why = CorridorWhy(
+                        CorridorRule.LOW_TRAVEL,
+                        (strip_name(strip),),
+                        by=(self.orders.low_why[strip],),
+                    )
                 else:
-                    is_low = self.low_at_one_node(members[i], members[j])
-                    if is_low is not None:
-                        ties.append((i, j, is_low))
+                    tie = self.low_at_one_node(members[i], members[j])
+                    if tie is not None:
+                        ties.append((i, j, *tie))
                     continue
             sets.union(i, j)
-            high = j if low == i else i
-            before[low].add(high)
-        jogs = self.jog_pairs(members, pinned, below, sets, before)
+            state(low, j if low == i else i, why)
+        jogs = self.jog_pairs(members, pinned, below, sets, state)
         # A tie speaks only for a pair the statements leave unordered: two
         # blocks ordered through a third are not tied.
-        for i, j, is_low in ties:
+        for i, j, is_low, why in ties:
+            through = below(i, j) or below(j, i)
             low = i if below(i, j) or (is_low and not below(j, i)) else j
             forks.add((i, j))
             sets.union(i, j)
-            before[low].add(j if low == i else i)
+            state(
+                low,
+                j if low == i else i,
+                CorridorWhy(CorridorRule.THROUGH) if through else why,
+            )
         for i, j in combinations(range(n), 2):
             if below(i, j) or below(j, i):
                 continue
             if blocks[i][0].axis != blocks[j][0].axis or not _meets(spans[i], spans[j]):
                 continue
+            met = CorridorRule.MEETING_TURN
             if side := self.turn_at_meeting(members[i], members[j]):
                 low = i if side < 0 else j
             elif side := self.turn_at_meeting(members[j], members[i]):
                 low = j if side < 0 else i
             elif self.turn_past_each_other(members[i], members[j]):
                 low = min(i, j, key=lambda k: self.first_declared(members[k]))
+                met = CorridorRule.PAST_EACH_OTHER
             else:
                 continue
+            why = CorridorWhy(met)
             own_i, own_j = (self.own_seat(blocks[k][1], members[k]) for k in (i, j))
             if own_i is None or own_j is None:
                 continue
@@ -3979,12 +4077,13 @@ class _Seating:
             )
             if by_room is not None:
                 low = i if by_room else j
+                why = CorridorWhy(CorridorRule.ROOM, over=(met,))
             elif abs(own_i - own_j) > SAME_COORD_TOLERANCE:
                 low = i if own_i < own_j else j
                 seated.add((i, j))
+                why = CorridorWhy(CorridorRule.OWN_SEAT, over=(met,))
             sets.union(i, j)
-            high = j if low == i else i
-            before[low].add(high)
+            state(low, j if low == i else i, why)
         self.stated = (members, below)
         comps: dict[int, list[int]] = defaultdict(list)
         for i in range(n):
@@ -3998,46 +4097,26 @@ class _Seating:
                     subject=_lines_of(*(blocks[k][1] for k in left)),
                 )
 
+            released: dict[int, Any] = {}
             order = merge_relations(
                 sorted(comp),
                 {i: before[i] & set(comp) for i in comp},
                 lambda i: ((spans[i][0] + spans[i][1]) / 2, i),
                 on_cycle=cycle,
+                on_release=released.__setitem__,
             )
             place = {i: n for n, i in enumerate(order)}
-            spacings = tuple(
-                sorted(
-                    (
-                        place[a],
-                        place[b],
-                        max(
-                            self.spacing(
-                                members[a],
-                                members[b],
-                                gap,
-                                (min(a, b), max(a, b)) in forks,
-                            ),
-                            jogs.get((a, b), 0.0),
-                        ),
-                    )
-                    for a in comp
-                    for b in before[a]
-                    if not (pinned[a] and pinned[b])
-                    for gap in (
-                        self.gap(blocks[a][1], members[a], blocks[b][1], members[b]),
-                    )
-                )
-            )
-            staged = []
-            for i in order:
-                block = blocks[i][1]
-                if not pinned[i]:
-                    free = reduce(_cap, (self.free(e) for e in members[i]))
-                    block = replace(block, side=block_side(block, free))
-                staged.append(block)
+            rows = [
+                (place[a], place[b], *self.owed(blocks, members, a, b, forks, jogs))
+                for a in comp
+                for b in before[a]
+                if not (pinned[a] and pinned[b])
+            ]
+            ranked = sorted(range(len(rows)), key=lambda n: rows[n][:3])
+            staged = [self.staged(blocks[i][1], members[i], pinned[i]) for i in order]
             yield SeatGroup(
                 tuple(staged),
-                spacings,
+                tuple(rows[n][:3] for n in ranked),
                 tuple(
                     sorted(
                         (min(place[a], place[b]), max(place[a], place[b]))
@@ -4057,7 +4136,68 @@ class _Seating:
                         )
                     )
                 ),
+                tuple(
+                    merge_why(
+                        a,
+                        b,
+                        before,
+                        released,
+                        place,
+                        {},
+                        lambda x, y: stated.why[(x, y)],
+                        CorridorWhy(CorridorRule.SPAN_MIDDLE),
+                        lambda k: "+".join(_lines_of(blocks[k][1])),
+                    )
+                    for a, b in pairwise(order)
+                ),
+                tuple(rows[n][3] for n in ranked),
             )
+
+    def owed(
+        self,
+        blocks: Sequence[tuple[CorridorKey, SeatBlock, Interval]],
+        members: Sequence[Sequence[Entry]],
+        a: int,
+        b: int,
+        forks: AbstractSet[tuple[int, int]],
+        jogs: Mapping[tuple[int, int], tuple[float, CorridorWhy]],
+    ) -> tuple[float, CorridorWhy]:
+        """The spacing block *b* owes block *a* below it, and its rule: the
+        larger of :meth:`spacing_why` and a jog's."""
+        gap = self.gap_why(blocks[a][1], members[a], blocks[b][1], members[b])
+        fork = (min(a, b), max(a, b)) in forks
+        owed = self.spacing_why(members[a], members[b], gap, fork)
+        jog = jogs.get((a, b))
+        return jog if jog is not None and jog[0] > owed[0] else owed
+
+    def staged(
+        self, block: SeatBlock, members: Sequence[Entry], pinned: bool
+    ) -> SeatBlock:
+        """*block* with the side it lies against and the rule that set it."""
+        if pinned:
+            pins = {lane.pin for lane in block.lanes if lane.pin is not None}
+            return replace(
+                block, seat=CorridorWhy(CorridorRule.PINNED, tuple(sorted(pins)))
+            )
+        free = reduce(_cap, (self.free(e) for e in members))
+        side, seat = block_seat(block, free)
+        return replace(block, side=side, seat=seat)
+
+    def channel_why(self, first: SeatBlock, second: SeatBlock) -> CorridorWhy:
+        """:attr:`~CorridorRule.CHANNEL_ORDER` of two blocks of one channel,
+        resting on what put each lane after the one before it from the first
+        block's first lane to the second's."""
+        ordered = self.ordered_of[self.lane_root[first.lanes[0].legs[0]]]
+        steps = ordered[
+            self.block_place[id(first)] + 1 : self.block_place[id(second)] + 1
+        ]
+        if ordered is not self.ordered_of[self.lane_root[second.lanes[0].legs[0]]]:
+            steps = []
+        return CorridorWhy(
+            CorridorRule.CHANNEL_ORDER,
+            (first.lanes[0].line, second.lanes[0].line),
+            by=tuple(self.after[r] for r in steps),
+        )
 
     def outside_pins(
         self,
@@ -4065,12 +4205,12 @@ class _Seating:
         members: Sequence[Sequence[Entry]],
         spans: Sequence[Interval],
         pinned: Sequence[bool],
-    ) -> dict[tuple[int, int], int]:
-        """The lower block of each pair the pins order: a free block its
-        channel orders between two pinned blocks that stand closer than the
-        room it needs lies outside both, on the side of its own seat
-        (:meth:`own_seat`).  Nothing can stand between two pins that leave it
-        no room, and no widening parts lanes pinned at placed nodes."""
+    ) -> dict[tuple[int, int], tuple[int, CorridorWhy]]:
+        """The lower block of each pair the pins order
+        (:attr:`~CorridorRule.OUTSIDE_PINS`), the side read from its own
+        seat (:meth:`own_seat`).  Nothing can stand between two pins that
+        leave it no room, and no widening parts lanes pinned at placed
+        nodes."""
         place = [self.block_place[id(b)] for _k, b, _s in blocks]
         widths = [b.width_steps * self.pitch for _k, b, _s in blocks]
 
@@ -4079,7 +4219,7 @@ class _Seating:
                 blocks[low][1], members[low], blocks[high][1], members[high]
             )
 
-        out: dict[tuple[int, int], int] = {}
+        out: dict[tuple[int, int], tuple[int, CorridorWhy]] = {}
         for u, (key, block, _s) in enumerate(blocks):
             if pinned[u]:
                 continue
@@ -4107,8 +4247,10 @@ class _Seating:
             if seat is None:
                 continue
             above = seat >= (spans[low][0] + spans[high][0]) / 2
+            pins = {lane.pin for p in ends for lane in blocks[p][1].lanes if lane.pin}
+            why = CorridorWhy(CorridorRule.OUTSIDE_PINS, tuple(sorted(pins)))
             for p in ends:
-                out[(min(u, p), max(u, p))] = p if above else u
+                out[(min(u, p), max(u, p))] = (p if above else u), why
         return out
 
     def join(
@@ -4145,13 +4287,15 @@ class _Seating:
         width = (low.width_steps + high.width_steps + 1) * self.pitch
         return 2 * self.radius + width, tuple(sorted(offsets))
 
-    def low_at_one_node(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool | None:
+    def low_at_one_node(
+        self, a: Sequence[Entry], b: Sequence[Entry]
+    ) -> tuple[bool, CorridorWhy] | None:
         """Where runs of opposite-travel blocks *a* and *b* leave one node
         both ways along one strip, or reach one node from both, whether *a*
-        lies low; ``None`` where no two do.  It lies on the side the turns
-        between the two state (:meth:`turned_off`); where they state none,
-        the block of the earlier declared connection lies low."""
-        best: tuple[int, bool] | None = None
+        lies low (:attr:`~CorridorRule.TURNED`, by :meth:`turned_off`, else
+        :attr:`~CorridorRule.NODE_TIE_DECLARED`) and by which; ``None`` where
+        no two do."""
+        best: tuple[int, bool, EdgeKey] | None = None
         for x in a:
             for y in b:
                 if x.strip != y.strip:
@@ -4160,13 +4304,23 @@ class _Seating:
                     if p.node is None or p.node != q.node or compare(p.pos, q.pos) != 0:
                         continue
                     for edge, mine in ((x.edge, True), (y.edge, False)):
-                        found = (self.declared[edge], mine)
-                        if best is None or found < best:
+                        found = (self.declared[edge], mine, edge)
+                        if best is None or found[:2] < best[:2]:
                             best = found
         if best is None:
             return None
-        sides = {self.turned_off(x, y) for x, y in product(a, b)} - {0}
-        return sides == {1} if len(sides) == 1 else best[1]
+        turns = {(x, y): self.turned_off(x, y) for x, y in product(a, b)}
+        sides = set(turns.values()) - {0}
+        if len(sides) == 1:
+            turned = {
+                edge_name(e.edge) for pair, side in turns.items() if side for e in pair
+            }
+            return sides == {1}, CorridorWhy(CorridorRule.TURNED, tuple(sorted(turned)))
+        over = (CorridorRule.TURNED,) if sides else ()
+        why = CorridorWhy(
+            CorridorRule.NODE_TIE_DECLARED, (edge_name(best[2]),), over=over
+        )
+        return best[1], why
 
     def own_seat(self, block: SeatBlock, members: Sequence[Entry]) -> float | None:
         """The middle of *block* at its own seat on the stage's boxes, or
@@ -4274,34 +4428,35 @@ class _Seating:
         pinned: Sequence[bool],
         below: Callable[[int, int], bool],
         sets: _UnionFind,
-        before: Mapping[int, set[int]],
-    ) -> dict[tuple[int, int], float]:
+        state: Callable[[int, int, CorridorWhy], None],
+    ) -> dict[tuple[int, int], tuple[float, CorridorWhy]]:
         """The spacing of each two blocks a jog (:meth:`jog`) stands apart,
-        stated in *sets* and *before* with the block the jog travels from a
-        lower coordinate first.  Two pinned blocks state nothing, nor does a
-        pair the statements so far (*below*) order the other way."""
-        out: dict[tuple[int, int], float] = {}
+        stated in *sets* and by *state* (:attr:`~CorridorRule.JOG`).  Two
+        pinned blocks state nothing, nor does a pair the statements so far
+        (*below*) order the other way."""
+        out: dict[tuple[int, int], tuple[float, CorridorWhy]] = {}
         for i, j in product(range(len(members)), repeat=2):
             if pinned[i] and pinned[j]:
                 continue
-            turn = self.jog(members[i], members[j])
+            leg = self.jog(members[i], members[j])
+            turn = 0 if leg is None else leg.turn
             low, high = (i, j) if turn > 0 else (j, i)
-            if not turn or below(high, low):
+            if leg is None or not turn or below(high, low):
                 continue
-            out[(low, high)] = 2 * self.radius
+            why = CorridorWhy(CorridorRule.JOG, (edge_name(leg.edge),))
+            out[(low, high)] = 2 * self.radius, why
             sets.union(low, high)
-            before[low].add(high)
+            state(low, high, why)
         return out
 
-    def jog(self, a: Sequence[Entry], b: Sequence[Entry]) -> int:
-        """The screen sign of the run that carries one connection from a
-        leg of *a* to its leg of *b* two runs on, both in one gap or band,
-        0 where no such pair: the two legs stand that run apart, no box
-        between them, and the run holds both its corners (2 x the curve
-        radius) besides the bundle it carries."""
+    def jog(self, a: Sequence[Entry], b: Sequence[Entry]) -> Entry | None:
+        """The leg of *a* whose connection's next run but one, both in one
+        gap or band, holds its leg of *b*, ``None`` where no such pair: the
+        two legs stand that run apart, no box between them, and the run
+        holds both its corners besides the bundle it carries."""
         return next(
             (
-                x.turn
+                x
                 for x in a
                 for y in b
                 if x.edge == y.edge
@@ -4309,7 +4464,7 @@ class _Seating:
                 and self.folded[x.edge][x.run].lateral
                 == self.folded[y.edge][y.run].lateral
             ),
-            0,
+            None,
         )
 
     @staticmethod
@@ -4325,24 +4480,36 @@ class _Seating:
         high: SeatBlock,
         high_members: Sequence[Entry],
     ) -> float:
-        """B between two neighbouring blocks, or more where one line runs in
-        both.  Travelling the same way, its two strokes hold their corners (2
-        x the curve radius) and stand further apart than the clearance within
-        which one line's two strokes read as a split
-        (:func:`~nf_metro.layout.routing.invariants.check_no_same_line_parallel_descents`).
-        Travelling both ways, its return leg clears the turn it came out of
-        (:func:`~nf_metro.layout.geometry.cotravelling_lane_clearance`), and
-        where a leg in one joins a straight its leg in the other leaves after
-        it their corners need 2 x the curve radius."""
+        """What two neighbouring blocks owe each other before their turns
+        (:meth:`gap_why`)."""
+        return self.gap_why(low, low_members, high, high_members)[0]
+
+    def gap_why(
+        self,
+        low: SeatBlock,
+        low_members: Sequence[Entry],
+        high: SeatBlock,
+        high_members: Sequence[Entry],
+    ) -> tuple[float, CorridorWhy]:
+        """:meth:`gap` and the rule of the term that binds:
+        :attr:`~CorridorRule.BUNDLE`, :attr:`~CorridorRule.OWN_STROKES`
+        (whose split clearance is
+        :func:`~nf_metro.layout.routing.invariants.check_no_same_line_parallel_descents`'s),
+        :attr:`~CorridorRule.OWN_RETURN`
+        (:func:`~nf_metro.layout.geometry.cotravelling_lane_clearance`) or
+        :attr:`~CorridorRule.RUNWAY`."""
         need = BUNDLE_TO_BUNDLE_CLEARANCE
+        why = CorridorWhy(CorridorRule.BUNDLE)
         if low.right == high.right:
-            if {e.line for e in low_members} & {e.line for e in high_members}:
+            if shared := {e.line for e in low_members} & {e.line for e in high_members}:
                 need = max(
                     need,
                     2 * self.radius,
                     EDGE_TO_BUNDLE_CLEARANCE + SAME_COORD_TOLERANCE,
                 )
-            return need
+                if need > BUNDLE_TO_BUNDLE_CLEARANCE:
+                    why = CorridorWhy(CorridorRule.OWN_STROKES, tuple(sorted(shared)))
+            return need, why
         offset = {
             ref: block.offset_steps(lane) * self.pitch
             for block in (low, high)
@@ -4359,27 +4526,35 @@ class _Seating:
                     continue
                 binds = self.runway_binds(a, b, 1) or self.runway_binds(b, a, -1)
                 inner = (width - offset[(a.edge, a.leg)]) + offset[(b.edge, b.leg)]
-                need = max(need, (2 * self.radius if binds else own_return) - inner)
-        return need
+                term = (2 * self.radius if binds else own_return) - inner
+                if term > need:
+                    need = term
+                    rule = CorridorRule.RUNWAY if binds else CorridorRule.OWN_RETURN
+                    why = CorridorWhy(rule, (a.line,))
+        return need, why
 
-    def spacing(
-        self, a: Sequence[Entry], b: Sequence[Entry], gap: float, fork: bool
-    ) -> float:
-        """What two neighbouring blocks owe each other, by what the pair is.
+    def spacing_why(
+        self,
+        a: Sequence[Entry],
+        b: Sequence[Entry],
+        gap: tuple[float, CorridorWhy],
+        fork: bool,
+    ) -> tuple[float, CorridorWhy]:
+        """What two neighbouring blocks owe each other, by what the pair is,
+        and the rule that set it.
 
         A block with a leg in a strip no grid boundary parts
         (:meth:`parted`) stands between walls no widening moves apart.  Two
-        such blocks owe *gap*, or nothing where they are a *fork* (they
-        leave or reach one node from both sides and share no stretch).
-        Every other pair owes its turns room as well (:meth:`corner_gap`),
-        and the corridor stage widens the gap that is short of it; the two
-        sides of a fork that are one fan (:meth:`one_fan`) owe nothing in any
-        strip, since they turn in one column."""
+        such blocks owe *gap*, or nothing where they are a *fork*
+        (:attr:`~CorridorRule.FORK`).  Every other pair owes its turns room
+        as well (:meth:`corner_gap`), and the corridor stage widens the gap
+        that is short of it, save for :attr:`~CorridorRule.ONE_FAN`."""
         if self.walled(a) and self.walled(b):
-            return 0.0 if fork else gap
+            return (0.0, CorridorWhy(CorridorRule.FORK)) if fork else gap
         if fork and self.one_fan(a, b):
-            return 0.0
-        return max(gap, self.corner_gap(a, b))
+            return 0.0, CorridorWhy(CorridorRule.ONE_FAN)
+        corner = self.corner_gap(a, b)
+        return (corner, CorridorWhy(CorridorRule.CORNER)) if corner > gap[0] else gap
 
     def one_fan(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool:
         """Whether every run of *a* and *b* is the riser an arm of one fork
@@ -4423,14 +4598,10 @@ class _Seating:
         b: SeatBlock,
         b_members: Sequence[Entry],
     ) -> bool | None:
-        """Whether *a* lies low of *b* by the rooms the two have, ``None``
-        where the rooms state no order.
-
-        No widening parts two walled blocks, so they stand in the order that
-        leaves them the more room: the lower room middle lies low
-        (:meth:`room_middle`).  The rule speaks only where the two owe each
-        other one spacing whichever lies low, which :meth:`gap` gives blocks
-        that travel the same way or share no line."""
+        """Whether *a* lies low of *b* by :attr:`~CorridorRule.ROOM`
+        (:meth:`room_middle`), ``None`` where the rooms state no order: only
+        blocks :meth:`gap` owes one spacing whichever lies low, those that
+        travel the same way or share no line."""
         if a.right != b.right and not {e.line for e in a_members}.isdisjoint(
             e.line for e in b_members
         ):
@@ -4480,12 +4651,9 @@ class _Seating:
         )
 
     def corner_gap(self, a: Sequence[Entry], b: Sequence[Entry]) -> float:
-        """What two neighbouring blocks keep where the strip has it: B, and a
-        corner radius more where one crosses the other's turn or they do not
-        run beside one another but one ends where the other starts, so their
-        turns there stand clear.  Two that turn at one gap point owe no radius
-        where the stage orders their turns to face away
-        (:meth:`turns_face_away`)."""
+        """What two neighbouring blocks keep where the strip has it: B, or
+        :attr:`~CorridorRule.CORNER` (:meth:`crosses_corner`,
+        :meth:`passes_corner`, :meth:`turns_face_away`)."""
         if self.crosses_corner(a, b) or self.passes_corner(a, b):
             return BUNDLE_TO_BUNDLE_CLEARANCE + self.radius
         if not self.beside(a, b) and (
