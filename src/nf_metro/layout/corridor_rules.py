@@ -52,8 +52,10 @@ class VoteKind(Enum):
 
     TURN_ALONG_COUNTER = "turn-along-counter"
     """A run end turning toward a side level with an end of a counter-running
-    item's run, or inside it, lies on that side.  Serves drawing rules 1
-    and 7."""
+    item's run, or inside it, lies on that side.  Where two such ends are level
+    with each other and their votes oppose, the node they meet at orders the
+    items, not their lanes, and neither vote is counted.  Serves drawing rules
+    1 and 7."""
 
     MEET_RUN_END = "meet-run-end"
     """A run end meeting the other item's run end, which turns from the

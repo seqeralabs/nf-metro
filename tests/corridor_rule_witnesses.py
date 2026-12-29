@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from corridor_record import entries, whys
-from rule_drawing import Drawn, Edge
+from rule_drawing import Drawn, Edge, draw
 from rule_witnesses import (
     FIXTURES,
     REGRESSIONS,
@@ -186,6 +186,26 @@ def _hug(axis: str) -> float:
 def _lines_cross(a: str, b: str) -> Claim:
     def check(d: Drawn) -> None:
         assert d.lines_cross(a, b), (a, b)
+
+    return check
+
+
+def _detour_lane_holds_another_leg(path: Path) -> Claim:
+    """Some detour's item on *path*'s map holds a leg that is no detour."""
+
+    def check(_: Drawn) -> None:
+        riding: list[Any] = []
+
+        def around(real: Any, self: Any, cos: Any, linked: Any, item: Any) -> Any:
+            legs = list(zip(item, self.entries, strict=True))
+            detours = {it for it, e in legs if e.detour}
+            riding.extend(e.edge for it, e in legs if it in detours and not e.detour)
+            return real(self, cos, linked, item)
+
+        with pytest.MonkeyPatch.context() as spying:
+            _wrap(co._Rule, "votes", around)(spying)
+            draw(path)
+        assert riding, "no detour lane holds another leg"
 
     return check
 
@@ -1573,6 +1593,8 @@ _row(
 # ---- vote kinds
 
 
+_DETOUR_LANE_MAP = REPROS / "rl_return_row_convergence.mmd"
+
 _row(
     VoteKind.TURN_TOGETHER,
     RUN_PATTERNS / "bottom_exit_to_bottom_entry_below_right.mmd",
@@ -1588,13 +1610,17 @@ _row(
     plant=_turned_round(VoteKind.TURN_TOGETHER),
     also=(
         Shown(
-            REPROS / "rl_return_row_convergence.mmd",
-            draws=_apart(
-                "y:jointcalling|annotation:R "
-                "J:structural_variants__exit_right>annotation__entry_right(svvcf)",
-                "y:structural_variants|cnv_calling:L "
-                "J:structural_variants__exit_right>reports__entry_right(svvcf)",
-                0,
+            _DETOUR_LANE_MAP,
+            draws=_each(
+                _detour_lane_holds_another_leg(_DETOUR_LANE_MAP),
+                _apart(
+                    "y:jointcalling|annotation:R "
+                    "J:structural_variants__exit_right>"
+                    "annotation__entry_right(svvcf)",
+                    "y:structural_variants|cnv_calling:L "
+                    "J:structural_variants__exit_right>reports__entry_right(svvcf)",
+                    0,
+                ),
             ),
             plant=_leg_turner(),
         ),
@@ -1623,8 +1649,6 @@ _row(
     ),
     plant=_turned_round(VoteKind.TURN_ALONG_COUNTER),
     also=(
-        # Two counter-travel legs each ending level with the other cast opposite
-        # votes for one meeting, neither of which counts.
         Shown(
             TOPOLOGIES / "merge_adjacent_feeder.mmd",
             records=_says(
