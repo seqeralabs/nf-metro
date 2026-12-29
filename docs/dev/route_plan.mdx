@@ -33,15 +33,14 @@ flowchart TD
     LP["lane plan, sealed at Stage 6.12<br/>PortOrderPlan: port line orders and approaches<br/>TrackPlan: lanes"]
     P["source and layout plans<br/>ExitTurnPlan, FanPlan"]
     V["convergence candidates and preliminary lanes<br/>trunks, joins, fixed claims"]
-    K["corridor-cohort compile<br/>observation only, against a prior settled ledger"]
-    M["member geometry plans<br/>canonical family, seed, owned channels,<br/>landing deal at entry ports"]
+    M["member geometry plans<br/>canonical family, seed, owned channels"]
     A["final convergence allocation<br/>against immutable member channels"]
     R["RouteReservation<br/>corridor claims"]
     S["envelope settlement<br/>realized bands, row and column offsets"]
     E["plan-driven emission<br/>points and radii from shared primitives"]
     D["RenderPlan"]
 
-    G --> T --> C --> L --> LP --> P --> V --> K --> M --> A --> R --> S --> E --> D
+    G --> T --> C --> L --> LP --> P --> V --> M --> A --> R --> S --> E --> D
 ```
 
 Names change, but the boundaries do not.
@@ -52,7 +51,6 @@ Emission does not choose a band, settlement does not choose route membership, an
 
 On the normal routing path, the routing context and semantic scaffold are built before the first production path is emitted.
 Ordinary routing and `observe_route_edges` run the same exit-turn, fan, convergence-classification, route-system, member-geometry and final convergence-settlement stages.
-An observation handed a prior plan also builds the corridor-cohort ledger, and one allowed to publish clearance requirements compiles corridor cohorts against it; no other pass compiles them.
 Each inter-section member is classified once, and each `RouteSystem` receives one emission disposition before any of its members are emitted.
 Ordinary routing returns only the routes.
 It constructs no `RoutePlanObserver`, no emission bindings, no corridor reservations and no final `RoutePlan`.
@@ -81,9 +79,7 @@ The observation pass therefore cannot leave a path referring to a provisional or
 
 The plan is not stored on `MetroGraph`, and no global planning state exists.
 Observation is not read-only.
-A compiling observation accepts a corridor-cohort plan that seats its routes, so it can route differently from an ordinary pass over the same geometry.
-Routing also writes station geometry: the drawn variants move non-port stations along x to centre them.
-The render therefore captures station x before a routing pass and writes it back when it needs the uncentred placement (`_RouteObservationInputs.restore_station_x` in `render/svg.py`).
+Routing writes station geometry: the drawn variants move non-port stations along x to centre them.
 
 ## Exit-turn plans
 
@@ -150,6 +146,7 @@ Corners of distinct lines on different edges that turn one bend a whole one to t
 Its innermost lane keeps `CURVE_RADIUS`, and a family that cannot seat every member at `CURVE_RADIUS` keeps its end-cohort sizing.
 Emission copies those frozen values.
 The later corner normalizer handles only cohorts with no planner-owned member.
+The Tier C oracle `check_cross_edge_corners_concentric` holds the drawn corners of any two lines that nest by the routing's own predicate, `bend_nests_across_edges`, to one arc centre, and `tests/data/cross_edge_corner_nesting_ratchet.txt` lists the repository maps it fails.
 
 Convergence classification precedes this boundary and constructs canonical trial templates only for members owned by each convergence.
 Global settlement follows it and reads non-convergence obstacles only from frozen member gap channels.
@@ -371,55 +368,6 @@ A negative side slack means the route lies too close to one boundary, or past it
 Observation retains both values and emits an attributed diagnostic.
 Observation itself moves no geometry.
 
-## Accepted corridor-cohort plan
-
-The corridor-cohort compiler runs at one observation per settle call, and the plan it accepts is stored on that observation's `RoutePlan` as `accepted_corridor_cohort_plan`.
-`AcceptedCorridorCohortPlan` is immutable and holds exactly the coordinates the plan moves: one `AcceptedCorridorOwnerFrame` per member segment, endpoint landing and owned scalar grant, ordered by kind then identity.
-A frame keeps its owner identity, axis, source and accepted coordinates, the along-run extent of a member segment, and the control recipe of a scalar grant.
-The plan also keeps the coordinate translations the compiling observation was seated under, and its `plan_id` is the SHA-256 digest of all of that.
-Construction rejects a `plan_id` that does not match the content, a duplicate owner identity, a duplicate segment claim, a recipe belonging to another owner, and a non-finite coordinate.
-
-Later readers take the moved convergence grants from the record.
-`prepare_route_system_planning` refuses to compile when the plan it is seated against already carries one.
-Only the path that adopts the compiling observation publishes the record; a plan published from any other path carries none.
-
-A convergence trunk and the member runs it is coupled to are one decision, so the compile seats them in one component.
-A trunk held on its bundle is an equality with the run's lane, a trunk crowded by a distinct line's run is separated from that run's lane by a pitch, and an immutable context claim drawn on the trunk's own run is the trunk's scalar inside that problem rather than an obstacle where the trunk stood before the solve.
-
-The compile reads copies of its target routes as emission draws them (`_post_emission_seated_snapshot`).
-Every corridor run already stands on its corridor-record seat and no post-emission pass moves one, so the corridor runs and confluence descents the plan accepts are the ones drawn.
-No live route moves before a plan is published, and every patch names its live route.
-
-Each settle call that compiles decides every entry port's landing order once, with `bundle_landing_deals` (`routing/landing_deal.py`).
-Concentric turns keep each line on its own side of travel, so the order of a bundle's lines across travel where it leaves its source is their order where it lands: per source, that order is dealt over the source's own landing slots, which permutes the slots and never changes the set.
-The exit order comes from the emitter's own placement: the source's offsets, `_perp_riser_lateral` for a TOP/BOTTOM exit of a horizontal-flow section, and a junction source's own offsets.
-Each source is dealt over its own slots, so the order between a port's sources is the port's own lane order, which holds only while no source's lines straddle another's.
-A port the deal cannot order is refused, once, with its reason: a line arriving from two sources, sources whose lines interleave in the port's lane order, a junction chain with more than one upstream, a root that is not an exit, members turning differently (`leg_direction_sequence`), members leaving against their exit side's or landing against their entry side's direction of travel, a deferred-offset member, a split landing, a tie at the exit, and a deal that would move an immutable member.
-The decided landing is each mutable target's `endpoint_lane_coordinate`; a route drawn on its corridor record is a fixed target, since the record owns its seats.
-The render-time peel-off curve check reads each port's order from the accepted plan's endpoint landings (`planned_landing_orders`), not from the deal.
-There a port counts as decided when the plan lands every edge entering it exactly once, all on one axis, and no line enters it from two sources; its order is then its lines in ascending landed coordinate.
-Every other port keeps its trunk-depth order.
-The two decided sets can differ: a port the deal decided but the plan does not land whole takes the trunk-depth order at that check, and a port the deal refused but the plan lands whole takes the port's own lane order there.
-Whether the two agree on a corpus is measured by comparing them port by port, not guaranteed by construction.
-
-Two lanes whose neighbouring claims at one end of their run lie in one physical group turn together at that corner, so each keeps the side of travel it held on the run it turns from.
-The compile states that as a corner order only where the snapshot corner is uncrossed, never between two lanes of one endpoint cohort, whose slot order already seats them, and never where the run's two ends disagree.
-Corner orders are a preference: a directed separation they contradict is dropped while they hold.
-They give way only to an order contradiction, decided from the problem before it is seated.
-Where the corner orders, the directed separations and the end-turn votes cycle over the lanes the cohorts and equalities join, or order two joined lanes against their offset, the problem is seated without the directed separations both of whose lanes lie in those joined lanes, and where that still contradicts, without corner orders.
-Each problem is seated once with the corner orders that decision keeps, and its result records which it held.
-Seated-clear and fixed-lane orders are preferences too: where they make the orders cycle, every seated-clear order gives way, then every fixed-lane order, and that is decided before seating.
-The seating runs once, in the problem's own lane-order frame, and its result stands: a problem it cannot seat reports its failure, with any clearance shortfall as an aperture request.
-
-A patch moves member segments, so the corners at either end of a moved segment re-form.
-The compile sizes them with the freeze's own corner rules, run on copies of the member population at the patched points.
-Each patch carries its route's radii, concentric corner inputs and source turnout, and an unpatched route sharing a corner cohort with a moved corner gets a radius-only patch.
-Nothing is sized when no corner moves, because the rules read the radii they re-size, and an immutable context route is never sized: a cross-edge family holding one of its corners keeps its end-cohort sizing.
-
-`tests/cohort_shadow_oracle.py` draws the compiling observation under production's conditions, but publishes every compiled plan at its compile site and takes the observation's own plan as the ledger; the drawn routes are then held to the published plan on every owned segment point and corner.
-`tests/data/cohort_shadow_ratchet.txt` lists the repository maps that oracle fails.
-The Tier C oracle `check_cross_edge_corners_concentric` holds the drawn corners of any two lines that nest by the routing's own predicate, `bend_nests_across_edges`, to one arc centre, and `tests/data/cross_edge_corner_nesting_ratchet.txt` lists the repository maps it fails.
-
 ## Envelope settlement
 
 `settle_route_envelopes` turns a negative capacity slack into a translation.
@@ -438,11 +386,10 @@ The target is one settlement and one routing pass after it.
 Re-routing publishes a different ledger, with corridors that appear, vanish and change width.
 Settling against successive ledgers would therefore be a fixpoint search over a moving constraint set with no convergence argument.
 
-The render settles up to three times, each against a ledger frozen before it, and none repeats (`_settle_render_geometry` in `render/svg.py`):
+The render settles up to twice, each against a ledger frozen before it, and none repeats (`_settle_render_geometry` in `render/svg.py`):
 
 1. the ordinary settlement of the frozen ledger;
-2. when that ledger carries a convergence-clearance requirement, a second settlement of the strict plan observed after it, for drawn corridor containment;
-3. when the compiling observation publishes a corridor-cohort aperture requirement, one settlement of that requirement.
+2. when that ledger carries a convergence-clearance requirement, a second settlement of the strict plan observed after it, for drawn corridor containment.
 
 Collapsing these into the target's single settlement is #2094 step 7rp-8.
 Where the re-routed ledger disagrees with the frozen one, `attach_reroute_ledger_delta` records the difference as a non-blocking diagnostic.
@@ -568,7 +515,7 @@ Every rule that orders a corridor's items, picks a strip's low side, records a c
 The record holds, beside each such value, a `CorridorWhy` taken where the value is decided: the rule, what it read, the votes it counted, the other rules in play and the reasons it rests on (`CorridorItem.why`, `CorridorOrders.low_why`, `CorridorCrossing.why`, `SeatLane.after` and `.why`, `SeatBlock.seat`, `SeatGroup.order_why` and `.spacing_why`).
 Where a merge orders two items nothing relates directly, the reason is read from what the merge recorded as it ran (`merge_relations`' `on_release`), never inferred afterwards.
 None of these fields takes part in equality.
-Provenance stops at the record: which lanes form one block, the cohort compiler's compatibility verdicts, membership templates and `CorridorPlan` paths name no rule.
+Provenance stops at the record: which lanes form one block, membership templates and `CorridorPlan` paths name no rule.
 `nf-metro explain` prints the record's reasons beside the lane plan's.
 The room is owed before anything routes: `widen_gaps_for_seats` (`layout/envelope_settlement.py`) widens each row and column gap, once per boundary in grid order, by the width `gap_need` reads it short of for the seats.
 `SHARED_TRUNK_CHANNEL` stays as a feasibility condition: two trunks the seats leave inside one turn radius of each other are refused, never re-seated.
@@ -600,8 +547,6 @@ The lane plan and port-order plan are sealed on the graph before routing; the ro
 | Fan planner             | Implemented | Fan and diamond centerlines, established straight tracks, branch slots, and hand-offs                               |
 | Convergence planner     | Implemented | Convergence trunk extent, feeder landing sequence, approach space, and terminal owner                               |
 | Member geometry planner | Implemented | Immutable per-member production templates, family identity, declared slots, and frozen non-convergence gap channels |
-| Landing deal            | Implemented | Which line takes which landing slot at an entry port, from the bundle's order where it leaves its source            |
-| Corridor-cohort compile | Implemented | Corridor lane seating and aperture demands per cohort, compiled by the observation against a settled ledger         |
 | Route-system executor   | Implemented | One atomic disposition, canonical member order, exact planned template reuse, and attribution                       |
 | Envelope settlement     | Implemented | Final row and column allocation through monotone reservation settlement                                             |
 
@@ -611,10 +556,9 @@ A planned convergence owns its complete system even when a lower-level exit or f
 Without a convergence, a completely planned fan owns the system, and failing that, the exit-turn and fan dispositions decide it.
 No planner may publish a partial demand and ask a later pass to recover missing ownership.
 
-Two kinds of legacy component sit beside these owners.
+One kind of legacy component sits beside these owners.
 An exit-turn, fan or convergence group its planner declines carries a `LEGACY` verdict, which names the reason and selects no emitter: another owner takes the system, or it fails closed.
-A corridor-cohort component whose problem the compile cannot own carries `LEGACY` allocation status: it stays on the geometry routing drew, and its scalar variables go ungranted.
-Each is legacy machinery with a removing step in #2094.
+It is legacy machinery with a removing step in #2094.
 
 Declined child-planner verdicts remain explicit diagnostics on the final system decision.
 They neither select an emitter nor permit a later pass to reconstruct plan-owned geometry.

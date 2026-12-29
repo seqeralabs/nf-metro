@@ -2779,7 +2779,7 @@ render_only:
   # raises. Each is a named reproducer kept registered so its render-diff entry
   # appears as soon as the abort is fixed; naming the guard is what keeps the
   # build log from reporting a settled reproducer as a fresh failure.
-  # tests/test_corridor_cohort_integration.py holds this map to what the
+  # tests/test_settlement_stages.py holds this map to what the
   # fixtures actually do.
   expected_aborts:
     # seed_15's render aborts on a line crossing its bundle-mate.
