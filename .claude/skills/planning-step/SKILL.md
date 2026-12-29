@@ -98,9 +98,8 @@ The writer brief carries these rules on top of fix-issue's:
   module out of `layout/inactive/` and wire it in. Never delete planned code
   for being inactive.
 - **New inactive code** lands under `layout/inactive/` with one test that
-  compares its record with the legacy decision on the curated corpus, in the
-  style of `tests/cohort_shadow_oracle.py`. Prefer landing a record with its
-  first reader.
+  compares its record with the legacy decision on the curated corpus. Prefer
+  landing a record with its first reader.
 - **Check the rule on the plan.** When the step moves a drawing rule's
   decision onto a plan, check that rule on the record under `validate`
   before its seal, naming the rule by its #2094 number, the way
