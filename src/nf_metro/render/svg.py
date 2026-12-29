@@ -1888,7 +1888,7 @@ def _settle_render_geometry(
         reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
         *,
         stage: SettlementStage,
-        allow_clearance_requirements: bool = False,
+        allow_clearance_requirements: bool,
     ) -> tuple[list[RoutedPath], RoutePlan]:
         nonlocal settlement_trace
         observation = observe_route_edges_centred(
@@ -2004,7 +2004,6 @@ def _settle_render_geometry(
                 granted_plan,
                 consumed_plan,
             )
-            routed_plan = consumed_plan
         else:
             _assert_settlement_decisions_frozen(
                 frozen_routes, frozen_plan, routes, routed_plan

@@ -56,7 +56,6 @@ from nf_metro.layout.routing.inter_section_handlers import (
     _route_inter_section,
 )
 from nf_metro.layout.routing.normalize import (
-    CrossEdgeNesting,
     _locate_slot_channel_with_slot,
     _reanchor_concentric_corner_fans,
     _reseat_concentric_flanking,
@@ -71,7 +70,6 @@ from nf_metro.layout.routing.reserved_bands import (
 )
 from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
-    BoundaryClearanceRequirementKind,
     SettlementAxis,
 )
 from nf_metro.parser.model import Edge, MetroGraph, PortSide
@@ -100,18 +98,7 @@ class _MemberCandidate:
     route: RoutedPath
     family_id: RouteFamilyId
     system_id: RouteSystemId
-    carrier_id: str
     connector_ids: tuple[ConnectorId, ...]
-
-
-def _member_candidate_identity(
-    resolved: ResolvedEdge, scaffold: RouteSemanticScaffold
-) -> tuple[str, tuple[ConnectorId, ...]]:
-    """The carrier id and connector ids every member candidate shares."""
-    return (
-        semantic_route_id("member-channel-carrier", resolved.source, resolved.target),
-        tuple(scaffold.connector_ids_for_edge(resolved)),
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -872,7 +859,6 @@ _BoundaryRequirementKey = tuple[
     str,
     tuple[str, ...],
     tuple[str, ...],
-    BoundaryClearanceRequirementKind,
 ]
 
 
@@ -882,9 +868,9 @@ def _record_boundary_clearance_requirement(
 ) -> None:
     """Keep section-pair demands independent and coalesce exact duplicates.
 
-    The key names ``axis`` and ``kind`` alongside the section pair so
-    same-numbered boundaries on different axes never collapse into one entry
-    that silently keeps only the first requirement's typed identity.
+    The key names ``axis`` alongside the section pair so same-numbered
+    boundaries on different axes never collapse into one entry that silently
+    keeps only the first requirement's typed identity.
     """
     key = (
         requirement.axis,
@@ -892,7 +878,6 @@ def _record_boundary_clearance_requirement(
         requirement.owner_id,
         requirement.negative_section_ids,
         requirement.positive_section_ids,
-        requirement.kind,
     )
     current = requirements.setdefault(key, requirement)
     requirements[key] = replace(
@@ -1238,16 +1223,12 @@ def build_member_geometry_execution(
                 except MemberGeometryDeclinedError:
                     failures[system_id] = "canonical-template-declined-member"
                     break
-                carrier_id, connector_ids = _member_candidate_identity(
-                    resolved, scaffold
-                )
                 system_candidates.append(
                     _MemberCandidate(
                         route,
                         family_id,
                         system_id,
-                        carrier_id,
-                        connector_ids,
+                        tuple(scaffold.connector_ids_for_edge(resolved)),
                     )
                 )
                 ctx.built_routes.append(route)
@@ -1274,15 +1255,9 @@ def build_member_geometry_execution(
                 )
                 route.exit_turn_axis_id = None
                 route.exit_turn_segment_rank = None
-        allocation_population = (
-            [*ctx.built_routes[built_start:], *context_routes]
-            if pending_exit_turn_plan_ids
-            else member_population
-        )
-        normalization_population = member_population
         cohort_settled_turns, clearance_requirements = (
             _settle_plannable_short_destination_cohorts(
-                normalization_population,
+                member_population,
                 graph,
                 ctx,
                 scaffold,
@@ -1290,6 +1265,10 @@ def build_member_geometry_execution(
             )
         )
         if pending_exit_turn_plan_ids:
+            allocation_population = [
+                *ctx.built_routes[built_start:],
+                *context_routes,
+            ]
             allocated_turns = _settled_exit_turns(
                 allocation_population,
                 ctx,
@@ -1310,25 +1289,25 @@ def build_member_geometry_execution(
             route.exit_turn_axis_id = axis_id
             route.exit_turn_segment_rank = segment_rank
         _size_concentric_cohorts(
-            normalization_population,
+            member_population,
             ctx.curve_radius,
             ctx.station_offsets or {},
             ctx.offset_step,
             respect_owned_corners=False,
-            cross_edge=CrossEdgeNesting(),
+            nest_across_edges=True,
         )
-        _plan_source_turnouts(normalization_population, graph, ctx.curve_radius)
+        _plan_source_turnouts(member_population, graph, ctx.curve_radius)
         # The freeze is the last word on an owned route's radii, and a
         # post-emission pass skips a frozen or owned route, so the concentric
         # fans a per-corner reference seated off the floor are re-anchored to
         # the corner radius here, before the plan captures them.
         _reanchor_concentric_corner_fans(
-            normalization_population, ctx.station_offsets or {}, ctx.curve_radius
+            member_population, ctx.station_offsets or {}, ctx.curve_radius
         )
-        _restore_clear_planned_landing_radii(normalization_population, ctx.curve_radius)
+        _restore_clear_planned_landing_radii(member_population, ctx.curve_radius)
         semantic_corner_templates = {
             route_resolved_edge(route): _semantic_corner_template(route)
-            for route in normalization_population
+            for route in member_population
         }
         plans = tuple(
             _freeze_plan(
@@ -1613,21 +1592,6 @@ def validate_member_geometry_emission(
                     )
 
 
-def owned_geometry_mismatches(
-    route: RoutedPath, plan: RouteMemberGeometryPlan
-) -> list[str]:
-    """Every owned segment point and owned corner radius *route* draws off *plan*."""
-    return [
-        *_owned_segment_mismatches(route, plan),
-        *(
-            mismatch
-            for radius_index in range(len(plan.curve_radii or ()))
-            if _owns_corner(plan, radius_index)
-            for mismatch in _owned_corner_radius_mismatches(route, plan, radius_index)
-        ),
-    ]
-
-
 def _owns_corner(plan: RouteMemberGeometryPlan, radius_index: int) -> bool:
     return any(
         owned_rank in plan.owned_segment_ranks
@@ -1661,7 +1625,3 @@ def _owned_corner_radius_mismatches(
             f"member geometry plan {plan.id} owned corner radius changed "
             f"at index {radius_index}"
         )
-
-
-def _departure(route: RoutedPath) -> tuple[str, Direction | None]:
-    return route.edge.source, segment_direction(route.points[0], route.points[1])

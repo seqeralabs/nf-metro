@@ -32,7 +32,6 @@ from nf_metro.layout.routing.invariants import (
     check_cross_edge_corners_concentric,
 )
 from nf_metro.layout.routing.normalize import (
-    CrossEdgeNesting,
     _size_concentric_cohorts,
 )
 from nf_metro.parser.model import Edge, MetroGraph
@@ -196,7 +195,7 @@ def test_cross_edge_bend_nests_in_every_flow_direction(
         {},
         OFFSET_STEP,
         respect_owned_corners=False,
-        cross_edge=CrossEdgeNesting(),
+        nest_across_edges=True,
     )
 
     assert outer.curve_radii == [CURVE_RADIUS + OFFSET_STEP]
