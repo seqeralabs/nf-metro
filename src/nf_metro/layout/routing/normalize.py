@@ -467,34 +467,6 @@ def _collect_htrunks(
 SemanticEndCornerKey = tuple[str, str, Direction, Direction]
 
 
-def semantic_end_corners(
-    route: RoutedPath, points: Sequence[tuple[float, float]]
-) -> tuple[tuple[SemanticEndCornerKey, int], ...]:
-    """*route*'s first and last orthogonal corners on *points*, with their ranks.
-
-    Each is keyed by its kind (``"source"`` or ``"target"``), the station at
-    that end of the route, and its incoming and outgoing directions.
-    """
-    corners: list[tuple[int, Direction, Direction]] = []
-    for rank in range(1, len(points) - 1):
-        incoming = segment_direction(points[rank - 1], points[rank])
-        outgoing = segment_direction(points[rank], points[rank + 1])
-        if (
-            incoming is not None
-            and outgoing is not None
-            and incoming is not outgoing
-            and is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1])
-        ):
-            corners.append((rank, incoming, outgoing))
-    if not corners:
-        return ()
-    (first, first_in, first_out), (last, last_in, last_out) = corners[0], corners[-1]
-    return (
-        (("source", route.edge.source, first_in, first_out), first),
-        (("target", route.edge.target, last_in, last_out), last),
-    )
-
-
 class _ConcentricCorner(NamedTuple):
     route: RoutedPath
     rank: int

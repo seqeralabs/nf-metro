@@ -7,7 +7,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from types import MappingProxyType
 from typing import AbstractSet, Literal, NamedTuple
 
 from nf_metro.layout.constants import (
@@ -2165,13 +2164,9 @@ def peeloff_trunk_line_order(bundle: PortPeeloffBundle) -> list[str]:
     return [next(kept) if lid in bundle.crossed else lid for lid in port_order]
 
 
-NO_LANDING_ORDERS: Mapping[str, Sequence[str]] = MappingProxyType({})
-
-
 def peeloff_target_slots(
     bundle: PortPeeloffBundle,
     step: float,
-    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
 ) -> dict[str, PeeloffSlot]:
     """Map each line of *bundle* to the slot its trunk depth earns.
 
@@ -2188,12 +2183,6 @@ def peeloff_target_slots(
     fused band keeps its realised channels.  Port Y is the destination port's
     own line stack rather than this bundle's to choose, and stays as realised
     throughout.
-
-    A port whose landing the plan decided (*landing_orders*, its lines in
-    ascending port Y, :mod:`~nf_metro.layout.routing.landing_deal`) is dealt
-    in that order instead: each line takes the port Y of its rank there and
-    the peel-X of the matching trunk rank, so the risers rise in the order
-    the plan lands them.
     """
     per_line = bundle.per_line
     n = len(per_line)
@@ -2208,13 +2197,7 @@ def peeloff_target_slots(
     y_slots = sorted(t.port_y for t in per_line.values())
     x_follows_trunk = x_follows_trunk_direction(bundle.vertical_sign, bundle.trunk_sign)
     y_follows_trunk = bundle.port_lead_sign == bundle.trunk_sign
-    order = landing_orders.get(bundle.port_id)
-    if order is not None and set(order) != set(per_line):
-        order = None
-    if order is not None:
-        ranked = list(order if y_follows_trunk else reversed(order))
-    else:
-        ranked = sorted(per_line, key=lambda lid: per_line[lid].trunk_y)
+    ranked = sorted(per_line, key=lambda lid: per_line[lid].trunk_y)
     return {
         lid: PeeloffSlot(
             x_slots[i if x_follows_trunk else n - 1 - i],

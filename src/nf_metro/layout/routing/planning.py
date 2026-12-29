@@ -9,11 +9,9 @@ from types import MappingProxyType
 from nf_metro.layout.route_plan import (
     EmissionMemberId,
     ExitTurnPlanId,
-    RoutePlan,
     RouteSystemDisposition,
     RouteSystemId,
 )
-from nf_metro.layout.route_reservations import ReservationCoordinateTranslation
 from nf_metro.layout.routing import exit_turns as exit_turn_routing
 from nf_metro.layout.routing.context import _RoutingCtx
 from nf_metro.layout.routing.convergences import (
@@ -23,15 +21,6 @@ from nf_metro.layout.routing.convergences import (
     restrict_convergence_execution,
     settle_global_convergence_execution,
     settle_preliminary_convergence_execution,
-)
-from nf_metro.layout.routing.corridor_cohort_integration import (
-    AcceptedCorridorCohortPlan,
-    CorridorCohortCompilationError,
-    CorridorCohortLedger,
-    CorridorCohortPlan,
-    CorridorScalarGrant,
-    accept_corridor_cohort_plan,
-    build_corridor_cohort_ledger,
 )
 from nf_metro.layout.routing.exit_turns import ExitTurnExecution
 from nf_metro.layout.routing.families import RouteFamilyId
@@ -50,7 +39,6 @@ from nf_metro.layout.routing.system_emission import (
     build_route_system_emission_execution,
     classify_route_system_dispositions,
 )
-from nf_metro.layout.settlement_demand import BoundaryClearanceRequirementKind
 from nf_metro.parser.model import MetroGraph
 from nf_metro.parser.route_topology import ResolvedEdge
 
@@ -71,9 +59,6 @@ class RoutePlanningExecution:
     reach a different verdict on a plan sitting near a tolerance boundary.
     Replay reads the verdict from here, which is why it is captured before the
     published record is narrowed to planned systems."""
-    corridor_cohort_ledger: CorridorCohortLedger | None = None
-    accepted_corridor_cohort_plan: AcceptedCorridorCohortPlan | None = None
-    """The plan this pass's corridor-cohort compile accepted, if it compiled."""
 
 
 def _allocation_eligible_system_ids(
@@ -82,37 +67,6 @@ def _allocation_eligible_system_ids(
 ) -> frozenset[RouteSystemId]:
     """Remove member-failed systems before shared geometry allocation."""
     return preliminary_planned_ids - member_failure_ids
-
-
-def _legacy_scalar_ids(cohorts: CorridorCohortPlan) -> frozenset[str]:
-    return frozenset(
-        variable_id
-        for component in cohorts.components
-        for variable_id in component.legacy_scalar_ids
-    )
-
-
-def _owned_scalar_grants(
-    cohorts: CorridorCohortPlan, legacy_ids: frozenset[str]
-) -> tuple[CorridorScalarGrant, ...]:
-    """The grants outside every component kept on legacy geometry."""
-    return tuple(
-        grant for grant in cohorts.scalar_grants if grant.variable_id not in legacy_ids
-    )
-
-
-def _accepted_corridor_cohort_plan(
-    member_geometry: MemberGeometryExecution,
-    coordinate_translations: tuple[ReservationCoordinateTranslation, ...],
-) -> AcceptedCorridorCohortPlan | None:
-    cohorts = member_geometry.corridor_cohorts
-    if cohorts is None:
-        return None
-    return accept_corridor_cohort_plan(
-        cohorts,
-        _owned_scalar_grants(cohorts, _legacy_scalar_ids(cohorts)),
-        coordinate_translations,
-    )
 
 
 def _with_settled_exit_turns(
@@ -238,7 +192,6 @@ def _with_settled_exit_turns(
         allocation.settled_exit_turns,
         MappingProxyType(semantic_corner_templates),
         execution.clearance_requirements,
-        execution.corridor_cohorts,
     )
 
 
@@ -249,8 +202,6 @@ def prepare_route_system_planning(
     include_convergence_resources: bool,
     reservation_ids_by_member: Mapping[EmissionMemberId, tuple[str, ...]] | None = None,
     allow_convergence_clearance_requirements: bool = False,
-    prior_plan: RoutePlan | None = None,
-    coordinate_translations: tuple[ReservationCoordinateTranslation, ...],
 ) -> RoutePlanningExecution:
     """Run the canonical planning phases without emitting production paths.
 
@@ -292,50 +243,10 @@ def prepare_route_system_planning(
             ),
         )
 
-    # Corridor-cohort intent reads a prior semantic ledger, and only once the
-    # general convergence clearance it depends on has settled: a pending GENERAL
-    # requirement means the boxes the cohort would measure against are about to
-    # move, so the ledger waits a generation rather than freezing intent over
-    # geometry the next translation invalidates.
-    pending_general_clearance = prior_plan is not None and any(
-        requirement.kind is BoundaryClearanceRequirementKind.GENERAL
-        for requirement in prior_plan.boundary_clearance_requirements
-    )
-    corridor_cohort_ledger: CorridorCohortLedger | None = (
-        None
-        if prior_plan is None or pending_general_clearance
-        else prior_plan.corridor_cohort_ledger
-    )
-    if (
-        prior_plan is not None
-        and not pending_general_clearance
-        and corridor_cohort_ledger is None
-    ):
-        corridor_cohort_ledger = build_corridor_cohort_ledger(
-            graph,
-            scaffold,
-            prior_plan,
-            curve_radius=ctx.curve_radius,
-        )
-    compiles = (
-        corridor_cohort_ledger is not None and allow_convergence_clearance_requirements
-    )
-    if (
-        compiles
-        and prior_plan is not None
-        and prior_plan.accepted_corridor_cohort_plan is not None
-    ):
-        raise CorridorCohortCompilationError(
-            "an observation holding an accepted corridor cohort plan may not "
-            "compile another"
-        )
-
     def prepare_member_geometry(
         exit_turns: ExitTurnExecution,
         pending_plan_ids: frozenset[ExitTurnPlanId],
         settled_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-        *,
-        compile_corridor_cohorts: bool = True,
     ) -> tuple[
         Mapping[ResolvedEdge, RouteFamilyId],
         ConvergencePlanExecution,
@@ -388,7 +299,6 @@ def prepare_route_system_planning(
             planned_system_ids=planned_ids,
         )
         ctx.convergences = convergences.query
-        cohort_ledger = corridor_cohort_ledger if compile_corridor_cohorts else None
         member_geometry = build_member_geometry_execution(
             graph,
             ctx,
@@ -400,7 +310,6 @@ def prepare_route_system_planning(
             pending_exit_turn_plan_ids=pending_plan_ids,
             settled_exit_turn_plan_ids=settled_plan_ids,
             allow_clearance_requirements=allow_convergence_clearance_requirements,
-            corridor_cohort_ledger=cohort_ledger,
         )
         ctx.convergences = convergences.query
         return family_by_edge, convergences, planned_ids, member_geometry
@@ -410,9 +319,9 @@ def prepare_route_system_planning(
     )
     if pending_plan_ids:
         # Only this execution's settled exit turns survive into the re-plan
-        # below, which compiles the corridor cohorts against them.
+        # below.
         _, _, _, allocation_geometry = prepare_member_geometry(
-            allocation_exit_turns, pending_plan_ids, compile_corridor_cohorts=False
+            allocation_exit_turns, pending_plan_ids
         )
         ctx.settled_exit_turns = allocation_geometry.settled_exit_turns
         restore_initial_station_offsets()
@@ -559,6 +468,4 @@ def prepare_route_system_planning(
         route_systems,
         planned_system_ids,
         exit_turn_dispositions,
-        corridor_cohort_ledger,
-        _accepted_corridor_cohort_plan(member_geometry, coordinate_translations),
     )

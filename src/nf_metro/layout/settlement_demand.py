@@ -27,7 +27,6 @@ class BoundaryClearanceRequirementKind(Enum):
     """The planner contract that owns a stable boundary requirement."""
 
     GENERAL = "general"
-    CORRIDOR_COHORT_APERTURE = "corridor-cohort-aperture"
 
 
 @dataclass(frozen=True, slots=True)
