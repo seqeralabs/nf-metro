@@ -1925,7 +1925,7 @@ through the record's draw accessors (`planned_offsets` in
   its seat, and a builder that draws a seated leg off the record's lateral.
 - **Related tests (record)**: `tests/test_corridor_membership.py`,
   `tests/test_corridor_order.py`, `tests/test_corridor_record_statements.py`,
-  `tests/test_corridor_record_rules.py`.
+  `tests/test_rule_witnesses.py`, `tests/test_corridor_gap_owes.py`.
 
 ## Post-layout routing boundary: exit-turn planning
 

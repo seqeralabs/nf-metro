@@ -1,0 +1,33 @@
+%%metro title: Forced low-side terms that cancel
+%%metro line: u1 | U1 | #2db572
+%%metro line: d2 | D2 | #2b6cb0
+%%metro line: u3 | U3 | #f59e0b
+%%metro grid: q | 1,0
+%%metro grid: r | 3,0
+%%metro grid: a | 0,1
+%%metro grid: b | 3,1
+%%metro grid: x | 0,2
+%%metro grid: y | 2,2
+
+graph LR
+    subgraph q [Q]
+        nq[NQ]
+    end
+    subgraph r [R]
+        nr[NR]
+    end
+    subgraph a [A]
+        na[NA]
+    end
+    subgraph b [B]
+        nb[NB]
+    end
+    subgraph x [X]
+        nx[NX]
+    end
+    subgraph y [Y]
+        ny[NY]
+    end
+    nx -->|u1| nq
+    nq -->|d2| ny
+    ny -->|u3| nr

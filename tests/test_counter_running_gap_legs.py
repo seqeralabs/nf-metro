@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from test_corridor_record_rules import _drawn
+from rule_drawing import draw
 from test_entry_frame_through_junction import STRANDED_BRANCH_MMD, _polylines
 
 from nf_metro.layout.constants import (
@@ -47,7 +47,7 @@ def test_a_leg_from_a_junction_inside_the_gap_turns_away_from_it() -> None:
 def test_a_junctions_climb_keeps_clear_of_the_descent_beside_it() -> None:
     # l2 climbs out of the source junction into sec1 while l1 descends into
     # sec2 through the same gap.
-    _graph, routes = _drawn(DATA / "gate_witnesses" / "entry_runway_sibling.mmd")
+    routes = draw(DATA / "gate_witnesses" / "entry_runway_sibling.mmd").routes
     source = "__junction___implicit____exit_right"
     climb = _vertical_x(routes[source, "sec1__entry_left", "l2"], 196, 246)
     descent = _vertical_x(
@@ -61,7 +61,8 @@ def test_the_lines_looping_into_a_port_nest_at_the_graph_pitch() -> None:
     # gap into sec4.  l1 and l3 run the loop along the bottom with l2, nested
     # concentric inside it at the graph pitch, and the riser stands on the
     # gap's centre.
-    graph, polylines = _drawn(DATA / "landing_deal" / "multi_source.mmd")
+    drawn = draw(DATA / "landing_deal" / "multi_source.mmd")
+    graph, polylines = drawn.graph, drawn.routes
     sections = graph.sections
     gap = (
         sections["sec3"].bbox_x + sections["sec3"].bbox_w,

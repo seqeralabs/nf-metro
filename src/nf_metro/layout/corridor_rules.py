@@ -52,8 +52,10 @@ class VoteKind(Enum):
 
     TURN_ALONG_COUNTER = "turn-along-counter"
     """A run end turning toward a side level with an end of a counter-running
-    item's run, or inside it, lies on that side.  Serves drawing rules 1
-    and 7."""
+    item's run, or inside it, lies on that side.  Where two such ends are level
+    with each other and their votes oppose, the node they meet at orders the
+    items, not their lanes, and neither vote is counted.  Serves drawing rules
+    1 and 7."""
 
     MEET_RUN_END = "meet-run-end"
     """A run end meeting the other item's run end, which turns from the
@@ -341,7 +343,9 @@ class CorridorWhy:
     over: tuple[CorridorRule, ...] = ()
     """The other rules in play where this one decided: the earlier tiers
     that were level, the relations a forced order or a stall erased, the
-    rule a seat or room overrode, or a later statement of the same order."""
+    rules of the chains a weighed low side outweighed, the rule a seat or
+    room overrode, or a later statement of the same order."""
     by: tuple[CorridorWhy, ...] = ()
     """The decisions this one rests on: the channel order between two blocks'
-    first lanes, or a strip's low side."""
+    first lanes, a strip's low side, or the chains whose relations a weighed
+    low side counted for the side it takes."""

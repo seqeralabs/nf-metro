@@ -2,7 +2,7 @@
 
 Example `.mmd` files demonstrating a range of pipeline topologies and the layout patterns they produce. Each example exercises different aspects of the auto-layout engine.
 
-This directory holds 346 fixtures and every one of them is named in this file: the illustrated ones in the walkthrough sections below, the rest in the [Regression Catalogue](#regression-catalogue).
+This directory holds 353 fixtures and every one of them is named in this file: the illustrated ones in the walkthrough sections below, the rest in the [Regression Catalogue](#regression-catalogue).
 
 To render one example:
 
@@ -343,7 +343,7 @@ A single-row long-read variant-calling map. The annotation section carries only 
 
 ## Regression Catalogue
 
-The 256 fixtures below are targeted regression guards: each was added to pin a
+The 268 fixtures below are targeted regression guards: each was added to pin a
 specific routing or layout fix and is not individually gallery-illustrated.
 They participate in the full topology validation suite (`pytest
 tests/test_corpus_sweep.py --corpus-check test_topology_validation`) alongside
@@ -681,6 +681,16 @@ python scripts/list_topology_fixtures.py
 | `straight_drop_below.mmd`                          | A straight drop into the section directly below, with a LEFT-exit departure at the port seam                                                                         |
 | `peeloff_straight_drop_near_wall.mmd`              | A peel-off dropping straight into a section below, close to the section wall (#1521)                                                                                 |
 | `member_channel_runway_candidate_outside_band.mmd` | A member bundle's vertical channel seated inside its reserved column band, where some corner-runway candidates for the channel fall outside the band and are refused |
+
+### Corridor seat and order rules
+
+| Fixture                                 | What it tests                                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `own_return_wide_radius.mmd`            | One line running both ways through a gap at a wide curve radius, its two runs spaced so that the return clears the turn it came out of |
+| `room_meeting_walled_strips.mmd`        | Two drops meeting in strips walled by packed cell-mates, ordered by the middles of the room each one has                               |
+| `held_behind_feeder_disjoint_lanes.mmd` | Two unrelated lanes in one corridor, one waiting on a lane of another corridor that the merge places between them                      |
+| `rest_blocks_opposite_flanks.mmd`       | Opposite-travel runs resting against opposite flanks of one strip, lying in the order of their gaps                                    |
+| `low_side_forced_terms_cancel.mmd`      | Forced low-side terms of opposite sense in one strip that cancel, leaving the side to the lead line                                    |
 
 ### Orientation and seam-rotation orbits
 

@@ -5,24 +5,31 @@ relation catches.
 ``draws`` asserts the relation between named nodes and lines of the map.
 ``plant`` breaks the rule in the planner.  A broken run fails ``draws``
 (``kill_by`` ``"drawn"``, or ``"direction"`` where the break turns the rule
-round, removing it drawing the same) or is refused by the routing bundle
-guard naming the pair the rule orders (``"guard"``).
+round, removing it drawing the same) or is refused: by the routing bundle
+guard naming the pair the rule orders (``"guard"``), or by a plan or routing
+error naming the rule's subject (``"refused"``).  Where no break moves the
+drawing, the broken run fails ``records`` instead (``"record"``).
+
+The corridor rules and vote kinds are witnessed in
+:mod:`corridor_rule_witnesses`.
 """
 
 from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from corridor_record import entries
 from lane_witnesses import fan_slots
 from rule_drawing import Drawn, crossing_pairs
 
 import nf_metro.layout.lane_plan as lp
 import nf_metro.layout.port_order_plan as po
+from nf_metro.layout.corridor_rules import CorridorRule, VoteKind
 from nf_metro.layout.lane_rules import LaneRule, LaneWhy, Step
 from nf_metro.layout.level_runs import LevelRuns
 from nf_metro.parser.model import is_bypass_v
@@ -33,34 +40,50 @@ FIXTURES = ROOT / "tests" / "fixtures"
 REGRESSIONS = FIXTURES / "regressions"
 REPROS = FIXTURES / "curve_invariant_repros"
 
-Rule = LaneRule | po.OrderRule
+Rule = LaneRule | po.OrderRule | CorridorRule | VoteKind
 Plant = Callable[[pytest.MonkeyPatch], None]
 
 
 @dataclass(frozen=True)
-class Shown:
-    """Another map, for a part of the rule the witness's own map does not
-    show; only the unbroken planner draws it."""
+class Says:
+    """The corridor record entries at each named place are exactly these."""
 
-    path: Path
-    records: Callable[[Drawn], None]
-    draws: Callable[[Drawn], None]
+    places: tuple[tuple[str, tuple[str, ...]], ...]
+
+    def __call__(self, d: Drawn) -> None:
+        found = entries(d.record)
+        for name, values in self.places:
+            assert found.get(name) == sorted(values), (name, found.get(name))
 
 
 @dataclass(frozen=True)
-class Witness:
-    member: Rule
-    path: Path
-    records: Callable[[Drawn], None] | None
-    """Asserts the plan record names :attr:`member` where ``draws`` looks;
-    ``None`` for a member no entry names, or whose entries no committed map
-    records."""
-    draws: Callable[[Drawn], None]
-    plant: Plant
-    kill_by: str
-    guard: str | None
-    note: str
-    also: tuple[Shown, ...]
+class Shown:
+    """A map on which part of a rule is shown, with the break that refutes it
+    there."""
+
+    path: Path | str
+    """A committed map, or the source text of one a test holds."""
+    records: Callable[[Drawn], None] | None = None
+    """Asserts the plan record names the rule where ``draws`` looks; ``None``
+    for a member no entry names, or whose entries no committed map records."""
+    draws: Callable[[Drawn], None] | None = None
+    plant: Plant | None = None
+    """``None`` only for another map of a lane or order rule, which only the
+    unbroken planner draws."""
+    kill_by: str = "drawn"
+    guard: str | None = None
+    """What the guard or error that refuses the broken run says."""
+    subject: tuple[str, ...] = ()
+    """The lines, or the edge, the refusing error names."""
+
+
+@dataclass(frozen=True)
+class Witness(Shown):
+    """A rule's own map; ``also`` shows further parts of the rule."""
+
+    member: Rule = field(kw_only=True)
+    note: str = field(default="", kw_only=True)
+    also: tuple[Shown, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -89,7 +112,17 @@ def _witness(
 ) -> Callable[[Callable[[Drawn], None]], Callable[[Drawn], None]]:
     def register(draws: Callable[[Drawn], None]) -> Callable[[Drawn], None]:
         WITNESSES.append(
-            Witness(member, path, records, draws, plant, kill_by, guard, note, also)
+            Witness(
+                path,
+                records,
+                draws,
+                plant,
+                kill_by,
+                guard,
+                member=member,
+                note=note,
+                also=also,
+            )
         )
         return draws
 

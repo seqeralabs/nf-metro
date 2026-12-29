@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from collections.abc import Set as AbstractSet
 from itertools import pairwise, product
@@ -21,7 +21,9 @@ from typing import Any
 
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
+from corridor_rule_witnesses import BRANCH_GAPS, Decided
 from lane_witnesses import repeated_statements
+from rule_witnesses import UNWITNESSED
 from test_corridor_order import CURATED
 
 import nf_metro.layout.corridor_order as order_module
@@ -289,7 +291,9 @@ def test_every_corridor_entry_names_a_rule_that_agrees(path: Path) -> None:
 @corpus_check(CURATED)
 def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
     """Re-reading the score a low side was decided from: forced terms decide
-    where they do not cancel, then weighed relations, then the lead line."""
+    where they do not cancel, then weighed relations, then the lead line.  A
+    weighed side rests on the chains that say it, and names the rule of each
+    chain that says the other."""
     _record(path)
     inputs = CORRIDOR_REDECISIONS[path].order_inputs
     assert inputs is not None
@@ -304,8 +308,19 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         beside: Any,
         forced_low: Any,
         turned: Any = (),
+        *,
+        chain_behind: Any,
     ) -> Any:
-        low, why = real(self, pairs, orders, rels, beside, forced_low, turned)
+        low, why = real(
+            self,
+            pairs,
+            orders,
+            rels,
+            beside,
+            forced_low,
+            turned,
+            chain_behind=chain_behind,
+        )
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         forced = sum(
@@ -330,6 +345,26 @@ def test_the_low_side_names_the_term_that_decided_it(path: Path) -> None:
         )
         expected = R.LOW_FORCED if forced else R.LOW_WEIGHED if score else R.LOW_LEAD
         seen.append((why.rule, expected))
+        if why.rule is R.LOW_WEIGHED:
+            said: dict[bool, set[CorridorWhy]] = {True: set(), False: set()}
+            for (ia, ib), w in rels.items():
+                if (
+                    ia[0] != ib[0]
+                    and ia[0] in keys
+                    and (ia, ib) in beside
+                    and forced_low(ia, ib) is None
+                ):
+                    lower = ia if (1 if w > 0 else -1) * travel_right(ia[0]) < 0 else ib
+                    said[lower[0].travel is low].add(chain_behind(ia, ib))
+            cancelled = any(
+                forced_low(ia, ib) is not None
+                for pair in pairs
+                for ia, ib in product(*(orders[key] for key in pair))
+            ) or bool(turned)
+            assert set(why.by) == said[True], why
+            assert Counter(why.over) == Counter(
+                [R.LOW_FORCED] * cancelled + [chain.rule for chain in said[False]]
+            ), why
         return low, why
 
     with pytest.MonkeyPatch.context() as mp:
@@ -686,3 +721,22 @@ def test_a_seat_without_its_rule_is_refused() -> None:
     block = SeatBlock((lane,), 1, 0)
     with pytest.raises(PlanMisuseError):
         CorridorSeats((SeatGroup((block,), ()),), 1.0, 1.0, 1.0)
+
+
+@corpus_check(CURATED, path_of=Path)
+def test_no_map_takes_what_is_declared_unwitnessed(path: Path) -> None:
+    """A member or a branch declared to have no witness is taken by no map; the
+    map that takes one is the witness it owes."""
+    record = _record(path)
+    found = CORRIDOR_REDECISIONS[path]
+    assert found.order_inputs is not None and found.stage is not None
+    decided = Decided(record, found.order_inputs, found.stage[0])
+    taken = [
+        entry.member.name
+        for entry in UNWITNESSED
+        if isinstance(entry.member, R | VoteKind) and decided.names(entry.member)
+    ]
+    taken += [
+        f"{gap.member.name}: {gap.branch}" for gap in BRANCH_GAPS if gap.taken(decided)
+    ]
+    assert not taken, taken

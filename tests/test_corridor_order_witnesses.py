@@ -689,8 +689,15 @@ def _decided(orders: CorridorOrders) -> tuple[Any, ...]:
 
 
 def _why(why: CorridorWhy | None) -> tuple[Any, ...] | None:
-    """*why* whatever order its votes were cast in."""
-    return why and (why.rule, why.read, frozenset(why.votes), why.over)
+    """*why*, and every decision it rests on, whatever order votes were cast
+    in."""
+    return why and (
+        why.rule,
+        why.read,
+        frozenset(why.votes),
+        why.over,
+        tuple(_why(by) for by in why.by),
+    )
 
 
 @pytest.mark.parametrize("path", READING_ORDER_MAPS, ids=lambda p: p.stem)
@@ -701,7 +708,7 @@ def test_no_decision_follows_the_order_leg_pairs_are_read_in(
     pairs of legs that lie beside each other read in four other orders,
     gives the same orders, low sides and crossings, each at the same corner
     with the same leg ends, and each named by the same rule reading the same
-    votes."""
+    votes and resting on the same decisions in the same order."""
     decide = order_module.decide_orders
     pairs = _Rule.cooccurrences
     seed: list[int] = []

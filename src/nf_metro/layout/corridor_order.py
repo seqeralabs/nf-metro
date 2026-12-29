@@ -1670,6 +1670,7 @@ class _Rule:
                 beside,
                 lambda ia, ib: rigid.low(lane[ia], lane[ib]),
                 [found for s in strips for found in leaving[s]],
+                chain_behind=lambda ia, ib: chain_why[chain_of[(ia, ib)]],
             )
             for strip in strips:
                 low[strip] = low_travel
@@ -1684,6 +1685,8 @@ class _Rule:
         beside: AbstractSet[tuple[Item, Item]],
         forced_low: Callable[[Item, Item], bool | None],
         turned_low: Sequence[tuple[Direction, EdgeKey]] = (),
+        *,
+        chain_behind: Callable[[Item, Item], CorridorWhy],
     ) -> tuple[Direction, CorridorWhy]:
         """The travel lying low on every strip of one set of strips a
         straight run threads, and the rule that decided it
@@ -1691,18 +1694,21 @@ class _Rule:
         :attr:`~CorridorRule.LOW_LEAD`): one decision, since a lane keeps its
         side along a straight.  Lanes that cannot stand side by side say
         nothing of the side either travel takes.  *turned_low* holds each
-        turned-back connection with the travel of the leg it leaves on."""
+        turned-back connection with the travel of the leg it leaves on;
+        *chain_behind* names the chain that decided each weighed relation."""
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         score = 0.0
         weighed: set[str] = set()
+        toward_first: dict[tuple[Item, Item], bool] = {}
         forcing: list[tuple[str, int]] = []
         for (ia, ib), w in rels.items():
             if ia[0] == ib[0] or ia[0] not in keys or (ia, ib) not in beside:
                 continue
             if forced_low(ia, ib) is None:
                 low_a = (1 if w > 0 else -1) * travel_right(ia[0]) < 0
-                score += abs(w) * (1 if low_a == (ia[0].travel is first) else -1)
+                toward_first[(ia, ib)] = low_a == (ia[0].travel is first)
+                score += abs(w) * (1 if toward_first[(ia, ib)] else -1)
                 weighed.update((ia[1], ib[1]))
         for pair in pairs:
             for ia, ib in product(*(orders[key] for key in pair)):
@@ -1727,8 +1733,19 @@ class _Rule:
                     for name, sign in forcing
                 )
                 return low, CorridorWhy(CorridorRule.LOW_FORCED, marked)
+            by: dict[CorridorWhy, None] = {}
+            beaten: dict[CorridorWhy, None] = {}
+            for ia, ib in sorted(
+                toward_first,
+                key=lambda pair: (self.cycle_key(pair[0]), self.cycle_key(pair[1])),
+            ):
+                side = by if toward_first[(ia, ib)] == (low is first) else beaten
+                side.setdefault(chain_behind(ia, ib))
             return low, CorridorWhy(
-                CorridorRule.LOW_WEIGHED, tuple(sorted(weighed)), over=cancelled
+                CorridorRule.LOW_WEIGHED,
+                tuple(sorted(weighed)),
+                over=cancelled + tuple(chain.rule for chain in beaten),
+                by=tuple(by),
             )
         lead = min((it for key in keys for it in orders[key]), key=self.item_key)
         if weighed:
