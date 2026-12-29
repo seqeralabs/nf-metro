@@ -130,10 +130,6 @@ from nf_metro.layout.routing.invariants import (
     check_record_run_clearance,
 )
 from nf_metro.layout.routing.offsets import drawn_bundle_span, drawn_line_offsets
-from nf_metro.layout.routing.reserved_bands import (
-    ReservedCorridors,
-    build_reserved_corridors,
-)
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.routing.system_emission import (
     validate_published_route_attribution,
@@ -1895,18 +1891,12 @@ def _settle_render_geometry(
         allow_clearance_requirements: bool = False,
     ) -> tuple[list[RoutedPath], RoutePlan]:
         nonlocal settlement_trace
-        reserved_bands = (
-            ReservedCorridors()
-            if reservations is None
-            else build_reserved_corridors(graph, reservations, reservation_translations)
-        )
         observation = observe_route_edges_centred(
             graph,
             station_offsets=station_offsets,
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
-            reserved_bands=reserved_bands,
             allow_convergence_clearance_requirements=allow_clearance_requirements,
         )
         settlement_trace = register_settlement_stage(

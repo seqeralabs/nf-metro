@@ -51,10 +51,7 @@ from nf_metro.layout.routing.postprocess import (
     _clear_bypass_v_label_strikes,
     _spread_diagonal_bundles,
 )
-from nf_metro.layout.routing.reserved_bands import (
-    ReservedCorridors,
-    build_reserved_corridors,
-)
+from nf_metro.layout.routing.reserved_bands import build_reserved_corridors
 from nf_metro.layout.routing.tb_handlers import (
     _route_tb_section,
     section_link_co_row_feeder,
@@ -244,13 +241,12 @@ def _route_edges(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
-    reserved_bands: ReservedCorridors | None = None,
     allow_convergence_clearance_requirements: bool = False,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     """Route all edges, returning the paths and, when *observe_plan*, their plan.
 
-    Corridors are seated in *reserved_bands* when given, and otherwise in the
-    bands *reservations* reserves, projected through *reservation_translations*.
+    Corridors are seated in the bands *reservations* reserves, projected through
+    *reservation_translations*.
 
     Routes at the radius *graph* was laid out with unless *curve_radius* says
     otherwise; either way the radius is the one every clearance helper reads.
@@ -266,7 +262,6 @@ def _route_edges(
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
-            reserved_bands=reserved_bands,
             allow_convergence_clearance_requirements=(
                 allow_convergence_clearance_requirements
             ),
@@ -281,7 +276,6 @@ def _route_edges_in_context(  # noqa: C901
     offset_step: float | None,
     reservations: RoutePlan | None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...],
-    reserved_bands: ReservedCorridors | None,
     allow_convergence_clearance_requirements: bool,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     observer: RoutePlanObserver | None
@@ -362,8 +356,8 @@ def _route_edges_in_context(  # noqa: C901
         station_offsets,
         offset_step=offset_step,
         reserved_bands=(
-            reserved_bands
-            if reserved_bands is not None or reservations is None
+            None
+            if reservations is None
             else build_reserved_corridors(graph, reservations, reservation_translations)
         ),
         prior_exit_turn_dispositions=(
@@ -721,14 +715,9 @@ def observe_route_edges_centred(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
-    reserved_bands: ReservedCorridors | None = None,
     allow_convergence_clearance_requirements: bool = False,
 ) -> RouteObservation:
-    """Route drawn geometry and return its context-local semantic observation.
-
-    *reserved_bands*, when given, are the corridors routing seats in instead
-    of the bands *reservations* reserves.
-    """
+    """Route drawn geometry and return its context-local semantic observation."""
     from nf_metro.layout.route_plan import RouteObservation
 
     routes, plan = _route_edges(
@@ -739,7 +728,6 @@ def observe_route_edges_centred(
         offset_step=offset_step,
         reservations=reservations,
         reservation_translations=reservation_translations,
-        reserved_bands=reserved_bands,
         allow_convergence_clearance_requirements=(
             allow_convergence_clearance_requirements
         ),
