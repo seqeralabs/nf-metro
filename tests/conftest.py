@@ -357,6 +357,31 @@ def strict_render_corpus() -> list[tuple[str, Path, bool]]:
     return items
 
 
+@functools.cache
+def repository_maps() -> tuple[str, ...]:
+    """Every ``.mmd`` under ``examples`` and ``tests/fixtures``,
+    repository-relative.  Nextflow DAG fixtures and deliberately invalid maps
+    are left out: the ordinary render rejects both."""
+    return tuple(
+        sorted(
+            str(path.relative_to(_ROOT))
+            for root in (_EXAMPLES, _ROOT / "tests" / "fixtures")
+            for path in root.rglob("*.mmd")
+            if not {"nextflow", "invalid"} & set(path.relative_to(_ROOT).parts)
+        )
+    )
+
+
+def render_map_file(path: Path) -> str:
+    """The SVG of *path*.  Rendering raises on any routing invariant or
+    member-geometry emission violation."""
+    from nf_metro.api import render_string
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return render_string(path.read_text(), source_dir=str(path.parent))
+
+
 def compute_corpus_layout(path: Path, is_nextflow: bool) -> MetroGraph:
     """Parse a corpus ``.mmd`` (converting from a Nextflow DAG first when
     ``is_nextflow``) and run the validated layout, returning the graph."""

@@ -2,9 +2,8 @@
 
 Each fixture is a generated map whose side entry port is fed by two or more
 stations whose lines interleave in the port's lane order.  Left in that order,
-the feeders' risers can cross on their way in, and on the first three maps the
-corridor-cohort compile then has no feasible seating, so the render aborts.
-The rest pin the cases where re-dealing a port's lanes would do harm.
+the feeders' risers can cross on their way in.  The rest pin the cases where
+re-dealing a port's lanes would do harm.
 """
 
 from __future__ import annotations
@@ -13,8 +12,8 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import cohort_shadow_oracle
 import pytest
+from conftest import render_map_file
 
 from nf_metro.api import render_string
 from nf_metro.render import svg
@@ -121,11 +120,8 @@ def test_junction_feeder_lanes_are_not_narrowed(
     _render_offsets(monkeypatch, REGRESSIONS / "approach_order_junction_gap.mmd")
 
 
-def test_coincident_corner_cohort_is_drawn_as_planned() -> None:
+def test_coincident_corner_cohort_renders() -> None:
     """Zone 2's exit sits on its carrier and rises into Zone 3 in the seam while
-    junction 6's m0 and m1 rise beside it into the same entry; the
-    corridor-cohort patch that moves those risers is drawn exactly as planned,
-    every owned point and sized radius."""
-    path = REGRESSIONS / "approach_order_coincident_corners.mmd"
-
-    assert cohort_shadow_oracle.shadow_failure(path) is None
+    junction 6's m0 and m1 rise beside it into the same entry, their corners
+    holding the render's curve invariants."""
+    render_map_file(REGRESSIONS / "approach_order_coincident_corners.mmd")

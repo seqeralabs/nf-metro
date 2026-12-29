@@ -11,12 +11,12 @@ from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
-import cohort_shadow_oracle
 import pytest
 from conftest import (
     LANE_REACH_ABORT,
     LANE_REACH_STEMS,
     lane_reach_param,
+    render_map_file,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -377,7 +377,7 @@ def test_a_contested_turn_round_is_drawn_on_its_recorded_side(stem: str) -> None
 
 
 def test_a_contested_turn_round_draws_its_plan() -> None:
-    assert cohort_shadow_oracle.shadow_failure(CANVAS_DATA / "f8500832.mmd") is None
+    render_map_file(CANVAS_DATA / "f8500832.mmd")
 
 
 def test_a_direct_turn_round_reads_the_padding_its_target_has() -> None:

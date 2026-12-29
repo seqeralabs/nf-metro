@@ -401,11 +401,7 @@ def test_settlement_reroutes_its_ledger_only_on_a_translation(
 
     def observe(*args, **kwargs):
         nonlocal ledger_reroutes
-        # The aperture observation reads the ledger too, but runs on every
-        # settle rather than only when a translation changes a band.
-        if kwargs.get("reservations") is not None and not kwargs.get(
-            "allow_convergence_clearance_requirements"
-        ):
+        if kwargs.get("reservations") is not None:
             ledger_reroutes += 1
         return original(*args, **kwargs)
 

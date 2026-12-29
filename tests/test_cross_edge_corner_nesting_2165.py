@@ -15,8 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-import cohort_shadow_oracle
 import pytest
+from conftest import repository_maps
 from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import render_string
@@ -220,7 +220,7 @@ def _ordinary_render_fails(relative_path: str) -> bool:
     return False
 
 
-@corpus_check(cohort_shadow_oracle.repository_maps(), path_of=lambda rel: ROOT / rel)
+@corpus_check(repository_maps(), path_of=lambda rel: ROOT / rel)
 def test_non_nested_corner_maps_match_the_ratchet(relative_path: str) -> None:
     """Every repository map with a non-nested corner pair is listed, and no other.
 
@@ -249,4 +249,4 @@ def test_nesting_ratchet_lists_only_repository_maps() -> None:
     listed = _read_ratchet()
 
     assert list(listed) == sorted(set(listed))
-    assert set(listed) <= set(cohort_shadow_oracle.repository_maps())
+    assert set(listed) <= set(repository_maps())

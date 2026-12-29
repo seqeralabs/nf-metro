@@ -1,3 +1,0 @@
-# Repository maps the corridor-cohort shadow oracle (tests/cohort_shadow_oracle.py)
-# fails. test_cohort_shadow_ratchet.py fails if a map joins this list or a listed
-# map starts passing, so the list only ever shrinks.

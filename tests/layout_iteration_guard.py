@@ -36,9 +36,6 @@ from the source on each run:
   corridor stage that closes each positioning pass).  They count as runners,
   so a function deciding a record twice is a rerun and one deciding it on a
   copy is a look-ahead.
-* **solver entry points**: every function in ``routing/corridor_cohorts.py``,
-  nested ones included, whose name starts with ``solve``, ``_solve`` or ``seat``.
-  A nested one is matched only inside its own module.
 * **delegate parameters**: a parameter that receives a registered function at
   some call site (``apply_geometric_bypass(graph, _layout_pass)``,
   ``_run_placement(graph, validate, stage, fn)``, ``partial(writer, ...)``) is
@@ -61,10 +58,9 @@ from the source on each run:
   somewhere.
 * **render runners**: a render function that calls a route entry point (a
   later pass of ``routing/core.py``, such as ``observe_route_edges_centred``),
-  a layout runner, a solver entry point or another render runner, to a fixed
-  point.  Nested functions count, so the ``_route`` and ``_resettle`` closures
-  of the render's settle are render runners.  A render runner is matched only
-  inside a render module.
+  a layout runner or another render runner, to a fixed point.  Nested functions
+  count, so the ``_route`` and ``_resettle`` closures of the render's settle are
+  render runners.  A render runner is matched only inside a render module.
 
 Guard modules (``phases/guards.py``, ``routing/invariants.py``) and functions
 named ``_guard*``, ``check_*`` or ``assert_*`` only check, so they are not
@@ -106,7 +102,7 @@ Detection rules
     ``break`` inside an inner loop is not the outer loop's exit.
 
 ``rerun``
-    A registered runner, solver or delegate is called from two sites of one
+    A registered runner or delegate is called from two sites of one
     function that are not mutually exclusive.  Sites are exclusive when they are
     on different arms of an ``if``, when the earlier one is returned, or when
     the earlier one sits in an arm that ends in ``return``/``raise``/
@@ -122,8 +118,8 @@ Detection rules
     ``return``/``raise``/``continue``/``break``, as ``_layout_once``'s flat
     branch is, or in a function called only from such arms.  In a render
     module every site that reaches
-    the router or the layout (a render runner, route entry point, layout runner
-    or solver entry point) counts against one route per function, whatever its
+    the router or the layout (a render runner, route entry point or layout
+    runner) counts against one route per function, whatever its
     name: the first site is free, and each site that can run after an earlier
     one is its own hit, whose callee carries its ordinal among the function's
     sites of that name (``_resettle#3``).  A render function that gains a route
@@ -173,9 +169,9 @@ are not detected.  Also not detected: a loop over alternative arguments whose
 success is read from graph state rather than from the call's result
 (``for pitch in ...: _layout_once(graph, pitch)`` followed by ``if ok(graph):
 break``), a phase passed as a lambda, a retry by recursion, a trial run on the
-live state followed by a rollback, and a copy made by a helper function
-(``_corner_sizing_copy``).  A ``.copy()`` method is read as a scratch copy only
-when its receiver names ``offsets``, ``graph`` or ``ctx``.  A ``for`` loop that
+live state followed by a rollback, and a copy made by a helper function.  A
+``.copy()`` method is read as a scratch copy only when its receiver names
+``offsets``, ``graph`` or ``ctx``.  A ``for`` loop that
 exits early after consuming a phase's result is reported even when it is a plain
 search over items rather than a ladder of alternatives.  A loop that only searches
 (``for p in orders: if ok(p): break``) and calls the phase once after it is not
@@ -277,7 +273,6 @@ RENDER_MODULES = frozenset(
 )
 
 ENGINE = "engine.py"
-SOLVER = "routing/corridor_cohorts.py"
 
 CHECKER_MODULES = frozenset({"phases/guards.py", "routing/invariants.py"})
 CHECKER_PREFIXES = ("_guard", "guard_", "check_", "assert_", "_assert")
@@ -295,7 +290,6 @@ ROUTING = "routing/core.py"
 MIN_SNAPSHOT_CHECKS_FOR_ROUTING_TABLE = 3
 POSTPASS_SKIP_PREFIXES = ("assert_", "validate_", "snapshot_", "planned_")
 MIN_SNAPS_FOR_TABLE = 3
-SOLVER_PREFIXES = ("solve", "_solve", "seat")
 DECISION_STAGES = frozenset({"seal_lane_plan", "decide_corridor_paths"})
 OFFSET_STATE_KWARGS = frozenset({"offsets", "station_offsets"})
 COPY_CALLS = frozenset({"deepcopy", "copy"})
@@ -382,8 +376,6 @@ class Registry:
     table_phases: set[str] = field(default_factory=set)
     wrappers: set[str] = field(default_factory=set)
     runners: set[str] = field(default_factory=set)
-    solver: set[str] = field(default_factory=set)
-    solver_local: set[str] = field(default_factory=set)
     decisions: set[str] = field(default_factory=set)
     routing_tables: set[str] = field(default_factory=set)
     table_postpasses: set[str] = field(default_factory=set)
@@ -400,8 +392,6 @@ class Registry:
             self.tables
             | self.table_phases
             | self.runners
-            | self.solver
-            | self.solver_local
             | self.decisions
             | self.later_passes
         )
@@ -620,7 +610,7 @@ def _in_render(func: Func) -> bool:
 
 def _render_reaches(reg: Registry) -> set[str]:
     """Names whose call from a render function runs the router or the layout."""
-    return reg.entry_passes | reg.runners | reg.solver | reg.render_runners
+    return reg.entry_passes | reg.runners | reg.render_runners
 
 
 def _collect_render_runners(funcs: list[Func], reg: Registry) -> set[str]:
@@ -669,9 +659,6 @@ def build_registry(
                     reg.table_phases.add(arg.id)
     reg.table_phases -= reg.tables
 
-    for func in funcs:
-        if func.module == SOLVER and func.name.startswith(SOLVER_PREFIXES):
-            (reg.solver_local if "." in func.qualname else reg.solver).add(func.name)
     reg.decisions = {f.name for f in funcs if f.name in DECISION_STAGES}
 
     scope = [f for f in funcs if f.module == ENGINE]
@@ -747,23 +734,22 @@ def _find_delegates(funcs: list[Func], reg: Registry) -> None:
     by_name: dict[str, list[Func]] = {}
     for func in funcs:
         by_name.setdefault(func.name, []).append(func)
-    names = reg.names - reg.solver_local
     for func in funcs:
         for call in _calls(func):
             for callee in by_name.get(_call_name(call) or "", ()):
                 for param, arg in zip(callee.params, call.args, strict=False):
-                    if _registered_value(arg, names):
+                    if _registered_value(arg, reg.names):
                         reg.delegates.setdefault(callee.site, set()).add(param)
                 for kw in call.keywords:
-                    if kw.arg in callee.params and _registered_value(kw.value, names):
+                    if kw.arg in callee.params and _registered_value(
+                        kw.value, reg.names
+                    ):
                         reg.delegates.setdefault(callee.site, set()).add(kw.arg)
 
 
 def _is_registered(func: Func, name: str | None, reg: Registry) -> bool:
     if name is None:
         return False
-    if name in reg.solver_local:
-        return func.module == SOLVER
     if name in reg.render_runners and _in_render(func):
         return True
     return name in reg.names or name in reg.delegates.get(func.site, set())
@@ -1176,13 +1162,7 @@ class _Scanner:
                 continue
             sites_by_name.setdefault(name, []).append(call)
         table_kinds = reg.table_phases
-        runner_kinds = (
-            reg.runners
-            | reg.solver
-            | reg.solver_local
-            | reg.decisions
-            | reg.later_passes
-        )
+        runner_kinds = reg.runners | reg.decisions | reg.later_passes
         delegate_params = reg.delegates.get(func.site, set())
         paths = _paths(func)
         returned = _returned_calls(func)

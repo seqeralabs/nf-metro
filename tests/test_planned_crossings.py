@@ -4,7 +4,7 @@
   bundle keeps its own order on every leg and takes the entry's lanes in its
   last bend.
 * A line whose entry lane lies between the lanes of another feeding bundle
-  crosses that bundle; the cohort compile accepts that crossing on the
+  crosses that bundle; the render accepts that crossing on the
   connectors that carry it, reached through the exit's fork where it forks.
 * A perpendicular exit whose lines all cross into one flow-side entry takes
   that entry's lanes, gaps kept, and its turn columns keep them; columns
