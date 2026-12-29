@@ -3,39 +3,20 @@ options whose render holds every routing invariant."""
 
 from __future__ import annotations
 
-import warnings
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from conftest import observe_map
 
-from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import route_reservations
 from nf_metro.layout.routing import member_geometry, planning
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.parser.model import MetroGraph
-from nf_metro.render import svg
 
 ROOT = Path(__file__).parents[1]
 
 
-def _laid(
-    relative_path: str, layout_options: Mapping[str, object] | None = None
-) -> tuple[MetroGraph, svg.ObservedRenderPlan]:
-    path = ROOT / relative_path
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(
-            path.read_text(),
-            source_dir=str(path.parent),
-            layout_options=layout_options,
-        )
-        observed = svg.build_observed_render_plan(graph, resolve_theme(graph))
-    return graph, observed
-
-
 def _drawn(relative_path: str) -> dict[tuple[str, str, str], list]:
-    _graph, observed = _laid(relative_path)
+    _graph, observed = observe_map(relative_path)
     return {
         (route.edge.source, route.edge.target, route.line_id): route.points
         for route in observed.plan.routes
@@ -90,7 +71,7 @@ def test_map_renders_under_layout_options(
 ) -> None:
     """Each option set pitches lanes or places columns off the defaults, and the
     render holds every routing invariant there."""
-    _laid(relative_path, layout_options)
+    observe_map(relative_path, layout_options)
 
 
 def test_same_line_edges_into_one_port_share_one_lane() -> None:
@@ -116,7 +97,7 @@ def test_flow_start_entry_orders_feeders_by_descent_corridor() -> None:
     below by ``feeder``, which drops furthest out: the climbing feeder takes the
     bottom lane so its turn-in nests under the two descents instead of crossing
     ``upper`` at the port."""
-    graph, _observed = _laid(
+    graph, _observed = observe_map(
         "examples/topologies/same_destination_vertical_convergence.mmd"
     )
     offsets = compute_station_offsets(graph)
@@ -212,7 +193,7 @@ def test_member_geometry_leaves_convergence_context_in_place(
 
     monkeypatch.setattr(member_geometry, "_convergence_context_route", record_context)
     monkeypatch.setattr(planning, "build_member_geometry_execution", check_execution)
-    _laid(relative_path, layout_options)
+    observe_map(relative_path, layout_options)
     assert executions
     assert any(
         (route.edge.source, route.edge.target, route.line_id)
@@ -246,7 +227,7 @@ def test_endpoint_section_lead_is_not_filed_in_a_neighbouring_gap(
         return corridor
 
     monkeypatch.setattr(route_reservations, "_corridor_region", spy)
-    _laid("tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd")
+    observe_map("tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd")
     assert filed
     assert set(filed) == {None}
 
@@ -273,7 +254,7 @@ def test_an_exit_turn_gap_allocation_is_settled_by_the_next_execution(
         return real_execution(*args, **kwargs)
 
     monkeypatch.setattr(planning, "build_member_geometry_execution", record)
-    _laid(relative_path)
+    observe_map(relative_path)
 
     assert any(
         allocation[0] and settled[1]
@@ -284,7 +265,7 @@ def test_an_exit_turn_gap_allocation_is_settled_by_the_next_execution(
 def test_cross_column_overflow_at_narrow_spacing_renders_without_a_curve_abort() -> (
     None
 ):
-    _laid(
+    observe_map(
         "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd",
         {"section_x_gap": 30.0, "y_spacing": 90.0},
     )

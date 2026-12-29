@@ -3,14 +3,12 @@ the track each trunk takes in a shared band, and the lane each feed holds."""
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import curve_abort_softened, is_curve_abort_fixture
+from conftest import observe_map
 
-from nf_metro.api import RenderConfig, prepare_graph, render_graph_result, resolve_theme
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.routing.common import RoutedPath, port_peeloff_tail
 
@@ -118,13 +116,8 @@ def _edge_key(route: RoutedPath) -> EdgeKey:
 
 def _drawn(path: Path) -> dict[EdgeKey, Any]:
     """Every drawn route of *path*, by edge."""
-    with warnings.catch_warnings(), curve_abort_softened(is_curve_abort_fixture(path)):
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        plan = render_graph_result(
-            graph, resolve_theme(graph, mode=None), RenderConfig()
-        ).plan
-    return {_edge_key(route): route for route in plan.routes}
+    _graph, observed = observe_map(path)
+    return {_edge_key(route): route for route in observed.plan.routes}
 
 
 @pytest.mark.parametrize(

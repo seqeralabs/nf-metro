@@ -9,24 +9,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import curve_abort_softened, is_curve_abort_fixture, render_map_file
+from conftest import observe_map, render_map_file
 from hash_seed_oracle import observe_across_hash_seeds
 
-from nf_metro.api import prepare_graph, render_string, resolve_theme
+from nf_metro.api import render_string
 from nf_metro.layout.routing.common import graph_offset_step
 from nf_metro.parser.model import PermissiveGuardWarning
-from nf_metro.render import svg
 
 ROOT = Path(__file__).parents[1]
 REGRESSIONS = ROOT / "tests" / "fixtures" / "regressions"
 DATA = ROOT / "tests" / "data"
-
-
-def _observed(path: Path) -> Any:
-    with warnings.catch_warnings(), curve_abort_softened(is_curve_abort_fixture(path)):
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        return svg.build_observed_render_plan(graph, resolve_theme(graph))
 
 
 @pytest.mark.parametrize(
@@ -65,7 +57,7 @@ def test_a_junction_fed_gap_renders_at_heavy_stroke() -> None:
 def test_no_run_crosses_a_section_it_does_not_serve() -> None:
     """Red's run from its junction to ``upper_right`` passes beside ``middle``
     and under it, not through it."""
-    observed = _observed(DATA / "cohort_region_beside_section.mmd")
+    _graph, observed = observe_map(DATA / "cohort_region_beside_section.mmd")
     graph = observed.plan.graph
     crossings = []
     for route in observed.plan.routes:
@@ -101,7 +93,7 @@ def test_no_run_crosses_a_section_it_does_not_serve() -> None:
 )
 def test_feeders_land_on_distinct_entry_slots(fixture: str) -> None:
     """Each line lands on one slot of a port, and no two lines share one."""
-    observed = _observed(REGRESSIONS / fixture)
+    _graph, observed = observe_map(REGRESSIONS / fixture)
     slots: dict[str, dict[str, set[float]]] = {}
     for route in observed.plan.routes:
         port = observed.plan.graph.ports.get(route.edge.target)
@@ -161,7 +153,7 @@ def test_opposing_bypass_lines_hold_separated_direction_qualified_lanes() -> Non
     lines never share a bundle, so each drops into the port on its own lane, one
     pitch apart, in the order its travel direction earns.
     """
-    observed = _observed(
+    _graph, observed = observe_map(
         ROOT / "examples" / "topologies" / "opposing_bypass_corridor.mmd"
     )
     drops = _top_entry_drops(observed.plan.routes, "orf_calling__entry_top")

@@ -7,7 +7,7 @@ import dataclasses
 import functools
 import os
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -544,7 +544,9 @@ def curve_abort_softened(active: bool = True) -> Iterator[None]:
         yield
 
 
-def laid_out(path: str | Path) -> MetroGraph:
+def laid_out(
+    path: str | Path, layout_options: Mapping[str, object] | None = None
+) -> MetroGraph:
     """The graph ``prepare_graph`` lays out for the map at *path*, relative to
     the repository root, with its warnings silenced."""
     from nf_metro.api import prepare_graph
@@ -552,7 +554,25 @@ def laid_out(path: str | Path) -> MetroGraph:
     source = _ROOT / path
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return prepare_graph(source.read_text(), source_dir=str(source.parent))
+        return prepare_graph(
+            source.read_text(),
+            source_dir=str(source.parent),
+            layout_options=layout_options,
+        )
+
+
+def observe_map(
+    path: str | Path, layout_options: Mapping[str, object] | None = None
+) -> tuple[MetroGraph, Any]:
+    """The :func:`laid_out` graph of the map at *path* and the render plan
+    observed on it, with the render's warnings silenced."""
+    from nf_metro.api import resolve_theme
+    from nf_metro.render.svg import build_observed_render_plan
+
+    graph = laid_out(path, layout_options)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return graph, build_observed_render_plan(graph, resolve_theme(graph))
 
 
 def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:

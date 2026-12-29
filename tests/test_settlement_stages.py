@@ -8,8 +8,8 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
+from conftest import observe_map
 
-from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.route_plan import (
     SETTLEMENT_STAGE_ORDER,
     ConvergenceDisposition,
@@ -52,12 +52,6 @@ def build_gallery():
     return _load_build_gallery()
 
 
-def _render(relative_path: str):
-    path = ROOT / relative_path
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    return graph, svg.build_observed_render_plan(graph, resolve_theme(graph))
-
-
 @pytest.mark.parametrize(
     ("relative_path", "expected_stages"),
     [
@@ -95,7 +89,7 @@ def test_render_records_each_route_observation_in_settlement_order(
         return real_observe(*args, **kwargs)
 
     monkeypatch.setattr(svg, "observe_route_edges_centred", count_observation)
-    _graph, observed = _render(relative_path)
+    _graph, observed = observe_map(relative_path)
     records = observed.route_plan.settlement_trace.records
 
     assert tuple(record.stage for record in records) == expected_stages
@@ -279,7 +273,7 @@ def test_final_state_is_read_twice_and_named_once(
     )
     monkeypatch.setattr(svg, "_final_settlement_geometry_digest", counted_digest)
 
-    _graph, observed = _render("examples/simple_pipeline.mmd")
+    _graph, observed = observe_map("examples/simple_pipeline.mmd")
     records = observed.route_plan.settlement_trace.records
 
     assert observations == 2
@@ -303,7 +297,7 @@ def test_geometry_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/simple_pipeline.mmd")
+        observe_map("examples/simple_pipeline.mmd")
 
 
 @pytest.mark.parametrize(
@@ -333,7 +327,7 @@ def test_ownership_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/simple_pipeline.mmd")
+        observe_map("examples/simple_pipeline.mmd")
 
 
 def test_final_fingerprint_dataclass_field_coverage_is_explicit() -> None:
@@ -401,7 +395,7 @@ def test_materialized_curve_radius_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/topologies/same_destination_short_overlap.mmd")
+        observe_map("examples/topologies/same_destination_short_overlap.mmd")
 
 
 def test_graph_title_mutation_after_final_is_rejected(
@@ -418,7 +412,7 @@ def test_graph_title_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/simple_pipeline.mmd")
+        observe_map("examples/simple_pipeline.mmd")
 
 
 def test_graph_line_order_mutation_after_final_is_rejected(
@@ -435,7 +429,7 @@ def test_graph_line_order_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/simple_pipeline.mmd")
+        observe_map("examples/simple_pipeline.mmd")
 
 
 @pytest.mark.parametrize(
@@ -485,7 +479,7 @@ def test_published_render_geometry_mutation_after_final_is_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render(relative_path)
+        observe_map(relative_path)
 
 
 _VALUE_SHARING_ENUM_FAMILIES = (
@@ -602,7 +596,7 @@ def test_post_final_route_and_ledger_mutations_are_rejected(
     )
 
     with pytest.raises(ValueError, match="geometry changed after final"):
-        _render("examples/simple_pipeline.mmd")
+        observe_map("examples/simple_pipeline.mmd")
 
 
 def test_edge_source_line_is_excluded_from_final_fingerprint(
@@ -618,7 +612,7 @@ def test_edge_source_line_is_excluded_from_final_fingerprint(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    _render("examples/simple_pipeline.mmd")
+    observe_map("examples/simple_pipeline.mmd")
 
 
 def test_final_trace_registration_follows_reservation_realisation(
@@ -640,6 +634,6 @@ def test_final_trace_registration_follows_reservation_realisation(
     monkeypatch.setattr(svg, "realise_route_reservations", observe_realisation)
     monkeypatch.setattr(svg, "register_settlement_stage", observe_registration)
 
-    _render("examples/simple_pipeline.mmd")
+    observe_map("examples/simple_pipeline.mmd")
 
     assert events[-3:] == ["realise", "final", "validation"]
