@@ -2537,7 +2537,7 @@ They are design evidence, not part of this specification.
 `SettlementStage` (`layout/route_plan.py`) is the vocabulary a render uses to
 say how far settlement has got. Its declaration order *is* the settlement
 order, which `SETTLEMENT_STAGE_ORDER` reads off it: `DISCOVERY`,
-`GENERAL_SETTLEMENT`, `COHORT_FINAL`, `VALIDATION`.
+`GENERAL_SETTLEMENT`, `FINAL`, `VALIDATION`.
 `register_settlement_stage` appends one `SettlementStageObservation` to the
 append-only `SettlementStageTrace` a published `RoutePlan` carries, and refuses
 an observation that breaks the protocol: a trace begins at `DISCOVERY`, its
@@ -2553,16 +2553,16 @@ The render path (`_settle_render_geometry` and the publish step in
 `GENERAL_SETTLEMENT` for each re-observation an envelope-settlement translation
 forces, so every route observation has exactly one record.
 
-`COHORT_FINAL` sits *after* both closing acts, not between them: the final
-canvas geometry is published first (`_FinalPublishedGeometry` - canvas width and
+`FINAL` sits *after* both closing acts, not between them: the final canvas
+geometry is published first (`_FinalPublishedGeometry` - canvas width and
 height, header keepouts, route polylines and radii, labels, legend and logo
 boxes), then `realise_route_reservations` realises the reservation ledger
-against that canvas, and only then is `COHORT_FINAL` recorded, fingerprinting
-the realised state. `VALIDATION` re-reads the same published state and is
-refused unless a `COHORT_FINAL` record exists with an identical fingerprint, so
-nothing may move the geometry between the two - the trace is what makes "the
-published geometry is read twice and read the same" a checked claim rather than
-a convention.
+against that canvas, and only then is `FINAL` recorded, fingerprinting the
+realised state. `VALIDATION` re-reads the same published state and is refused
+unless a `FINAL` record exists with an identical fingerprint, so nothing may
+move the geometry between the two - the trace is what makes "the published
+geometry is read twice and read the same" a checked claim rather than a
+convention.
 
 ### The label pass draws into reserved room
 

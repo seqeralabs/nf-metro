@@ -65,7 +65,7 @@ def _render(relative_path: str):
             "examples/simple_pipeline.mmd",
             (
                 SettlementStage.DISCOVERY,
-                SettlementStage.COHORT_FINAL,
+                SettlementStage.FINAL,
                 SettlementStage.VALIDATION,
             ),
         ),
@@ -75,7 +75,7 @@ def _render(relative_path: str):
                 SettlementStage.DISCOVERY,
                 SettlementStage.GENERAL_SETTLEMENT,
                 SettlementStage.GENERAL_SETTLEMENT,
-                SettlementStage.COHORT_FINAL,
+                SettlementStage.FINAL,
                 SettlementStage.VALIDATION,
             ),
         ),
@@ -113,7 +113,7 @@ def test_settlement_stage_vocabulary_is_frozen() -> None:
     assert SETTLEMENT_STAGE_ORDER == (
         SettlementStage.DISCOVERY,
         SettlementStage.GENERAL_SETTLEMENT,
-        SettlementStage.COHORT_FINAL,
+        SettlementStage.FINAL,
         SettlementStage.VALIDATION,
     )
 
@@ -213,7 +213,7 @@ def test_settlement_trace_registration_is_monotonic() -> None:
     )
     trace = register_settlement_stage(
         trace,
-        SettlementStage.COHORT_FINAL,
+        SettlementStage.FINAL,
         geometry_fingerprint="final",
     )
 
@@ -256,7 +256,7 @@ def test_final_state_is_read_twice_and_named_once(
     The second observation is a full re-reading of the graph, every route and
     the plan -- that is what proves the read-only guards changed nothing -- but
     naming an observation costs more than taking it, so a state that matches the
-    cohort-final reading carries its digest forward and only a changed one is
+    final reading carries its digest forward and only a changed one is
     digested again.
     """
     observations = 0
@@ -284,12 +284,12 @@ def test_final_state_is_read_twice_and_named_once(
 
     assert observations == 2
     assert digests == 1
-    assert records[-2].stage is SettlementStage.COHORT_FINAL
+    assert records[-2].stage is SettlementStage.FINAL
     assert records[-1].stage is SettlementStage.VALIDATION
     assert records[-1].geometry_fingerprint == records[-2].geometry_fingerprint
 
 
-def test_geometry_mutation_after_cohort_final_is_rejected(
+def test_geometry_mutation_after_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     real_guard = svg._assert_final_canvas_read_only_guards
@@ -302,7 +302,7 @@ def test_geometry_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/simple_pipeline.mmd")
 
 
@@ -317,7 +317,7 @@ def test_geometry_mutation_after_cohort_final_is_rejected(
         ("fan_route_emitter", "mutated-emitter"),
     ],
 )
-def test_ownership_mutation_after_cohort_final_is_rejected(
+def test_ownership_mutation_after_final_is_rejected(
     field: str,
     mutated_value: str | int,
     monkeypatch: pytest.MonkeyPatch,
@@ -332,7 +332,7 @@ def test_ownership_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/simple_pipeline.mmd")
 
 
@@ -374,7 +374,7 @@ def test_final_fingerprint_dataclass_field_coverage_is_explicit() -> None:
     }
 
 
-def test_materialized_curve_radius_mutation_after_cohort_final_is_rejected(
+def test_materialized_curve_radius_mutation_after_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The final canvas holds each route's corner radii as their own
@@ -400,11 +400,11 @@ def test_materialized_curve_radius_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/topologies/same_destination_short_overlap.mmd")
 
 
-def test_graph_title_mutation_after_cohort_final_is_rejected(
+def test_graph_title_mutation_after_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     real_guard = svg._assert_final_canvas_read_only_guards
@@ -417,11 +417,11 @@ def test_graph_title_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/simple_pipeline.mmd")
 
 
-def test_graph_line_order_mutation_after_cohort_final_is_rejected(
+def test_graph_line_order_mutation_after_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     real_guard = svg._assert_final_canvas_read_only_guards
@@ -434,7 +434,7 @@ def test_graph_line_order_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/simple_pipeline.mmd")
 
 
@@ -448,7 +448,7 @@ def test_graph_line_order_mutation_after_cohort_final_is_rejected(
         ("examples/simple_pipeline.mmd", "chrome"),
     ),
 )
-def test_published_render_geometry_mutation_after_cohort_final_is_rejected(
+def test_published_render_geometry_mutation_after_final_is_rejected(
     relative_path: str,
     mutation: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -484,7 +484,7 @@ def test_published_render_geometry_mutation_after_cohort_final_is_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render(relative_path)
 
 
@@ -516,7 +516,7 @@ def test_final_fingerprint_separates_enum_types_sharing_one_value(
     A ``(str, Enum)`` member compares equal to, and hashes alike as, a member
     of another such class carrying the same value and name, so a projection
     cache the two can share hands the second member the first member's type
-    id. The cohort-final fingerprint reads these disposition fields, so that
+    id. The final fingerprint reads these disposition fields, so that
     merge would silently stop the guard distinguishing one planning decision
     from another.
     """
@@ -601,7 +601,7 @@ def test_post_final_route_and_ledger_mutations_are_rejected(
         svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
     )
 
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
+    with pytest.raises(ValueError, match="geometry changed after final"):
         _render("examples/simple_pipeline.mmd")
 
 
@@ -633,7 +633,7 @@ def test_final_trace_registration_follows_reservation_realisation(
         return real_realise(*args, **kwargs)
 
     def observe_registration(trace, stage, **kwargs):
-        if stage in {SettlementStage.COHORT_FINAL, SettlementStage.VALIDATION}:
+        if stage in {SettlementStage.FINAL, SettlementStage.VALIDATION}:
             events.append(stage.value)
         return real_register(trace, stage, **kwargs)
 
@@ -642,4 +642,4 @@ def test_final_trace_registration_follows_reservation_realisation(
 
     _render("examples/simple_pipeline.mmd")
 
-    assert events[-3:] == ["realise", "cohort-final", "validation"]
+    assert events[-3:] == ["realise", "final", "validation"]

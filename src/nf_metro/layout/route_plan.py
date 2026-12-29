@@ -141,13 +141,13 @@ class SettlementStage(str, Enum):
     """Stable vocabulary for observing settlement progress.
 
     ``DISCOVERY`` is the first route observation, ``GENERAL_SETTLEMENT`` each
-    re-route an envelope settlement forces, and ``COHORT_FINAL`` and
-    ``VALIDATION`` the published geometry and its revalidation.
+    re-route an envelope settlement forces, and ``FINAL`` and ``VALIDATION``
+    the published geometry and its revalidation.
     """
 
     DISCOVERY = "discovery"
     GENERAL_SETTLEMENT = "general-settlement"
-    COHORT_FINAL = "cohort-final"
+    FINAL = "final"
     VALIDATION = "validation"
 
 
@@ -202,18 +202,18 @@ def register_settlement_stage(
         raise ValueError("settlement stage order must begin with discovery")
 
     if stage is SettlementStage.VALIDATION:
-        cohort_final = next(
+        final = next(
             (
                 record
                 for record in reversed(trace.records)
-                if record.stage is SettlementStage.COHORT_FINAL
+                if record.stage is SettlementStage.FINAL
             ),
             None,
         )
-        if cohort_final is None:
-            raise ValueError("validation requires a cohort-final observation")
-        if cohort_final.geometry_fingerprint != geometry_fingerprint:
-            raise ValueError("geometry changed after cohort-final settlement")
+        if final is None:
+            raise ValueError("validation requires a final observation")
+        if final.geometry_fingerprint != geometry_fingerprint:
+            raise ValueError("geometry changed after final settlement")
 
     observation_rank = (
         sum(record.route_observation_rank is not None for record in trace.records)

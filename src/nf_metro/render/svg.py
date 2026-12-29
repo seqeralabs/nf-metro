@@ -2559,7 +2559,7 @@ def _build_render_plan_scaled(
     final_fingerprint = _final_settlement_geometry_digest(final_observation)
     settlement_trace = register_settlement_stage(
         route_plan.settlement_trace,
-        SettlementStage.COHORT_FINAL,
+        SettlementStage.FINAL,
         geometry_fingerprint=final_fingerprint,
     )
     route_plan = replace(route_plan, settlement_trace=settlement_trace)
