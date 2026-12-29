@@ -1304,14 +1304,12 @@ RECORD_USES = {
         "recorded_lane_plan",
     },
     "layout/routing/normalize.py": {"draw_sign", "run_port"},
-    "layout/routing/member_geometry.py": {"recorded_lane_plan"},
     "layout/routing/common.py": {"entry_crossing_lines"},
     "layout/routing/invariants.py": {
         "entry_crossed_pairs",
         "entry_crossing_lines",
         "recorded_crossing_pairs",
     },
-    "layout/routing/corridor_cohort_integration.py": {"recorded_crossing_pairs"},
     "layout/corridor_order.py": {
         "LanePlan",
         "STALL",

@@ -63,7 +63,7 @@ BASELINE_PYTHON = (3, 11)
 PINNED_HASH_SEED = "0"
 
 # The gate matrix scopes to routing code a render executes: the dispatch
-# handlers, the post-routing passes and the corridor-cohort compile.
+# handlers and the post-routing passes.
 # ``invariants.py`` is the validator (its branches only fire under
 # ``validate=True``, a separate test surface) and ``__init__`` is re-exports;
 # neither holds a topology gate the fixture corpus reaches.

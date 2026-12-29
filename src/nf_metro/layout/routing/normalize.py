@@ -464,37 +464,6 @@ def _collect_htrunks(
     return out
 
 
-SemanticEndCornerKey = tuple[str, str, Direction, Direction]
-
-
-def semantic_end_corners(
-    route: RoutedPath, points: Sequence[tuple[float, float]]
-) -> tuple[tuple[SemanticEndCornerKey, int], ...]:
-    """*route*'s first and last orthogonal corners on *points*, with their ranks.
-
-    Each is keyed by its kind (``"source"`` or ``"target"``), the station at
-    that end of the route, and its incoming and outgoing directions.
-    """
-    corners: list[tuple[int, Direction, Direction]] = []
-    for rank in range(1, len(points) - 1):
-        incoming = segment_direction(points[rank - 1], points[rank])
-        outgoing = segment_direction(points[rank], points[rank + 1])
-        if (
-            incoming is not None
-            and outgoing is not None
-            and incoming is not outgoing
-            and is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1])
-        ):
-            corners.append((rank, incoming, outgoing))
-    if not corners:
-        return ()
-    (first, first_in, first_out), (last, last_in, last_out) = corners[0], corners[-1]
-    return (
-        (("source", route.edge.source, first_in, first_out), first),
-        (("target", route.edge.target, last_in, last_out), last),
-    )
-
-
 class _ConcentricCorner(NamedTuple):
     route: RoutedPath
     rank: int
@@ -515,18 +484,6 @@ class _Cohort(NamedTuple):
     # wider, else its end-key cohorts are sized in its place.
     across_edges: bool = False
     fallback: tuple[_Cohort, ...] = ()
-
-
-@dataclass(frozen=True)
-class CrossEdgeNesting:
-    """Link right-angle corners of distinct edges that bend together.
-
-    A family holding a corner of a route whose ``id`` is in *fixed_route_ids*
-    is left out: that radius may not change, and nesting the rest of the
-    family without it would leave the bend off-centre.
-    """
-
-    fixed_route_ids: frozenset[int] = frozenset()
 
 
 def _right_angle_directions(
@@ -672,7 +629,7 @@ def _concentric_corner_cohorts(
     station_offsets: Mapping[tuple[str, str], float],
     respect_owned_corners: bool,
     pitch: float,
-    cross_edge: CrossEdgeNesting | None = None,
+    nest_across_edges: bool = False,
 ) -> list[_Cohort]:
     """Group the bundle corners that turn together into cohorts.
 
@@ -690,7 +647,7 @@ def _concentric_corner_cohorts(
     ``None``, which later passes read as not handler-sized, so only the final
     post-emission sizing may give it radii.
 
-    Given *cross_edge*, right-angle corners on two or more edges that
+    Given *nest_across_edges*, right-angle corners on two or more edges that
     :func:`_cross_edge_families` links form one family cohort instead, seated
     only with every member at the base radius or wider and otherwise replaced
     by its members' end-key cohorts.  It takes the place of its first end-key
@@ -720,14 +677,13 @@ def _concentric_corner_cohorts(
         for component in _translation_components(corners)
     ]
     families = (
-        []
-        if cross_edge is None
-        else [
+        [
             family
             for family in _cross_edge_families(components, middles, pitch)
             if eligible(family)
-            and not any(id(m.route) in cross_edge.fixed_route_ids for m in family)
         ]
+        if nest_across_edges
+        else []
     )
     family_of = {
         (id(member.route), member.rank): index
@@ -928,8 +884,8 @@ def _size_concentric_cohorts(
     pitch: float,
     *,
     respect_owned_corners: bool = True,
-    cross_edge: CrossEdgeNesting | None = None,
-) -> list[list[tuple[RoutedPath, int]]]:
+    nest_across_edges: bool = False,
+) -> None:
     """Size every cohort of bundle corners about one shared centre.
 
     Each lane's radius is the innermost lane's plus its :func:`turn_shift`
@@ -948,12 +904,11 @@ def _size_concentric_cohorts(
     whichever corner is sized first.  A corner the leg is not shared with
     counts at its own radius and is never written.
 
-    *cross_edge* adds the cross-edge families of
-    :func:`_concentric_corner_cohorts`.  Returns each cohort written, as its
-    ``(route, rank)`` members.
+    *nest_across_edges* adds the cross-edge families of
+    :func:`_concentric_corner_cohorts`.
     """
     cohorts = _concentric_corner_cohorts(
-        routes, station_offsets, respect_owned_corners, pitch, cross_edge
+        routes, station_offsets, respect_owned_corners, pitch, nest_across_edges
     )
     shifted = {
         id(cohort): _cohort_shifts(cohort)
@@ -966,21 +921,20 @@ def _size_concentric_cohorts(
         for cohort in (*top.fallback, top)
         for member, shift in zip(cohort.members, shifted[id(cohort)][1])
     }
-    written: list[list[tuple[RoutedPath, int]]] = []
     for order, top in enumerate(cohorts):
         for cohort in (top, *top.fallback):
-            if _size_cohort(
-                cohort,
-                *shifted[id(cohort)],
-                order,
-                sized_by,
-                curve_radius,
-                respect_owned_corners,
+            if (
+                _size_cohort(
+                    cohort,
+                    *shifted[id(cohort)],
+                    order,
+                    sized_by,
+                    curve_radius,
+                    respect_owned_corners,
+                )
+                and cohort is top
             ):
-                written.append([(m.route, m.rank) for m in cohort.members])
-                if cohort is top:
-                    break
-    return written
+                break
 
 
 def _size_cohort(

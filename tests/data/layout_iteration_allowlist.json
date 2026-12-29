@@ -17,27 +17,6 @@
         "replacement": "one settle per render: route once, settle the envelopes against that one ledger and draw the result; no re-route after a label pass, a header collision or a settlement"
       },
       {
-        "rule": "rerun",
-        "site": "render/svg.py:_settle_render_geometry",
-        "callee": "_resettle#3",
-        "removed_by": "7rp-8 (no aperture re-route after the compile)",
-        "replacement": "the final compile runs inside the one settle's own routing pass; no aperture grant re-routes after the compile"
-      },
-      {
-        "rule": "rerun",
-        "site": "render/svg.py:_settle_render_geometry",
-        "callee": "_route#2",
-        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
-        "replacement": "draw the compiling observation: the pass that compiles the corridor cohorts is the drawn pass, so no second observation replays the drawn pass's inputs"
-      },
-      {
-        "rule": "rerun",
-        "site": "render/svg.py:_settle_render_geometry",
-        "callee": "_route#3",
-        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
-        "replacement": "a convergence grant is a plan decision the compiling pass draws; no ungranted replay routes the same inputs again to prove what the grant moved"
-      },
-      {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_clear_bypass_v_label_strikes",
@@ -64,13 +43,6 @@
         "callee": "_unify_coincident_corner_radii",
         "removed_by": "A4 (mirrored passes)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "retry-loop",
-        "site": "routing/corridor_cohorts.py:_solve_in_frame",
-        "callee": "seat",
-        "removed_by": "7go-3 (pair_orders ladder)",
-        "replacement": "state which seated-clear and fixed-lane orders hold as one decision from the problem's inputs; no ladder of compositions tried in turn"
       },
       {
         "rule": "scratch-offsets",
@@ -106,20 +78,6 @@
       },
       {
         "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_size_patched_corners",
-        "callee": "_size_concentric_cohorts",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_size_patched_corners",
-        "callee": "_unify_coincident_corner_radii",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_size_concentric_cohorts",
         "removed_by": "A4 (mirrored passes)",
@@ -134,30 +92,6 @@
       }
     ],
     "manual": [
-      {
-        "site": "routing/corridor_cohorts.py:_corner_order_tier",
-        "shape": "fallback ladder",
-        "removed_by": "7go-3 (corner-order tier ladder)",
-        "replacement": "state which corner orders hold as one decision from the problem's inputs; no tier that gives orders way in turn"
-      },
-      {
-        "site": "render/svg.py:_RouteObservationInputs.restore",
-        "shape": "replay: writes a routing pass's captured station, box and offset inputs back onto the graph so another observation routes them again",
-        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
-        "replacement": "the drawn pass is the compiling pass, so no routing pass's inputs are captured to be routed again"
-      },
-      {
-        "site": "render/svg.py:_RouteObservationInputs.restore_station_x",
-        "shape": "rollback: undoes routing's station centring so the aperture grant re-routes from the x the drawn pass read",
-        "removed_by": "7rp-8 (no aperture re-route after the compile)",
-        "replacement": "station x is placed once from the plan; no rollback of a routing pass's centring before a later re-route"
-      },
-      {
-        "site": "render/svg.py:_restoring_route_observation_geometry",
-        "shape": "trial on the live graph followed by a rollback: an observation routes in place and its geometry is restored on exit",
-        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
-        "replacement": "the compiling observation is the drawn pass; nothing routes on the live graph to be undone"
-      },
       {
         "site": "routing/exit_turns.py:_adopt_prior_dispositions",
         "shape": "replay: overwrites a re-planned exit-turn verdict with the previous pass's, so a later pass's decision is replaced by an earlier pass's",

@@ -7,7 +7,7 @@ import dataclasses
 import functools
 import os
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -357,6 +357,31 @@ def strict_render_corpus() -> list[tuple[str, Path, bool]]:
     return items
 
 
+@functools.cache
+def repository_maps() -> tuple[str, ...]:
+    """Every ``.mmd`` under ``examples`` and ``tests/fixtures``,
+    repository-relative.  Nextflow DAG fixtures and deliberately invalid maps
+    are left out: the ordinary render rejects both."""
+    return tuple(
+        sorted(
+            str(path.relative_to(_ROOT))
+            for root in (_EXAMPLES, _ROOT / "tests" / "fixtures")
+            for path in root.rglob("*.mmd")
+            if not {"nextflow", "invalid"} & set(path.relative_to(_ROOT).parts)
+        )
+    )
+
+
+def render_map_file(path: Path) -> str:
+    """The SVG of *path*.  Rendering raises on any routing invariant or
+    member-geometry emission violation."""
+    from nf_metro.api import render_string
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return render_string(path.read_text(), source_dir=str(path.parent))
+
+
 def compute_corpus_layout(path: Path, is_nextflow: bool) -> MetroGraph:
     """Parse a corpus ``.mmd`` (converting from a Nextflow DAG first when
     ``is_nextflow``) and run the validated layout, returning the graph."""
@@ -519,7 +544,9 @@ def curve_abort_softened(active: bool = True) -> Iterator[None]:
         yield
 
 
-def laid_out(path: str | Path) -> MetroGraph:
+def laid_out(
+    path: str | Path, layout_options: Mapping[str, object] | None = None
+) -> MetroGraph:
     """The graph ``prepare_graph`` lays out for the map at *path*, relative to
     the repository root, with its warnings silenced."""
     from nf_metro.api import prepare_graph
@@ -527,7 +554,25 @@ def laid_out(path: str | Path) -> MetroGraph:
     source = _ROOT / path
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return prepare_graph(source.read_text(), source_dir=str(source.parent))
+        return prepare_graph(
+            source.read_text(),
+            source_dir=str(source.parent),
+            layout_options=layout_options,
+        )
+
+
+def observe_map(
+    path: str | Path, layout_options: Mapping[str, object] | None = None
+) -> tuple[MetroGraph, Any]:
+    """The :func:`laid_out` graph of the map at *path* and the render plan
+    observed on it, with the render's warnings silenced."""
+    from nf_metro.api import resolve_theme
+    from nf_metro.render.svg import build_observed_render_plan
+
+    graph = laid_out(path, layout_options)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return graph, build_observed_render_plan(graph, resolve_theme(graph))
 
 
 def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:

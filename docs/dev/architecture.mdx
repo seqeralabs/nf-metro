@@ -41,7 +41,7 @@ The lane plan (`layout/lane_plan.py`), sealed at the close of Stage 6.12, holds 
 
 Edge routing lives in `layout/routing/`.
 It uses horizontal runs plus 45-degree diagonal transitions, with L-shaped inter-section routing.
-Before it emits a path, routing plans exit turns, fans, convergences and member geometry as immutable records, and the render's observation compiles corridor cohorts (`routing/corridor_cohorts.py`, `routing/corridor_cohort_integration.py`) that seat the lines sharing a corridor.
+Before it emits a path, routing plans exit turns, fans, convergences and member geometry as immutable records.
 See [route planning and observation](/nf-metro/dev/route_plan/) for who owns which decision.
 
 See [Layout pipeline](/nf-metro/dev/layout_pipeline/) for the full phase-by-phase walkthrough and [Routing](/nf-metro/dev/routing/) for the route families.

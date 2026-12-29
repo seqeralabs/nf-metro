@@ -28,7 +28,6 @@ from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.routing.common import (
-    NO_LANDING_ORDERS,
     iter_eligible_destination_tail_bundles,
 )
 from nf_metro.parser.model import is_bypass_v
@@ -208,7 +207,7 @@ def test_fan_keeps_its_peel_off_band(
     found: list[str] = []
     check = invariants.check_peeloff_concentric
 
-    def spy(graph, routes, radius=None, orders=NO_LANDING_ORDERS):  # noqa: ANN001, ANN202 - forwards the check
+    def spy(graph, routes, radius=None):  # noqa: ANN001, ANN202 - forwards the check
         bundles.extend(
             len(trunks)
             for _bundle, trunks, _targets in iter_eligible_destination_tail_bundles(
@@ -218,7 +217,7 @@ def test_fan_keeps_its_peel_off_band(
                 active_curve_radius() if radius is None else radius,
             )
         )
-        violations = check(graph, routes, radius, orders)
+        violations = check(graph, routes, radius)
         found.extend(v.message() for v in violations)
         return violations
 

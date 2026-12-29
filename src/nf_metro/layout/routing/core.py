@@ -51,17 +51,13 @@ from nf_metro.layout.routing.postprocess import (
     _clear_bypass_v_label_strikes,
     _spread_diagonal_bundles,
 )
-from nf_metro.layout.routing.reserved_bands import (
-    ReservedCorridors,
-    build_reserved_corridors,
-)
+from nf_metro.layout.routing.reserved_bands import build_reserved_corridors
 from nf_metro.layout.routing.tb_handlers import (
     _route_tb_section,
     section_link_co_row_feeder,
 )
 from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
-    BoundaryClearanceRequirementKind,
 )
 from nf_metro.parser.model import (
     Edge,
@@ -80,19 +76,6 @@ if TYPE_CHECKING:
     from nf_metro.layout.route_reservations import ReservationCoordinateTranslation
 
 
-def _self_published_clearance_requirement(
-    requirement: BoundaryClearanceRequirement,
-) -> bool:
-    """Whether a requirement publishes itself without a route-system grant.
-
-    A corridor-cohort aperture requirement is owned by the corridor component
-    that failed to allocate, not by a route system, so its owner id never
-    matches a planned system: it always reaches the plan and never mints an
-    owner-id grant.  Every other kind is gated by the legacy owner-id grant.
-    """
-    return requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
-
-
 def _published_boundary_clearance_owner_ids(
     inherited_owner_ids: frozenset[str],
     planned_system_ids: frozenset[RouteSystemId],
@@ -100,16 +83,14 @@ def _published_boundary_clearance_owner_ids(
 ) -> frozenset[str]:
     """Publish granted owners that survive this planning generation.
 
-    Takes the whole member-requirement set and mints an owner id only for a
-    grant-gated requirement of a planned system; a self-published requirement
-    contributes none.
+    Takes the whole member-requirement set and mints an owner id for each
+    requirement of a planned system.
     """
     planned_owner_ids = frozenset(str(system_id) for system_id in planned_system_ids)
     new_owner_ids = frozenset(
         requirement.owner_id
         for requirement in requirements
         if requirement.owner_id in planned_owner_ids
-        and not _self_published_clearance_requirement(requirement)
     )
     return (inherited_owner_ids & planned_owner_ids) | new_owner_ids
 
@@ -260,13 +241,12 @@ def _route_edges(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
-    reserved_bands: ReservedCorridors | None = None,
     allow_convergence_clearance_requirements: bool = False,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     """Route all edges, returning the paths and, when *observe_plan*, their plan.
 
-    Corridors are seated in *reserved_bands* when given, and otherwise in the
-    bands *reservations* reserves, projected through *reservation_translations*.
+    Corridors are seated in the bands *reservations* reserves, projected through
+    *reservation_translations*.
 
     Routes at the radius *graph* was laid out with unless *curve_radius* says
     otherwise; either way the radius is the one every clearance helper reads.
@@ -282,7 +262,6 @@ def _route_edges(
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
-            reserved_bands=reserved_bands,
             allow_convergence_clearance_requirements=(
                 allow_convergence_clearance_requirements
             ),
@@ -297,7 +276,6 @@ def _route_edges_in_context(  # noqa: C901
     offset_step: float | None,
     reservations: RoutePlan | None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...],
-    reserved_bands: ReservedCorridors | None,
     allow_convergence_clearance_requirements: bool,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     observer: RoutePlanObserver | None
@@ -378,8 +356,8 @@ def _route_edges_in_context(  # noqa: C901
         station_offsets,
         offset_step=offset_step,
         reserved_bands=(
-            reserved_bands
-            if reserved_bands is not None or reservations is None
+            None
+            if reservations is None
             else build_reserved_corridors(graph, reservations, reservation_translations)
         ),
         prior_exit_turn_dispositions=(
@@ -411,8 +389,6 @@ def _route_edges_in_context(  # noqa: C901
         allow_convergence_clearance_requirements=(
             allow_convergence_clearance_requirements
         ),
-        prior_plan=reservations,
-        coordinate_translations=reservation_translations,
     )
     ctx.co_row_diagonal_groups = plan_co_row_diagonal_groups(
         ctx,
@@ -440,7 +416,6 @@ def _route_edges_in_context(  # noqa: C901
             requirement
             for requirement in member_geometry.clearance_requirements
             if requirement.owner_id in planned_owner_ids
-            or _self_published_clearance_requirement(requirement)
         )
         published_owner_ids = _published_boundary_clearance_owner_ids(
             boundary_clearance_owner_ids,
@@ -474,8 +449,6 @@ def _route_edges_in_context(  # noqa: C901
             boundary_clearance_owner_ids=published_owner_ids,
             member_geometry_plans=published_member_geometry,
             exit_turn_dispositions=planning.exit_turn_dispositions,
-            corridor_cohort_ledger=planning.corridor_cohort_ledger,
-            accepted_corridor_cohort_plan=planning.accepted_corridor_cohort_plan,
         )
     # Route into the context's own list so handlers can read the routes settled
     # so far (a wrap clearing an already-placed sibling channel); it grows as
@@ -742,14 +715,9 @@ def observe_route_edges_centred(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
-    reserved_bands: ReservedCorridors | None = None,
     allow_convergence_clearance_requirements: bool = False,
 ) -> RouteObservation:
-    """Route drawn geometry and return its context-local semantic observation.
-
-    *reserved_bands*, when given, are the corridors routing seats in instead
-    of the bands *reservations* reserves.
-    """
+    """Route drawn geometry and return its context-local semantic observation."""
     from nf_metro.layout.route_plan import RouteObservation
 
     routes, plan = _route_edges(
@@ -760,7 +728,6 @@ def observe_route_edges_centred(
         offset_step=offset_step,
         reservations=reservations,
         reservation_translations=reservation_translations,
-        reserved_bands=reserved_bands,
         allow_convergence_clearance_requirements=(
             allow_convergence_clearance_requirements
         ),

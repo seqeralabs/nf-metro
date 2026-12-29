@@ -551,7 +551,6 @@ def render_string(
       :data:`~nf_metro.render.svg.ROUTING_ABORTS`
       (:class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
-      :class:`~nf_metro.layout.routing.corridor_cohort_integration.CorridorCohortCompilationError`,
       :class:`~nf_metro.layout.routing.exit_turns.ExitTurnInvariantError`,
       :class:`~nf_metro.layout.fan_plans.FanRouteInvariantError`,
       :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,

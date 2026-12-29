@@ -48,7 +48,7 @@ import layout_iteration_guard as guard
 import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
-ROUTING_CEILING = 23
+ROUTING_CEILING = 13
 PLACEMENT_CEILING = 23
 PINNED_LATER_CEILING = 4
 PINNED_NESTED_CEILING = 0
@@ -199,7 +199,6 @@ def test_registry_is_derived_from_the_source(live):
         "observe_route_edges",
     } <= reg.later_passes
     assert "compute_station_offsets" not in reg.later_passes
-    assert "solve_corridor_cohorts" in reg.solver
     assert {
         "_settle_render_geometry",
         "_settle_once_on_the_canvas",
@@ -583,19 +582,16 @@ class TestRetryLoop:
         )
         assert ("spread", "_layout_once") in _callees("retry-loop", engine=src)
 
-    def test_solver_over_alternative_orders_is_flagged(self):
-        solver = (
-            "def _solve_in_frame(problem, orders):\n"
-            "    def seat(order):\n"
-            "        return order\n"
+    def test_phase_over_alternative_orders_is_flagged(self):
+        src = ENGINE + (
+            "\ndef settle(graph, orders):\n"
             "    for order in orders:\n"
-            "        result = seat(order)\n"
+            "        result = phase_a(graph, order)\n"
             "        if result.ok:\n"
             "            return result\n"
             "    return None\n"
         )
-        got = _callees("retry-loop", routing__corridor_cohorts=solver)
-        assert ("_solve_in_frame", "seat") in got
+        assert ("settle", "phase_a") in _callees("retry-loop", engine=src)
 
     def test_one_application_per_item_is_not_flagged(self):
         src = ENGINE + (
@@ -639,46 +635,37 @@ class TestRetryLoop:
         assert not _hits("retry-loop", engine=src)
 
     def test_ladder_over_literal_alternatives_is_flagged(self):
-        solver = (
-            "def _solve_in_frame(problem, a, b, c):\n"
-            "    def seat(order, forced):\n"
-            "        return order\n"
+        src = ENGINE + (
+            "\ndef settle(graph, a, b, c):\n"
             "    for pair_orders in (a, b, c):\n"
             "        forced = query(pair_orders)\n"
             "        if forced:\n"
-            "            return seat(pair_orders, forced)\n"
+            "            return phase_a(graph, pair_orders, forced)\n"
             "    return None\n"
         )
-        got = _callees("retry-loop", routing__corridor_cohorts=solver)
-        assert ("_solve_in_frame", "seat") in got
+        assert ("settle", "phase_a") in _callees("retry-loop", engine=src)
 
     def test_ladder_over_a_named_tuple_is_flagged(self):
-        solver = (
-            "def _solve_in_frame(problem, a, b, c):\n"
-            "    def seat(order, forced):\n"
-            "        return order\n"
+        src = ENGINE + (
+            "\ndef settle(graph, a, b, c):\n"
             "    orders = (a, b, c)\n"
             "    for pair_orders in orders:\n"
             "        forced = query(pair_orders)\n"
             "        if forced:\n"
-            "            return seat(pair_orders, forced)\n"
+            "            return phase_a(graph, pair_orders, forced)\n"
             "    return None\n"
         )
-        got = _callees("retry-loop", routing__corridor_cohorts=solver)
-        assert ("_solve_in_frame", "seat") in got
+        assert ("settle", "phase_a") in _callees("retry-loop", engine=src)
 
     def test_loop_returning_the_first_frame_that_solves_is_flagged(self):
-        solver = (
-            "def _solve_in_either_frame(problem):\n"
-            "    frames = (problem.own, problem.opposite)\n"
+        src = ENGINE + (
+            "\ndef place(graph):\n"
+            "    frames = (graph.own, graph.opposite)\n"
             "    for frame in frames:\n"
             "        if ok(frame):\n"
-            "            return _solve_in_frame(problem, frame)\n"
-            "def _solve_in_frame(problem, frame):\n"
-            "    return frame\n"
+            "            return _layout_once(graph, frame)\n"
         )
-        got = _callees("retry-loop", routing__corridor_cohorts=solver)
-        assert ("_solve_in_either_frame", "_solve_in_frame") in got
+        assert ("place", "_layout_once") in _callees("retry-loop", engine=src)
 
     def test_return_in_an_inner_loop_is_an_exit(self):
         src = ENGINE + (

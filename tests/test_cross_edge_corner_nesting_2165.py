@@ -15,8 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-import cohort_shadow_oracle
 import pytest
+from conftest import repository_maps
 from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import render_string
@@ -32,7 +32,6 @@ from nf_metro.layout.routing.invariants import (
     check_cross_edge_corners_concentric,
 )
 from nf_metro.layout.routing.normalize import (
-    CrossEdgeNesting,
     _size_concentric_cohorts,
 )
 from nf_metro.parser.model import Edge, MetroGraph
@@ -196,7 +195,7 @@ def test_cross_edge_bend_nests_in_every_flow_direction(
         {},
         OFFSET_STEP,
         respect_owned_corners=False,
-        cross_edge=CrossEdgeNesting(),
+        nest_across_edges=True,
     )
 
     assert outer.curve_radii == [CURVE_RADIUS + OFFSET_STEP]
@@ -220,7 +219,7 @@ def _ordinary_render_fails(relative_path: str) -> bool:
     return False
 
 
-@corpus_check(cohort_shadow_oracle.repository_maps(), path_of=lambda rel: ROOT / rel)
+@corpus_check(repository_maps(), path_of=lambda rel: ROOT / rel)
 def test_non_nested_corner_maps_match_the_ratchet(relative_path: str) -> None:
     """Every repository map with a non-nested corner pair is listed, and no other.
 
@@ -249,4 +248,4 @@ def test_nesting_ratchet_lists_only_repository_maps() -> None:
     listed = _read_ratchet()
 
     assert list(listed) == sorted(set(listed))
-    assert set(listed) <= set(cohort_shadow_oracle.repository_maps())
+    assert set(listed) <= set(repository_maps())

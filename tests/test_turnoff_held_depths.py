@@ -21,7 +21,6 @@ import pytest
 import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.routing.common import (
-    NO_LANDING_ORDERS,
     iter_eligible_destination_tail_bundles,
 )
 from nf_metro.render.svg import build_render_plan
@@ -41,7 +40,6 @@ class _Case:
     graph: Any
     routes: list
     curve_radius: float | None
-    landing_orders: Any
     trunks: dict
     held: tuple[float, ...]
 
@@ -51,8 +49,8 @@ def cases() -> list[_Case]:
     real = invariants.check_peeloff_concentric
     found: list[_Case] = []
 
-    def spy(graph, routes, curve_radius=None, landing_orders=NO_LANDING_ORDERS):
-        result = real(graph, routes, curve_radius, landing_orders)
+    def spy(graph, routes, curve_radius=None):
+        result = real(graph, routes, curve_radius)
         step = invariants.graph_offset_step(graph)
         radius = curve_radius or invariants.active_curve_radius()
         for _bundle, trunks, _kind in iter_eligible_destination_tail_bundles(
@@ -65,7 +63,6 @@ def cases() -> list[_Case]:
                         graph,
                         list(routes),
                         curve_radius,
-                        landing_orders,
                         trunks,
                         tuple(held),
                     )
@@ -86,7 +83,6 @@ def _check(case: _Case, routes: list, graph: Any = None) -> list:
         case.graph if graph is None else graph,
         routes,
         case.curve_radius,
-        case.landing_orders,
     )
 
 

@@ -374,8 +374,8 @@ runtime check either:
   so the routes the final route guards would judge are not settled yet.
   `compute_layout(validate=True)` then builds the settled render plan itself and
   re-raises any of `render/svg.py`'s `ROUTING_ABORTS` (the corridor record's
-  stage, seam and seat checks, curve, fan, convergence, corridor-cohort compile,
-  exit-turn, drawn run clearance, section-header and title-band failures) as
+  stage, seam and seat checks, curve, fan, convergence, exit-turn, drawn run
+  clearance, section-header and title-band failures) as
   `SettledRouteValidationError`, clearing the flag either way. `render/svg.py`
   reads the same flag, passing `include_deferred_final` and forcing strict
   judgement so those guards run on the geometry the renderer is handed.
@@ -1833,8 +1833,7 @@ through the record's draw accessors (`planned_offsets` in
   climb), the perpendicular-entry crossing
   (`_planned_entry_crossing` in `routing/perp.py`), the seam turn facts of
   `_InterFacts`, the draw sign and run port `routing/normalize.py` reads, the record
-  `routing/member_geometry.py` reads, the recorded crossing pairs
-  `routing/corridor_cohort_integration.py` reads, and the invariants
+  `routing/member_geometry.py` reads, and the invariants
   `check_exit_inherits_entry_bundle_order`, `check_merge_port_approach_side`
   and `check_convergence_shallow_feeder_concentric` (which exempts the pairs a
   recorded crossing exchanges at the entry), the
@@ -1985,8 +1984,8 @@ through the record's draw accessors (`planned_offsets` in
   stands on its seats, and declares the gap slot of each vertical run the
   record seats; no pass between emission and the freeze moves a corridor run.
   The convergence-owned legs of the same systems are emitted as immutable
-  context beside the candidates, so corner sizing and the corridor-cohort
-  compile read the whole population of every gap.
+  context beside the candidates, so corner sizing reads the whole population of
+  every gap.
 - **Precondition**: The semantic scaffold, exit-turn and fan decisions,
   station offsets, layout coordinates, and any realised reservation bands for
   this routing pass are settled. No production member has been emitted.
@@ -2392,56 +2391,10 @@ They are design evidence, not part of this specification.
   strict plan that may not publish another requirement, settle that plan once
   for drawn positive-side containment, then re-route while consuming it. The
   final decision-freeze check compares the strict plan with that consuming
-  re-route. After either sequence the render takes one aperture observation:
-  a replay of the last routing pass against the ledger the last settlement
-  consumed, with its translations, that may publish clearance requirements.
-  The replay reads exactly that pass's inputs (station coordinates, section
-  boxes, bypass-label obstacles, station offsets and the reserved bands it
-  seated corridors in): that pass seated its corridors against those inputs,
-  and routing against any others can leave a corridor with no band that
-  fits. The bands are the ones a
-  settlement re-route measured from the ledger it consumed, and none where
-  settlement moved nothing and nothing was re-routed; the replay without the
-  grant reads the same ones. It is the only pass that runs the corridor-cohort
-  compiler, because only a ledger already settled to its minimum widths
-  compiles without a spurious shortfall. Each claimed lane is solved inside
-  the band its segment is drawn in (`CorridorLaneRegion`: the claim's
-  reserved band, else the live gap band, widened to the lane's input
-  coordinate); a band the solve's hard relations cannot meet is released,
-  never reported as a shortfall. The plan it accepts is stored on that
-  observation's `RoutePlan` as `accepted_corridor_cohort_plan`, from which the
-  observation reads the convergences a grant moved, and
-  `prepare_route_system_planning` refuses to compile on a pass seated against a
-  plan that carries one. The observation is drawn in two cases. A convergence
-  corridor grant that moved a trunk is drawn by this observation alone, so it
-  is adopted with its own plan once `_assert_grant_moves_only_its_convergences`
-  proves it differs on the granted convergences alone from the same
-  observation routed without the grant; a grant observation that also
-  publishes a requirement is an invariant failure. Otherwise the observation
-  is the last routing pass replayed and seated by the accepted plan, whether
-  or not envelope settlement re-routed before it on a translation. It is drawn
-  whenever it accepted a plan and published no requirement, and the published
-  plan is the ledger the last settlement consumed, projected through its
-  translations, carrying the accepted record. An observation that accepted no
-  plan has no record to publish, and one that published a requirement is
-  settled below, so neither is drawn. An observation that is not drawn has
-  its geometry (station coordinates, section boxes, and bypass-label
-  obstacles) discarded by `_restoring_route_observation_geometry`. A
-  `CORRIDOR_COHORT_APERTURE` requirement it publishes is settled once against
-  the observed plan, the grant is proven from that settlement's own
-  translations to pay every measured deficit (`_assert_aperture_grant_closes`:
-  the translation at the requirement's boundary carries every positive-side
-  box, no negative-side box, and at least the deficit, which the quantised
-  allocation may exceed), and a re-route consuming the observed plan draws the
-  result, which is adopted and published. That re-route starts every non-port
-  station at the x the last routing pass read
-  (`_RouteObservationInputs.restore_station_x`), translated by the grant:
-  routing's centring is the only writer of non-port x since that pass, and it
-  is not idempotent, so a re-route from the drawn output would centre a station
-  a second time. There is no retry or fixpoint search. A requirement surviving
-  the first strict observation, any deficit surviving final settlement, or an
-  aperture deficit its grant does not pay is an invariant failure; a render
-  settles at most one aperture batch.
+  re-route. After either sequence the last settled routing pass is the drawn
+  plan: nothing observes the routes again. There is no retry or fixpoint
+  search. A requirement surviving the first strict observation or any deficit
+  surviving final settlement is an invariant failure.
   `attach_reroute_ledger_delta` compares each corridor's description together
   with the width it asks for, since a boundary whose corridor survives at a
   different `minimum_width` is one the translations were sized wrongly for.
@@ -2584,8 +2537,7 @@ They are design evidence, not part of this specification.
 `SettlementStage` (`layout/route_plan.py`) is the vocabulary a render uses to
 say how far settlement has got. Its declaration order *is* the settlement
 order, which `SETTLEMENT_STAGE_ORDER` reads off it: `DISCOVERY`,
-`GENERAL_SETTLEMENT`, `COHORT_INTENT`, `APERTURE_SETTLEMENT`, `FINAL_SOLVE`,
-`TYPED_MATERIALIZATION`, `COHORT_FINAL`, `VALIDATION`.
+`GENERAL_SETTLEMENT`, `FINAL`, `VALIDATION`.
 `register_settlement_stage` appends one `SettlementStageObservation` to the
 append-only `SettlementStageTrace` a published `RoutePlan` carries, and refuses
 an observation that breaks the protocol: a trace begins at `DISCOVERY`, its
@@ -2599,25 +2551,18 @@ every other stage. The stage decides it, so no caller can disagree with it.
 The render path (`_settle_render_geometry` and the publish step in
 `render/svg.py`) records `DISCOVERY` for the first route observation and
 `GENERAL_SETTLEMENT` for each re-observation an envelope-settlement translation
-forces. The aperture
-observation and the re-route drawing an aperture grant are `GENERAL_SETTLEMENT`
-re-observations too, and the aperture observation keeps its record when its
-geometry is discarded, so every route observation has exactly one record.
-`COHORT_INTENT`, `APERTURE_SETTLEMENT`, `FINAL_SOLVE` and
-`TYPED_MATERIALIZATION` are positions the vocabulary reserves between them and
-the closing pair; no render records one, which
-`tests/test_corridor_cohort_integration.py` asserts alongside the frozen order.
+forces, so every route observation has exactly one record.
 
-`COHORT_FINAL` sits *after* both closing acts, not between them: the final
-canvas geometry is published first (`_FinalPublishedGeometry` - canvas width and
+`FINAL` sits *after* both closing acts, not between them: the final canvas
+geometry is published first (`_FinalPublishedGeometry` - canvas width and
 height, header keepouts, route polylines and radii, labels, legend and logo
 boxes), then `realise_route_reservations` realises the reservation ledger
-against that canvas, and only then is `COHORT_FINAL` recorded, fingerprinting
-the realised state. `VALIDATION` re-reads the same published state and is
-refused unless a `COHORT_FINAL` record exists with an identical fingerprint, so
-nothing may move the geometry between the two - the trace is what makes "the
-published geometry is read twice and read the same" a checked claim rather than
-a convention.
+against that canvas, and only then is `FINAL` recorded, fingerprinting the
+realised state. `VALIDATION` re-reads the same published state and is refused
+unless a `FINAL` record exists with an identical fingerprint, so nothing may
+move the geometry between the two - the trace is what makes "the published
+geometry is read twice and read the same" a checked claim rather than a
+convention.
 
 ### The label pass draws into reserved room
 
