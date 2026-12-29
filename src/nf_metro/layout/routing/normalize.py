@@ -464,9 +464,6 @@ def _collect_htrunks(
     return out
 
 
-SemanticEndCornerKey = tuple[str, str, Direction, Direction]
-
-
 class _ConcentricCorner(NamedTuple):
     route: RoutedPath
     rank: int
