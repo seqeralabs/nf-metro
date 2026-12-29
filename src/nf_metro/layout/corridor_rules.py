@@ -341,8 +341,8 @@ class CorridorWhy:
     over: tuple[CorridorRule, ...] = ()
     """The other rules in play where this one decided: the earlier tiers
     that were level, the relations a forced order or a stall erased, the
-    chains a weighed low side outweighed, the rule a seat or room overrode,
-    or a later statement of the same order."""
+    rules of the chains a weighed low side outweighed, the rule a seat or
+    room overrode, or a later statement of the same order."""
     by: tuple[CorridorWhy, ...] = ()
     """The decisions this one rests on: the channel order between two blocks'
     first lanes, a strip's low side, or the chains whose relations a weighed
