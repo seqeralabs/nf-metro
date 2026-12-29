@@ -2,6 +2,7 @@
 
 import json
 import warnings
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
@@ -1027,3 +1028,58 @@ def test_record_boundary_clearance_requirement_keeps_axes_distinct() -> None:
     by_axis = {item.axis: item for item in requirements.values()}
     assert by_axis[SettlementAxis.COLUMN].required == pytest.approx(50.0)
     assert by_axis[SettlementAxis.ROW].required == pytest.approx(65.0)
+
+
+def _owned_free_segment(plan) -> int | None:
+    """An owned segment of *plan* sharing no point with any of its gap channels."""
+    channel_ranks = {channel.segment_rank for channel in plan.gap_channels}
+    return next(
+        (
+            rank
+            for rank in plan.owned_segment_ranks
+            if 0 < rank < len(plan.points) - 2
+            and not channel_ranks & {rank - 1, rank, rank + 1}
+        ),
+        None,
+    )
+
+
+def test_member_geometry_emission_rejects_a_moved_owned_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pass that moves a plan-owned segment after emission fails the emission check.
+
+    The plan owns the segment's points as much as its gap channels and corner
+    radii, so translating an owned segment that is no gap channel, with its
+    radii untouched, is a second owner deciding a planned coordinate.
+    """
+    observed: list[tuple[list, object]] = []
+    real_validate = member_geometry.validate_member_geometry_emission
+
+    def spy(routes, execution):
+        real_validate(routes, execution)
+        observed.append((deepcopy(routes), execution))
+
+    monkeypatch.setattr(member_geometry, "validate_member_geometry_emission", spy)
+    path = ROOT / "tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd"
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    build_observed_render_plan(graph, resolve_theme(graph))
+
+    candidates = [
+        (route, execution, plan, rank)
+        for routes, execution in observed
+        for route in routes
+        if (plan := execution.plan_for_edge(route.edge)) is not None
+        and (rank := _owned_free_segment(plan)) is not None
+    ]
+    assert candidates
+    route, execution, plan, rank = candidates[0]
+    start, end = route.points[rank : rank + 2]
+    axis = 1 if start[1] == end[1] else 0
+    for index in (rank, rank + 1):
+        point = list(route.points[index])
+        point[axis] += 2.0
+        route.points[index] = (point[0], point[1])
+
+    with pytest.raises(RuntimeError, match="owned segment"):
+        real_validate([route], execution)
