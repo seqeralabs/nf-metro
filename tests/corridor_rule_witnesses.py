@@ -262,6 +262,20 @@ def _turned_before_apart() -> Plant:
     return _wrap(co.Rigid, "low_why", around)
 
 
+def _rest_whatever_flank() -> Plant:
+    """Two lanes in different gaps lie by their gaps though they rest against
+    one flank."""
+
+    def around(real: Any, self: Any, a: Any, b: Any) -> Any:
+        found = real(self, a, b)
+        ra, rb = self.rest.get(a), self.rest.get(b)
+        if found is None and ra is not None and rb is not None and ra[0] != rb[0]:
+            return ra[0] < rb[0], CorridorWhy(CorridorRule.REST)
+        return found
+
+    return _wrap(co.Rigid, "low_why", around)
+
+
 def _low_side(rewrite: Callable[[Any, Any, Any], tuple[Any, Any]]) -> Plant:
     def around(real: Any, self: Any, pairs: Any, *args: Any, **kwargs: Any) -> Any:
         low, why = real(self, pairs, *args, **kwargs)
@@ -631,6 +645,29 @@ _row(
         "J:quantification__exit_right>orf_calling__entry_top(ribo)",
     ),
     plant=_reversed_tier(CorridorRule.TURN_OFF_TIE),
+    also=(
+        Shown(
+            TOPOLOGIES / "fold_split_targets.mmd",
+            records=_says(
+                "item x:margin|branch_right:D left_path<right_path",
+                "JOIN_TIE votes(TURN_INSIDE+ branch_left__exit_bottom>"
+                "finish__entry_top(left_path) 1 start) over(MAJORITY, TOGETHER_TIE, "
+                "TURN_OFF_TIE)",
+            ),
+            draws=_travel_left(
+                "x:margin|branch_right:D "
+                "branch_left__exit_bottom>finish__entry_top(left_path)",
+                "x:margin|branch_right:D "
+                "J:start__exit_right>branch_right__entry_left(right_path)",
+            ),
+            plant=_tier(
+                CorridorRule.TURN_OFF_TIE,
+                lambda select, votes: [
+                    v for v in votes if v.kind is VoteKind.TURN_INSIDE and not v.join
+                ],
+            ),
+        ),
+    ),
 )
 
 _row(
@@ -708,6 +745,23 @@ _row(
     kill_by="record",
     note="No committed map records chains behind a weighed item order, and the "
     "order it names is the one its first chain states.",
+    also=(
+        Shown(
+            TOPOLOGIES / "stacked_top_entry_flanked_riser_crossline.mmd",
+            records=_says(
+                "low x:b|d",
+                "D LOW_WEIGHED read(main, report, side) over(FIRST_SECTION_TIE) "
+                "by[MAJORITY votes(TURN_ALONG_COUNTER+ "
+                "b__exit_right>c__entry_top(side) 0 start, TURN_ALONG_COUNTER+ "
+                "c__exit_right>d__entry_left(report) 3 end)]",
+            ),
+            draws=_below(
+                "x:b|d:D b__exit_right>c__entry_top(side)",
+                "x:b|d:U c__exit_right>d__entry_left(report)",
+            ),
+            plant=_gut(co, "_TIED_MARGIN", 2.0),
+        ),
+    ),
 )
 
 _FEEDER_MARGIN_FORCED = _says(
@@ -747,6 +801,9 @@ _row(
     plant=_answer_reversed(co.Rigid, "low_why", CorridorRule.TURNED),
 )
 
+_ONE_FLANK = RUN_PATTERNS / "fork_top_exit_to_right_entries_below_right.mmd"
+_ONE_FLANK_BY_VISIT = _says("item x:s|margin:D a<a", "VISIT read(a visit 0, a visit 1)")
+
 _row(
     CorridorRule.REST,
     TOPOLOGIES / "target_lane_transition.mmd",
@@ -770,6 +827,12 @@ _row(
                 "x:up|low:U src__exit_right>low__entry_left(u)",
             ),
             plant=_seat_order_reversed(CorridorRule.REST),
+        ),
+        Shown(
+            _ONE_FLANK,
+            records=_ONE_FLANK_BY_VISIT,
+            plant=_rest_whatever_flank(),
+            kill_by="record",
         ),
     ),
 )
@@ -845,8 +908,8 @@ _row(
 
 _row(
     CorridorRule.VISIT,
-    RUN_PATTERNS / "fork_top_exit_to_right_entries_below_right.mmd",
-    records=_says("item x:s|margin:D a<a", "VISIT read(a visit 0, a visit 1)"),
+    _ONE_FLANK,
+    records=_ONE_FLANK_BY_VISIT,
     plant=_last_visit_first(),
     kill_by="refused",
     guard="travels against its record's sign",
@@ -1320,6 +1383,18 @@ _row(
         22,
     ),
     plant=_owes("spacing_why", CorridorRule.CORNER, BUNDLE_TO_BUNDLE_CLEARANCE),
+    also=(
+        Shown(
+            TOPOLOGIES / "merge_adjacent_feeder.mmd",
+            records=_says("spacing side|main", "22 CORNER"),
+            draws=_apart(
+                "x:middle|sink:U J:source__exit_right>M:sink__entry_left__side(side)",
+                "x:middle|sink:D J:middle__exit_right>report__entry_left(main)",
+                22,
+            ),
+            plant=_gut(co._Seating, "passes_corner", lambda self, low, high: False),
+        ),
+    ),
 )
 
 _row(
@@ -1547,6 +1622,22 @@ _row(
         "y:b|c:L c__exit_right>d__entry_left(report)",
     ),
     plant=_turned_round(VoteKind.TURN_ALONG_COUNTER),
+    also=(
+        # Two counter-travel legs each ending level with the other cast opposite
+        # votes for one meeting, neither of which counts.
+        Shown(
+            TOPOLOGIES / "merge_adjacent_feeder.mmd",
+            records=_says(
+                "low x:middle|sink",
+                "U LOW_WEIGHED read(main, side) by[MAJORITY votes(TURN_INSIDE+ "
+                "J:source__exit_right>M:sink__entry_left__side(side) 2 start)]",
+            ),
+            plant=_gut(
+                co._Rule, "_void_level_meetings", staticmethod(lambda turns: turns)
+            ),
+            kill_by="record",
+        ),
+    ),
 )
 
 _row(
@@ -1674,6 +1765,16 @@ def _runway_read_one_way() -> Plant:
     )
 
 
+def _turned_back_unforced() -> Plant:
+    return _wrap(
+        co._Rule,
+        "_low_travel",
+        lambda real, self, pairs, orders, rels, beside, forced, turned, **kwargs: real(
+            self, pairs, orders, rels, beside, forced, (), **kwargs
+        ),
+    )
+
+
 def _later_statements_unlisted() -> Plant:
     def state(self: Any, low: int, high: int, why: CorridorWhy) -> None:
         self.before[low].add(high)
@@ -1725,6 +1826,14 @@ BRANCH_GAPS = (
         ),
     ),
     BranchGap(
+        CorridorRule.LOW_FORCED,
+        "a turned-back connection forces the low side",
+        "No committed map has a connection turn back through a strip that both "
+        "travels run along.",
+        "7go-4",
+        _moved(_turned_back_unforced()),
+    ),
+    BranchGap(
         CorridorRule.MAJORITY,
         "the casts of one turn state different kinds",
         "No map casts one turn as two kinds that a tier tells apart.",
@@ -1741,9 +1850,9 @@ BRANCH_GAPS = (
     BranchGap(
         CorridorRule.HELD,
         "a merge of blocks or lanes holds a relation",
-        "Unreachable: the two it names are neighbours in the merged order, so no "
-        "third lies on a path between them, and whatever freed the second went "
-        "before the first.",
+        "Unreachable: both seat merges raise on a cycle, so neither stalls, and "
+        "the two it names are neighbours in the merged order: no third lies on a "
+        "path between them, and whatever freed the second went before the first.",
         "7go-4",
         _some(
             lambda kind, why: (
@@ -1754,9 +1863,9 @@ BRANCH_GAPS = (
     BranchGap(
         CorridorRule.WEIGHED,
         "chains stand behind the heavier relation",
-        "It needs chains ordering one lane pair oppositely, the lighter one tied "
-        "on its votes; every construction had a single chain or one decided by "
-        "majority on the losing side.",
+        "Any chain ordering the lane pair against the heavier one takes it. A "
+        "clean witness needs that chain tied on its votes, and every construction "
+        "had no opposing chain or one decided by majority.",
         "7go-4",
         _some(lambda kind, why: why.rule is CorridorRule.WEIGHED and bool(why.over)),
     ),
