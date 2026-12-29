@@ -296,6 +296,26 @@ def _rest_whatever_flank() -> Plant:
     return _wrap(co.Rigid, "low_why", around)
 
 
+def _only_the_high_block_s_turns_pass() -> Plant:
+    """Only a turn of the high block crosses a line running past it."""
+
+    def straight(x: Any) -> Any:
+        start, end = replace(x.start, side=0), replace(x.end, side=0)
+        return replace(
+            x,
+            start=start,
+            end=end,
+            run_start=start if x.start is x.run_start else x.run_start,
+            run_end=end if x.end is x.run_end else x.run_end,
+        )
+
+    return _wrap(
+        co._Seating,
+        "passes_corner",
+        lambda real, self, low, high: real(self, [straight(x) for x in low], high),
+    )
+
+
 def _low_side(rewrite: Callable[[Any, Any, Any], tuple[Any, Any]]) -> Plant:
     def around(real: Any, self: Any, pairs: Any, *args: Any, **kwargs: Any) -> Any:
         low, why = real(self, pairs, *args, **kwargs)
@@ -780,6 +800,26 @@ _row(
                 "x:b|d:U c__exit_right>d__entry_left(report)",
             ),
             plant=_gut(co, "_TIED_MARGIN", 2.0),
+        ),
+        Shown(
+            TOPOLOGIES / "convergent_offrow_exit_climb.mmd",
+            records=_says(
+                "low x:structural_variants|jointcalling",
+                "U LOW_WEIGHED read(bam, snvvcf, svvcf) over(PLACED_TIE) by[MAJORITY "
+                "votes(TURN_ALONG_COUNTER+ "
+                "J:phasing__exit_right>jointcalling__entry_left(bam) 2 start, "
+                "TURN_ALONG_COUNTER+ "
+                "J:structural_variants__exit_right>reports__entry_left(svvcf) 0 end, "
+                "TURN_ALONG_COUNTER- "
+                "J:phasing__exit_right>jointcalling__entry_left(bam) 2 end, "
+                "TURN_ALONG_COUNTER- "
+                "J:structural_variants__exit_right>annotation__entry_left(svvcf) "
+                "0 start, TURN_INSIDE+ "
+                "J:structural_variants__exit_right>annotation__entry_left(svvcf) "
+                "0 end)]",
+            ),
+            plant=_gut(co, "_TIED_MARGIN", 1.0),
+            kill_by="record",
         ),
     ),
 )
@@ -1414,6 +1454,16 @@ _row(
             ),
             plant=_gut(co._Seating, "passes_corner", lambda self, low, high: False),
         ),
+        Shown(
+            TOPOLOGIES / "tb_left_exit_step.mmd",
+            records=_says("spacing d|a+b+c", "22 CORNER"),
+            draws=_apart(
+                "x:src|align:D J:src__exit_right>blocker__entry_left(d)",
+                "x:src|align:D align__exit_left>post__entry_right(c)",
+                22,
+            ),
+            plant=_only_the_high_block_s_turns_pass(),
+        ),
     ),
 )
 
@@ -1852,7 +1902,7 @@ BRANCH_GAPS = (
     BranchGap(
         CorridorRule.LOW_FORCED,
         "a turned-back connection forces the low side",
-        "No committed map has a connection turn back through a strip that both "
+        "No curated map has a connection turn back through a strip that both "
         "travels run along.",
         "7go-4",
         _moved(_turned_back_unforced()),
