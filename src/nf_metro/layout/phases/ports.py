@@ -196,11 +196,27 @@ def _align_entry_ports(graph: MetroGraph) -> None:
             _align_tb_entry_port(graph, port_id, port, entry_section, junction_ids)
 
 
+def _entry_feeders(graph: MetroGraph, port_id: str, section: Section) -> list[Edge]:
+    """Prefer direct same-row feeds at vertical side entries, preserving ties."""
+    feeders = graph.edges_to(port_id)
+    if lanes_run_along_x(section.direction):
+
+        def priority(edge: Edge) -> bool:
+            source = graph.ports.get(edge.source)
+            return (
+                source is None
+                or graph.sections[source.section_id].grid_row != section.grid_row
+            )
+
+        return sorted(feeders, key=priority)
+    return feeders
+
+
 def _record_side_entry_source(
     graph: MetroGraph, port_id: str, entry_section: Section, junction_ids: set[str]
 ) -> None:
     """Record the same-row feeder a vertical-flow side entry was levelled with."""
-    for edge in graph.edges_to(port_id):
+    for edge in _entry_feeders(graph, port_id, entry_section):
         src = graph.station_for_edge_source(edge)
         if not (src.is_port or edge.source in junction_ids):
             continue
@@ -362,7 +378,7 @@ def _align_lr_entry_port(
             _set_port_y(graph, port_id, trunk_st.y)
             return
 
-    for edge in graph.edges_to(port_id):
+    for edge in _entry_feeders(graph, port_id, entry_section):
         src = graph.station_for_edge_source(edge)
         if not (src.is_port or edge.source in junction_ids):
             continue

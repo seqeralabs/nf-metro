@@ -127,6 +127,20 @@ def test_partial_rises_onto_row_trunk() -> None:
     _render(graph)
 
 
+def test_partial_trunk_enters_bundle_on_its_row() -> None:
+    graph = _layout("partial_rises_onto_trunk.mmd")
+    plan = build_render_plan(graph, resolve_theme(graph))
+    lanes = {
+        route.edge.line_id: points
+        for route, points in zip(plan.routes, plan.route_polylines, strict=True)
+        if route.edge.target == "sec3__entry_left"
+    }
+    trunk_y = graph.stations["s1n4"].y
+    assert all(abs(y - trunk_y) < TOL for _, y in lanes["l1"]), lanes["l1"]
+    for line in ("l0", "l2", "l3"):
+        assert lanes[line][-1][1] > trunk_y
+
+
 def test_bottom_fed_partial_stays_on_its_feed(monkeypatch: pytest.MonkeyPatch) -> None:
     """A deeper partial fed from a BOTTOM exit is not lifted onto the row trunk.
 
