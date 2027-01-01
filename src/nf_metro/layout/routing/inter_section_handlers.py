@@ -579,11 +579,7 @@ class _InterFacts:
         )
         radius = self.ctx.curve_radius
         room = radius + outer_lane_radius(lanes, radius, self.ctx.offset_step)
-        if self.same_x:
-            return False
-        if not one_band(self.graph, "x", self.src, self.tgt):
-            return self.order("x") is Order.BEFORE
-        return self.dx < room - COORD_TOLERANCE
+        return not self.same_x and self.dx < room - COORD_TOLERANCE
 
     @property
     def is_perp_exit_farside_entry_wrap(self) -> bool:
@@ -6608,7 +6604,7 @@ def _descent_rightward_clearable_pierce(
     y_hi: float,
     exclude: set[str],
     *,
-    run: Run | None = None,
+    run: Run,
 ) -> bool:
     """True if a vertical channel at *x* over ``[y_lo, y_hi]`` cuts through a
     section interior and can be cleared to its right.

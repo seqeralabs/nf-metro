@@ -2122,7 +2122,7 @@ def _clear_channel_x_in_band(
     bound_left: float | None = None,
     bound_right: float | None = None,
     *,
-    run: Run | None = None,
+    run: Run,
 ) -> float:
     """Nudge a vertical channel *x* clear of every section its Y-band pierces.
 
@@ -2137,7 +2137,6 @@ def _clear_channel_x_in_band(
     clear position can't be found within the bounds the original *x* is
     returned (the normalization pass / overlap guards remain the backstop).
     """
-    run = require(graph, run, "_clear_channel_x_in_band")
     lo_y, hi_y = (y_lo, y_hi) if y_lo <= y_hi else (y_hi, y_lo)
     for _ in range(8):
         blocker = None
@@ -2146,19 +2145,14 @@ def _clear_channel_x_in_band(
                 continue
             sx_l = s.bbox_x
             sx_r = s.bbox_x + s.bbox_w
-            fixed, extent = (
-                (None, None)
-                if run is None
-                else run_meets(graph, s, "x", run, x, y_lo, y_hi)
-            )
+            fixed, extent = run_meets(graph, s, "x", run, x, y_lo, y_hi)
             if fixed is False or extent is False:
                 continue
             if not fixed and not (sx_l - clearance < x < sx_r + clearance):
                 continue
             if extent or (lo_y < s.bbox_y + s.bbox_h and s.bbox_y < hi_y):
                 blocker = (sx_l, sx_r)
-                if run is not None:
-                    run = Run(Off(s), run.start, run.end)
+                run = Run(Off(s), run.start, run.end)
                 break
         if blocker is None:
             return x

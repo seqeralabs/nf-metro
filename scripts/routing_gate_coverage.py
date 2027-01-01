@@ -161,6 +161,11 @@ class Gate:
         return gate
 
 
+_FORK_TOP_RIGHT_ENTRY_DROP = (
+    "fork_top_exit_to_left_entry_above_right_and_right_entry_below_left.mmd"
+)
+
+
 def _collect_corpus() -> list[tuple[Path, bool]]:
     """Every ``.mmd`` in the render corpus as ``(path, is_nextflow)``, deduped by
     content (sorted order).
@@ -186,6 +191,12 @@ def _collect_corpus() -> list[tuple[Path, bool]]:
     are walked too: each locks one decision of that pass, and no other corpus
     map reaches the arms those decisions sit on.
 
+    Two more committed fixtures each reach one routing arm nothing else in the
+    corpus does: ``run_patterns/`` :data:`_FORK_TOP_RIGHT_ENTRY_DROP` a
+    RIGHT-entry drop whose descent meets another section, and
+    ``regressions/cohort_pinned_member_past_fixed_lane`` a bypass feeder that
+    rises to its trunk.
+
     ``tests/data/gate_witnesses/`` holds generated maps that reach a routing arm
     no authored map does.  Several abort later in the render; the arms they
     witness lie before the abort, and the sweep tolerates it.
@@ -202,6 +213,8 @@ def _collect_corpus() -> list[tuple[Path, bool]]:
             [
                 *sorted(regressions.glob("approach_order_*.mmd")),
                 regressions / "entry_slot_overlay_tied_feeders.mmd",
+                regressions / "cohort_pinned_member_past_fixed_lane.mmd",
+                fixtures / "run_patterns" / _FORK_TOP_RIGHT_ENTRY_DROP,
             ],
             False,
         ),

@@ -1,0 +1,50 @@
+%% A LEFT-entry feed from two rows above whose wrap through the gap under its
+%% source is blocked by the row-spanning Reference Index, with no corridor
+%% down the left of the first column.  Quality Control, narrower than Reads,
+%% leaves the descent beside Reads clear, so the feed runs in the gap above
+%% Report.
+%%metro title: Left entry wrap blocked, gap above the target row
+%%metro line: reads | Reads | #1f77b4
+%%metro line: ref | Reference | #d62728
+%%metro line: qc | QC | #2ca02c
+%%metro grid: reads | 2,0
+%%metro grid: index | 1,0,2
+%%metro grid: qc | 2,1
+%%metro grid: report | 0,2
+
+graph LR
+    subgraph reads [Reads]
+        fastq[FastQ]
+        trim[Trim]
+        align[Align]
+        sort[Sort]
+        fastq -->|reads| trim
+        trim -->|reads| align
+        align -->|reads| sort
+    end
+
+    subgraph index [Reference Index]
+        %%metro direction: TB
+        genome[Genome]
+        mask[Mask Repeats]
+        build[Build Index]
+        dict[Sequence Dictionary]
+        genome -->|ref| mask
+        mask -->|ref| build
+        build -->|ref| dict
+    end
+
+    subgraph qc [Quality Control]
+        fastqc[FastQC]
+        stats[Stats]
+        fastqc -->|qc| stats
+    end
+
+    subgraph report [Report]
+        %%metro entry: left | reads
+        collect[Collect]
+        summary[Summary]
+        collect -->|reads| summary
+    end
+
+    sort -->|reads| collect
