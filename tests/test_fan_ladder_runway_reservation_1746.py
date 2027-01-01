@@ -1,11 +1,9 @@
-"""A turn ladder reserves the runway each of its members declares.
+"""A fan's wrap branch turns a full lane past the base radius.
 
-A fan's opening turn column is seated by the ladder origin, measured out from
-the members' launch coordinates.  Members already sharing one axis carry no
-mutual displacement, so the concentric radius that displacement implies is only
-the base radius -- while the member's plan may declare a wider minimum runway
-for the corner it has to form.  Seating the ladder on the narrower of the two
-leaves the emitted turn inside the frame its plan declared.
+``rep`` leaves the fan's junction straight on to ``t1`` and wraps to ``t2``'s
+RIGHT entry beside ``d0``.  The wrap's opening corner stands one lane outside its
+bundle-mate's, so its runway from the launch is at least
+``CURVE_RADIUS + OFFSET_STEP``, and the map passes layout validation.
 """
 
 from __future__ import annotations
@@ -71,9 +69,8 @@ def test_reused_line_wrap_branch_turns_a_full_lane_past_its_radius(graph) -> Non
     """The wrap branch's opening turn clears the lane its bundle-mate holds.
 
     ``rep`` reaches ``t2`` by wrapping to a RIGHT entry, so its opening corner
-    is one lane outside the base radius: the ladder must stand it off
-    ``CURVE_RADIUS + OFFSET_STEP`` from its launch, not the base radius the
-    zero mutual displacement of a single-member ladder would imply.
+    is one lane outside the base radius and stands
+    ``CURVE_RADIUS + OFFSET_STEP`` off its launch.
     """
     routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
     wrap = next(

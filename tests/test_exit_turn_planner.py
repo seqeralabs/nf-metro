@@ -865,13 +865,7 @@ def test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy(
     assert result.legacy_reason == "lane-arms-pinned-to-overlapping-corners"
 
 
-def test_a_turn_axis_on_a_compatibility_channel_declines_its_plan(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The decline carries a registered reason, so the map routes on legacy
-    rather than aborting.  No map draws a channel on a planned turn, so one is
-    claimed on every planned axis."""
-
+def _claim_every_planned_axis(monkeypatch: pytest.MonkeyPatch) -> None:
     def claim_every_planned_axis(graph, ctx, plans, assignments_by_plan):
         return tuple(
             exit_turns._CompatibilityChannelClaim(
@@ -885,13 +879,50 @@ def test_a_turn_axis_on_a_compatibility_channel_declines_its_plan(
         exit_turns, "_compatibility_channel_claims", claim_every_planned_axis
     )
 
+
+def _pin_every_turn_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_plan = exit_turns._plan_turn_axes
+    signature = inspect.signature(real_plan)
+
+    def pin_apart(*args: Any) -> Any:
+        arguments = signature.bind(*args).arguments
+        arguments["seeds"] = tuple(
+            replace(seed, fixed_axis=100.0 * rank)
+            for rank, seed in enumerate(arguments["seeds"])
+        )
+        # The corridor record declines a cohort it draws before the origins
+        # are compared.
+        with monkeypatch.context() as off_record:
+            off_record.setattr(exit_turns, "drawn_on_record", lambda *_: False)
+            return real_plan(**arguments)
+
+    monkeypatch.setattr(exit_turns, "_plan_turn_axes", pin_apart)
+
+
+@pytest.mark.parametrize(
+    ("force", "reason"),
+    (
+        (_claim_every_planned_axis, "planned-axis-overlaps-compatibility-channel"),
+        (_pin_every_turn_apart, "fixed-axis-conflict"),
+    ),
+    ids=("compatibility-channel", "disagreeing-fixed-origins"),
+)
+def test_an_unseatable_turn_declines_its_plan(
+    monkeypatch: pytest.MonkeyPatch,
+    force: Callable[[pytest.MonkeyPatch], None],
+    reason: str,
+) -> None:
+    """The decline carries a registered reason, so the map routes on legacy
+    rather than aborting.  No map draws either condition, so each is forced."""
+    force(monkeypatch)
+
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "stacked_multiline_left_exit_drop.mmd"
     )
 
     (plan,) = observation.plan.exit_turn_plans
     assert plan.disposition is ExitTurnDisposition.LEGACY
-    assert plan.legacy_reason == "planned-axis-overlaps-compatibility-channel"
+    assert plan.legacy_reason == reason
 
 
 def test_multiline_stacked_left_exit_drop_is_planned() -> None:
@@ -988,7 +1019,7 @@ def test_genomeassembly_fan_plan_states_each_emitted_member_column() -> None:
 
 
 @pytest.mark.parametrize("flank", (-1, 0), ids=("incoming", "outgoing"))
-def test_gap_plan_validator_rejects_a_changed_corner_radius(
+def test_record_turn_validator_rejects_a_changed_corner_radius(
     monkeypatch: pytest.MonkeyPatch, flank: int
 ) -> None:
     original = routing_core._spread_diagonal_bundles
@@ -1016,8 +1047,8 @@ def test_gap_plan_validator_rejects_a_changed_corner_radius(
         _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
 
 
-def test_gap_plan_radius_validator_skips_without_exit_turn_planning() -> None:
-    normalize.assert_planned_exit_turn_radii(
+def test_record_turn_validator_skips_without_exit_turn_planning() -> None:
+    normalize.assert_record_turn_radii(
         [], SimpleNamespace(exit_turns=None), SimpleNamespace()
     )
 
