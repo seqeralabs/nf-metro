@@ -6,7 +6,6 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TypeVar
 
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
 from nf_metro.layout.geometry import axis_split, lanes_run_along_y
@@ -71,7 +70,6 @@ from nf_metro.layout.routing.common import (
 from nf_metro.layout.routing.context import (
     _RoutingCtx,
     _tb_x_offset,
-    fan_turning_slots,
     slot_is_available,
 )
 from nf_metro.layout.routing.families import (
@@ -152,9 +150,6 @@ PLANNED_EXIT_FAMILIES = frozenset(
         RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW,
     }
 )
-
-GAP_ALLOCATION_PENDING = "gap-allocation-pending"
-"""Internal first-pass verdict replaced after joint gap allocation."""
 
 RECORD_OWNS_TURNS = "corridor-record-owns-the-turns"
 """The corridor record's seats are not this group's lane order at lane pitch, so
@@ -240,9 +235,6 @@ class _TransitionMembership:
     transition: ExitLaneTransition
 
 
-_MembershipT = TypeVar("_MembershipT", _Membership, _TransitionMembership)
-
-
 @dataclass(frozen=True, slots=True)
 class ExitTurnPlanQuery:
     """Read-only lookup used by production dispatch and invariants."""
@@ -258,33 +250,6 @@ class ExitTurnPlanQuery:
         self, edge: Edge | ResolvedEdge
     ) -> _TransitionMembership | None:
         return self._transition_by_edge.get((edge.source, edge.target, edge.line_id))
-
-    def replacing_plans(
-        self, replacements: Mapping[ExitTurnPlanId, ExitTurnPlan]
-    ) -> ExitTurnPlanQuery:
-        """Return a query whose memberships reference replacement plan records."""
-
-        def replace_membership(membership: _MembershipT) -> _MembershipT:
-            return replace(
-                membership,
-                plan=replacements.get(membership.plan.id, membership.plan),
-            )
-
-        return ExitTurnPlanQuery(
-            tuple(replacements.get(plan.id, plan) for plan in self.plans),
-            MappingProxyType(
-                {
-                    key: replace_membership(membership)
-                    for key, membership in self._by_edge.items()
-                }
-            ),
-            MappingProxyType(
-                {
-                    key: replace_membership(membership)
-                    for key, membership in self._transition_by_edge.items()
-                }
-            ),
-        )
 
     def restrict_to_systems(
         self, system_ids: frozenset[RouteSystemId]
@@ -354,15 +319,6 @@ def _owns_no_shared_resource(plan: ExitTurnPlan) -> bool:
     )
 
 
-_PASS_LEVEL_DIAGNOSTIC_CODES = frozenset({"exit-turn-disposition-adopted"})
-"""Diagnostics describing the planning pass rather than a published plan.
-
-Narrowing the published record to one set of systems must not discard these:
-they are the only observable evidence that a frozen verdict was replayed, and a
-replay whose evidence is dropped cannot be told apart from one that never ran.
-"""
-
-
 @dataclass(frozen=True, slots=True)
 class ExitTurnExecution:
     """Immutable planning output shared by ordinary and observed routing."""
@@ -405,99 +361,9 @@ class ExitTurnExecution:
                 item
                 for item in self.diagnostics
                 if item.member_id in diagnostic_member_ids
-                or item.code in _PASS_LEVEL_DIAGNOSTIC_CODES
             ),
             self.query.restrict_to_systems(system_ids),
         )
-
-
-def promote_pending_gap_allocation(
-    execution: ExitTurnExecution,
-) -> tuple[ExitTurnExecution, frozenset[ExitTurnPlanId]]:
-    """Make deferred groups provisional owners while their gap seats are found."""
-    pending = frozenset(
-        plan.id
-        for plan in execution.plans
-        if plan.legacy_reason == GAP_ALLOCATION_PENDING
-    )
-    if not pending:
-        return execution, pending
-    promoted = {
-        plan.id: replace(
-            plan,
-            disposition=ExitTurnDisposition.PLANNED,
-            legacy_reason=None,
-        )
-        for plan in execution.plans
-        if plan.id in pending
-    }
-    query = execution.query.replacing_plans(promoted)
-    pending_members = {
-        member_id
-        for plan in execution.plans
-        if plan.id in pending
-        for member_id in plan.member_ids
-    }
-    return (
-        ExitTurnExecution(
-            execution.scaffold,
-            query.plans,
-            execution.references,
-            execution.demands,
-            tuple(
-                diagnostic
-                for diagnostic in execution.diagnostics
-                if not (
-                    diagnostic.code == "exit-turn-legacy"
-                    and diagnostic.member_id in pending_members
-                )
-            ),
-            query,
-        ),
-        pending,
-    )
-
-
-def decline_unsettled_gap_allocation(
-    execution: ExitTurnExecution,
-) -> ExitTurnExecution:
-    """Keep placement-only observations routable when no turn can be measured."""
-    pending_members = {
-        plan.member_ids[0]
-        for plan in execution.plans
-        if plan.legacy_reason == GAP_ALLOCATION_PENDING and plan.member_ids
-    }
-    replacements = {
-        plan.id: replace(
-            plan,
-            disposition=ExitTurnDisposition.LEGACY,
-            legacy_reason="missing-source-turn",
-        )
-        for plan in execution.plans
-        if plan.legacy_reason == GAP_ALLOCATION_PENDING
-    }
-    if not replacements:
-        return execution
-    query = execution.query.replacing_plans(replacements)
-    return ExitTurnExecution(
-        execution.scaffold,
-        query.plans,
-        execution.references,
-        execution.demands,
-        tuple(
-            replace(
-                diagnostic,
-                message=diagnostic.message.replace(
-                    GAP_ALLOCATION_PENDING, "missing-source-turn"
-                ),
-            )
-            if diagnostic.code == "exit-turn-legacy"
-            and diagnostic.member_id in pending_members
-            else diagnostic
-            for diagnostic in execution.diagnostics
-        ),
-        query,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -785,51 +651,6 @@ def _same_y_turn_requirement(
     return _SourceTurnRequirement(actual_run, None, None, None, None)
 
 
-def _route_derived_turn_requirement(
-    edge: Edge,
-    family_id: RouteFamilyId,
-    ctx: _RoutingCtx,
-) -> _SourceTurnRequirement:
-    """Read the opening turn from the exact named leaf production builds."""
-    src, tgt = ctx.graph.edge_endpoints(edge)
-    facts = _build_inter_facts(edge, src, tgt, ctx)
-    rule = _inter_section_rule_for_family(family_id)
-    assert rule is not None
-    route = rule.route(facts)
-    if route is None:
-        return _SourceTurnRequirement.declined("invalid-source-turn-requirement")
-    points = apply_route_offsets(route, ctx.station_offsets or {})
-    if len(points) < 3:
-        return _SourceTurnRequirement.declined("invalid-source-turn-requirement")
-    launch, corner, after = points[:3]
-    run_direction = segment_direction(launch, corner)
-    turn_direction = segment_direction(corner, after)
-    if run_direction is None or turn_direction is None:
-        return _SourceTurnRequirement.declined("invalid-source-turn-requirement")
-    launch_coordinate = (
-        launch[0] if run_direction in {Direction.R, Direction.L} else launch[1]
-    )
-    axis_coordinate = (
-        corner[0] if run_direction in {Direction.R, Direction.L} else corner[1]
-    )
-    return _SourceTurnRequirement(
-        run_direction,
-        turn_direction,
-        launch_coordinate,
-        abs(axis_coordinate - launch_coordinate),
-        axis_coordinate,
-    )
-
-
-_ENTRY_COLUMN_L_SHAPES = frozenset(
-    {
-        RouteFamilyId.STANDARD_L_SHAPE,
-        RouteFamilyId.TOP_ENTRY_L_SHAPE,
-        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE,
-    }
-)
-
-
 def _source_turn_requirement(
     edge: Edge,
     family_id: RouteFamilyId,
@@ -855,18 +676,6 @@ def _family_turn_requirement(
     tgt: Station,
     exit_port_id: str | None,
 ) -> _SourceTurnRequirement:
-    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if (
-        fan is not None
-        and family_id not in _ENTRY_COLUMN_L_SHAPES
-        and edge.target not in ctx.merge.junctions
-        and fan_turning_slots(ctx, edge.source) == {fan[0]}
-    ):
-        # A fan's lone turning line descends in a gap slot of its own, seated
-        # with the gap's other channels rather than on the fan's stagger.  An
-        # L-shape lands on its entry's column and a merge feeder on its
-        # convergence's, so neither column is the gap's to seat.
-        return _SourceTurnRequirement.declined(GAP_ALLOCATION_PENDING)
     off_column_decline = _OFF_COLUMN_RUN_DECLINES.get(family_id)
     if off_column_decline is not None and source_run_direction not in {
         Direction.U,
@@ -1425,38 +1234,6 @@ def _classify_assignment_seeds(
                 ctx,
                 exit_port_id,
             )
-        settled = ctx.settled_exit_turns.get((edge.source, edge.target, edge.line_id))
-        if settled is not None:
-            if (
-                requirement.run_direction is None
-                or requirement.turn_direction is None
-                or requirement.launch_coordinate is None
-                or requirement.minimum_runway is None
-            ):
-                requirement = _route_derived_turn_requirement(
-                    graph_edge, family_id, ctx
-                )
-            if (
-                requirement.run_direction is not None
-                and requirement.turn_direction is not None
-                and requirement.launch_coordinate is not None
-                and requirement.minimum_runway is not None
-            ):
-                requirement = replace(
-                    requirement,
-                    launch_coordinate=settled.launch_coordinate,
-                    minimum_runway=settled.minimum_runway,
-                    fixed_axis=settled.axis_coordinate,
-                    legacy_reason=None,
-                )
-            else:
-                requirement = _SourceTurnRequirement(
-                    settled.run_direction,
-                    settled.turn_direction,
-                    settled.launch_coordinate,
-                    settled.minimum_runway,
-                    settled.axis_coordinate,
-                )
         if (
             family_id is RouteFamilyId.MERGE_BRANCH
             and requirement.turn_direction is not None
@@ -1671,20 +1448,7 @@ def _plan_turn_axes(
     cohort_key = _turn_cohort_key_by_member(turning_seeds, ctx.curve_radius)
     cohorts: dict[_TurnCohortKey, list[_AssignmentSeed]] = defaultdict(list)
     for seed in turning_seeds:
-        key = cohort_key[seed.member_id]
-        membership = (
-            ctx.exit_turns.membership_for_edge(seed.edge)
-            if ctx.exit_turns is not None
-            and _edge_key(seed.edge) in ctx.settled_exit_turns
-            else None
-        )
-        if membership is not None and membership.axis is not None:
-            key = (
-                key[0],
-                key[1],
-                membership.axis.pinning_group_id,
-            )
-        cohorts[key].append(seed)
+        cohorts[cohort_key[seed.member_id]].append(seed)
 
     built_axes: list[ExitTurnAxis] = []
     axis_by_member: dict[EmissionMemberId, ExitTurnAxis] = {}
@@ -1729,7 +1493,7 @@ def _plan_turn_axes(
             abs(item - fixed_origins[0]) > COORD_TOLERANCE for item in fixed_origins[1:]
         ):
             return _AxisPlan(
-                (), MappingProxyType({}), minimum_runway, GAP_ALLOCATION_PENDING
+                (), MappingProxyType({}), minimum_runway, "fixed-axis-conflict"
             )
         if fixed_origins:
             origin = fixed_origins[0]
@@ -1795,12 +1559,7 @@ def _plan_turn_axes(
             lane_line = rank_seeds[0].edge.line_id
             claimant_ids = tuple(seed.member_id for seed in rank_seeds)
             fixed_seed = next(
-                (
-                    seed
-                    for seed in rank_seeds
-                    if seed.fixed_axis is not None
-                    and _edge_key(seed.edge) not in ctx.settled_exit_turns
-                ),
+                (seed for seed in rank_seeds if seed.fixed_axis is not None),
                 None,
             )
             coordinate = coordinates[rank]
@@ -1841,14 +1600,7 @@ def _plan_turn_axes(
                         lane_line,
                         run_direction.value,
                         turn_direction.value,
-                        (
-                            None
-                            if all(
-                                _edge_key(seed.edge) in ctx.settled_exit_turns
-                                for seed in rank_seeds
-                            )
-                            else pinning_group_id
-                        ),
+                        pinning_group_id,
                     )
                 ),
                 lane_line,
@@ -2344,41 +2096,6 @@ def _index_unique_member_owners(
     return owners
 
 
-def _adopt_prior_dispositions(
-    ctx: _RoutingCtx,
-    plans: Iterable[ExitTurnPlan],
-    reasons: dict[ExitTurnPlanId, str],
-) -> frozenset[ExitTurnPlanId]:
-    """Redraw the frozen pass's exit-turn dispositions on a settlement re-route.
-
-    The cross-plan fallback verdicts are measured on live coordinates, so a
-    re-route across settled geometry can reach a different verdict than the
-    pass whose plan was frozen -- wider gaps clear an overlap, or a consumed
-    reserved band creates one.  Those verdicts are decisions, and settlement
-    does not own decisions: the frozen reason stands, in both directions.
-
-    Returns the plan ids where the frozen reason actually differed from this
-    pass's own fresh verdict, for the caller to publish as a diagnostic.
-    """
-    prior = ctx.prior_exit_turn_dispositions
-    if prior is None:
-        return frozenset()
-    planned = {
-        plan.id for plan in plans if plan.disposition is ExitTurnDisposition.PLANNED
-    }
-    shared = planned & prior.keys()
-    overridden = frozenset(
-        plan_id for plan_id in shared if reasons.get(plan_id) != prior.get(plan_id)
-    )
-    held = {
-        plan_id: reason for plan_id in shared if (reason := prior[plan_id]) is not None
-    }
-    for plan_id in shared:
-        reasons.pop(plan_id, None)
-    reasons.update(held)
-    return overridden
-
-
 def _cross_plan_fallback_reasons(
     graph: MetroGraph,
     ctx: _RoutingCtx,
@@ -2459,7 +2176,7 @@ def _cross_plan_fallback_reasons(
             for axis in plan.axes
             for channel in compatibility_channels
         ):
-            reasons[plan.id] = GAP_ALLOCATION_PENDING
+            reasons[plan.id] = "planned-axis-overlaps-compatibility-channel"
             continue
         if any(
             first.line_id != second.line_id
@@ -2859,8 +2576,6 @@ def _apply_cross_plan_fallbacks(
 def build_exit_turn_execution(
     graph: MetroGraph,
     ctx: _RoutingCtx,
-    *,
-    adopt_prior_dispositions: bool = True,
 ) -> ExitTurnExecution:
     """Plan every complete exit group before the first handler emits geometry."""
     fan_execution = graph.fan_plan_execution
@@ -2901,25 +2616,6 @@ def build_exit_turn_execution(
         plans,
         assignments_by_plan,
     )
-    overridden_dispositions = (
-        _adopt_prior_dispositions(ctx, plans, cross_plan_reasons)
-        if adopt_prior_dispositions
-        else frozenset()
-    )
-    if overridden_dispositions:
-        adopted_by_id = {plan.id: plan for plan in plans}
-        for plan_id in overridden_dispositions:
-            adopted_plan = adopted_by_id[plan_id]
-            diagnostics.append(
-                RoutePlanDiagnostic(
-                    adopted_plan.member_ids[0] if adopted_plan.member_ids else None,
-                    "exit-turn-disposition-adopted",
-                    f"exit group {adopted_plan.exit_group_id} disposition adopted "
-                    "from the frozen settlement pass, overriding this pass's own "
-                    "fresh cross-plan verdict",
-                    blocking=False,
-                )
-            )
     plans, references, demands = _apply_cross_plan_fallbacks(
         plans,
         references,
@@ -3143,9 +2839,6 @@ def consume_exit_turn_route(
         )
     source_axis = membership.axis.axis
     segment_start, segment_end = route.points[segment_rank : segment_rank + 2]
-    settled = ctx.settled_exit_turns.get(
-        (route.edge.source, route.edge.target, route.line_id)
-    )
     axis_changed = (
         abs(
             get_point_coordinate(segment_start, source_axis)
@@ -3207,12 +2900,8 @@ def consume_exit_turn_route(
         if route.curve_radii is not None and segment_rank - 1 < len(route.curve_radii)
         else ctx.curve_radius
     )
-    offset_in = (
-        planned_corner_offsets[0] if settled is not None or axis_changed else 0.0
-    )
-    base_radius_in = (
-        ctx.curve_radius if settled is not None or axis_changed else radius_in
-    )
+    offset_in = planned_corner_offsets[0] if axis_changed else 0.0
+    base_radius_in = ctx.curve_radius if axis_changed else radius_in
     if not on_record:
         _reseat_concentric_flanking(
             route,
@@ -3237,7 +2926,7 @@ def consume_exit_turn_route(
         < assignment.minimum_runway - COORD_TOLERANCE
         or segment_direction(start, end) is not turn
     )
-    if source_turn_changed and settled is None:
+    if source_turn_changed:
         raise ExitTurnInvariantError(
             _failure(membership.plan, "source turn changed during dispatch")
         )

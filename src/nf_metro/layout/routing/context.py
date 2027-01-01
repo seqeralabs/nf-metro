@@ -73,26 +73,12 @@ from nf_metro.parser.route_topology import (
 
 if TYPE_CHECKING:
     from nf_metro.layout.corridor_order import SeatFault
-    from nf_metro.layout.route_plan import ExitTurnPlanId
     from nf_metro.layout.routing.co_row import CoRowDiagonalGroup
     from nf_metro.layout.routing.convergences import ConvergencePlanExecutionQuery
     from nf_metro.layout.routing.exit_turns import ExitTurnPlanQuery
     from nf_metro.layout.routing.system_emission import RouteSystemEmissionExecution
 
 _EdgeKey = tuple[str, str, str]
-
-
-@dataclass(frozen=True, slots=True)
-class SettledExitTurn:
-    """Source-turn geometry read from the jointly allocated route population."""
-
-    run_direction: Direction
-    turn_direction: Direction
-    launch_coordinate: float
-    minimum_runway: float
-    axis_coordinate: float
-    corner_offsets: tuple[float | None, float | None]
-    validate_corner_radii: bool
 
 
 def partial_flat_continuation_lines(
@@ -255,15 +241,6 @@ class _RoutingCtx:
     diagonal_run: float
     curve_radius: float
     reserved_bands: ReservedCorridors = field(default_factory=ReservedCorridors)
-    prior_exit_turn_dispositions: Mapping[ExitTurnPlanId, str | None] | None = None
-    """Frozen exit-turn dispositions a settlement re-route must redraw.
-
-    Keyed by plan id; the value is the frozen ``legacy_reason`` (``None`` for a
-    planned frame).  A re-route re-derives its geometry checks on translated
-    coordinates, and a verdict that flips there is settlement changing a
-    disposition, which it does not own; ``None`` (the default) means this pass
-    is the one that decides."""
-    settled_exit_turns: Mapping[_EdgeKey, SettledExitTurn] = field(default_factory=dict)
     exit_turns: ExitTurnPlanQuery | None = None
     convergences: ConvergencePlanExecutionQuery | None = None
     route_systems: RouteSystemEmissionExecution | None = None
@@ -431,7 +408,6 @@ def build_active_routing_context(
     *,
     offset_step: float | None = None,
     reserved_bands: ReservedCorridors | None = None,
-    prior_exit_turn_dispositions: Mapping[ExitTurnPlanId, str | None] | None = None,
 ) -> _RoutingCtx:
     """:func:`_build_routing_context` at the bound pass's diagonal run and
     corner radius: the one context routing and the corridor stage both build."""
@@ -442,7 +418,6 @@ def build_active_routing_context(
         station_offsets,
         offset_step=offset_step,
         reserved_bands=reserved_bands,
-        prior_exit_turn_dispositions=prior_exit_turn_dispositions,
     )
 
 
@@ -454,7 +429,6 @@ def _build_routing_context(
     *,
     offset_step: float | None = None,
     reserved_bands: ReservedCorridors | None = None,
-    prior_exit_turn_dispositions: Mapping[ExitTurnPlanId, str | None] | None = None,
 ) -> _RoutingCtx:
     """Pre-compute all shared state for edge routing."""
     bands = ReservedCorridors() if reserved_bands is None else reserved_bands
@@ -544,7 +518,6 @@ def _build_routing_context(
         bypass_gap_idx=bypass_gap_idx,
         station_offsets=station_offsets,
         reserved_bands=bands,
-        prior_exit_turn_dispositions=prior_exit_turn_dispositions,
         diagonal_run=diagonal_run,
         curve_radius=curve_radius,
         junction_fan_info=junction_fan_info,

@@ -4838,8 +4838,8 @@ def _fan_corner_observations(
 ) -> list[_CornerObservation]:
     """Interior orthogonal-turn corners of *points*, minus the exit-turn corner.
 
-    ``_settled_exit_turns`` anchors a route's own exit-turn corner, so it is not
-    a re-derivable member of any concentric fan and is left out here.
+    The exit-turn plan anchors a route's own exit-turn corner, so it is not a
+    re-derivable member of any concentric fan and is left out here.
     """
     corners: list[_CornerObservation] = []
     for rank in range(1, len(points) - 1):

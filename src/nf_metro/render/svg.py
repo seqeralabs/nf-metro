@@ -88,7 +88,6 @@ from nf_metro.layout.route_plan import (
     ExitTurnPlan,
     RouteMemberGeometryPlan,
     RoutePlan,
-    RoutePlanDiagnostic,
     RouteSystem,
     SettlementStage,
     SettlementStageTrace,
@@ -1771,24 +1770,6 @@ def _assert_final_canvas_read_only_guards(
     )
 
 
-def _disposition_overrides(plan: RoutePlan) -> tuple[RoutePlanDiagnostic, ...]:
-    return tuple(
-        item
-        for item in plan.diagnostics
-        if item.code == "exit-turn-disposition-adopted"
-    )
-
-
-def _with_disposition_overrides(
-    plan: RoutePlan, overrides: Iterable[RoutePlanDiagnostic]
-) -> RoutePlan:
-    """*plan* also carrying each of *overrides* it does not already hold, once."""
-    carried = tuple(
-        dict.fromkeys(item for item in overrides if item not in plan.diagnostics)
-    )
-    return replace(plan, diagnostics=plan.diagnostics + carried) if carried else plan
-
-
 class _SettledRenderGeometry(NamedTuple):
     """What :func:`_settle_render_geometry` derives from a laid-out graph."""
 
@@ -2021,13 +2002,6 @@ def _settle_render_geometry(
                 ),
                 frozen_plan,
                 routed_plan,
-            )
-            # adopt_route_reservation_ledger rebuilds the published plan from the
-            # frozen pass, which never saw the re-route's own diagnostics; carry
-            # forward the one class that names a decision the re-route was itself
-            # forced to discard (_adopt_prior_dispositions).
-            route_plan = _with_disposition_overrides(
-                route_plan, _disposition_overrides(routed_plan)
             )
         _attach_published_reservation_attribution(routes, route_plan)
 

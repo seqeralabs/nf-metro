@@ -48,7 +48,6 @@ from nf_metro.layout.routing.common import (
     planner_owns_segment_or_boundary,
     right_normal_axis_sign,
     row_local_gap_bundle_midpoint,
-    section_ids_of_stations,
     segment_direction,
     symmetric_bundle_midpoint,
     turn_unit_vectors,
@@ -71,21 +70,13 @@ from nf_metro.layout.routing.corners import (
     wholesale_corner_translation,
     widest_coincident_radius,
 )
-from nf_metro.layout.routing.families import (
-    LANDING_POINT_SETTLED_LATER_FAMILY_VALUES,
-)
 from nf_metro.layout.routing.orientation import (
     direction_vector,
     lateral_axis,
 )
-from nf_metro.layout.routing.reserved_bands import (
-    ReservedBand,
-    corridor_clearance_band,
-)
 from nf_metro.parser.model import MetroGraph, PortSide
 
 if TYPE_CHECKING:
-    from nf_metro.layout.route_reservations import GapCorridorBand
     from nf_metro.layout.routing.invariants import _CornerObservation
     from nf_metro.layout.routing.member_geometry import MemberGeometryExecution
 
@@ -136,45 +127,6 @@ def _group_channels_by(
         for key, item in keyed_spans(rp):
             groups[key].append(item)
     return groups
-
-
-def _segment_claim_band(
-    ctx: _RoutingCtx, route: RoutedPath, idx: int
-) -> ReservedBand | None:
-    """The reserved band the ledger claims for this route segment, if any."""
-    return ctx.reserved_bands.for_segment(
-        route.edge.source, route.edge.target, route.line_id, idx
-    )
-
-
-def _segment_corridor_band(
-    ctx: _RoutingCtx, route: RoutedPath, idx: int, axis: int, coordinate: float
-) -> ReservedBand | GapCorridorBand | None:
-    """The band segment *idx* of *route*, held at *coordinate*, owes its corridor.
-
-    A claim over the segment is read ahead of live geometry: settlement widened
-    the boundary for that corridor over the corridor's own declared span, and
-    re-deriving the band from the drawn coordinate would discard that
-    allocation.  A segment no claim names is measured from the gap
-    *coordinate* sits in (:func:`corridor_clearance_band`), over the route's
-    endpoint sections; a route between no sections spans no gap.  *axis* is
-    the segment's own coordinate index.
-    """
-    claimed = _segment_claim_band(ctx, route, idx)
-    if claimed is not None:
-        return claimed
-    section_ids = _route_endpoint_section_ids(ctx.graph, route)
-    if not section_ids:
-        return None
-    start, end = route.points[idx : idx + 2]
-    return corridor_clearance_band(
-        ctx.graph,
-        axis=axis,
-        section_ids=section_ids,
-        coordinate=coordinate,
-        run_start=start[1 - axis],
-        run_end=end[1 - axis],
-    )
 
 
 def _locate_slot_channel_with_slot(
@@ -245,95 +197,11 @@ def assert_planned_exit_turn_radii(
     ctx: _RoutingCtx,
     member_geometry: MemberGeometryExecution,
 ) -> None:
-    """Validate terminal settled turns against their standard corner inputs,
-    and every corner drawn on its corridor record against the record's corners
-    and the radii the freeze gave it (:func:`_assert_record_turn_radii`).
-
-    Routes outside settled gap allocation and pre-adoption routes without a
-    published channel rank are covered after member geometry freezes. A
-    non-terminal settled member feeds geometry owned by its convergence plan.
-    Its final corners are covered by the member and convergence validators.
-    """
+    """Validate every corner drawn on its corridor record against the record's
+    corners and the radii the freeze gave it (:func:`_assert_record_turn_radii`)."""
     if ctx.exit_turns is None:
         return
-    from nf_metro.layout.routing.exit_turns import (
-        ExitTurnInvariantError,
-        planned_exit_turn_corner_offsets,
-    )
-
     _assert_record_turn_radii(routes, ctx, member_geometry)
-    for route in routes:
-        edge_key = (route.edge.source, route.edge.target, route.line_id)
-        settled = ctx.settled_exit_turns.get(edge_key)
-        if settled is None:
-            continue
-        channel_rank = route.exit_turn_segment_rank
-        if channel_rank is None:
-            continue
-        if not settled.validate_corner_radii:
-            continue
-        membership = ctx.exit_turns.membership_for_edge(route.edge)
-        if route.curve_radii is None or membership is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has incomplete corner ownership"
-            )
-        planned_offsets = planned_exit_turn_corner_offsets(membership)
-        if planned_offsets is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has no planned corner offsets"
-            )
-        allocated_offsets = route.concentric_corner_offsets_by_segment.get(channel_rank)
-        allocated_bases = route.concentric_corner_bases_by_segment.get(channel_rank)
-        if allocated_offsets is None or allocated_bases is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has no recorded concentric "
-                "inputs"
-            )
-        corner_inputs = tuple(
-            zip(
-                (channel_rank - 1, channel_rank),
-                (
-                    allocated if allocated is not None else planned
-                    for allocated, planned in zip(
-                        allocated_offsets, planned_offsets, strict=True
-                    )
-                ),
-                allocated_bases,
-                strict=True,
-            )
-        )
-        # These families settle the landing-side (channel_rank) corner after gap
-        # allocation, so only the entry-side (channel_rank - 1) corner exists to
-        # hold here. Every other family owns both corners at this point, so a
-        # missing landing corner in one of those is a genuine defect.
-        if route.exit_turn_family_id in LANDING_POINT_SETTLED_LATER_FAMILY_VALUES:
-            corner_inputs = corner_inputs[:1]
-        for radius_index, dx, base_radius in corner_inputs:
-            if (
-                dx is None
-                or base_radius is None
-                or not 0 <= radius_index < len(route.curve_radii)
-                or radius_index + 2 >= len(route.points)
-            ):
-                raise ExitTurnInvariantError(
-                    f"settled exit-turn member {edge_key!r} has incomplete "
-                    f"concentric inputs at radius index {radius_index}"
-                )
-            prev, corner, nxt = route.points[radius_index : radius_index + 3]
-            expected_radius = concentric_corner_radius_at(
-                prev, corner, nxt, dx, base_radius
-            )
-            if (
-                abs(route.curve_radii[radius_index] - expected_radius)
-                > COORD_TOLERANCE_FINE
-            ):
-                raise ExitTurnInvariantError(
-                    f"planned gap channel {route.edge.source}->{route.edge.target} "
-                    f"line {route.line_id} corner radius "
-                    f"{route.curve_radii[radius_index]!r} at index {radius_index} "
-                    "differs from its "
-                    f"allocated bundle radius {expected_radius!r}"
-                )
 
 
 def _record_stated_corners(
@@ -2328,18 +2196,6 @@ def _h_segment_crosses_other_section(
         if _h_segment_penetrates_section(lo_x, hi_x, y, s, margin):
             return True
     return False
-
-
-def _route_endpoint_section_ids(graph: MetroGraph, rp: RoutedPath) -> tuple[str, ...]:
-    """The sections this route runs between, which span its corridor claims."""
-    return section_ids_of_stations(
-        graph,
-        *(
-            station
-            for station_id in (rp.edge.source, rp.edge.target)
-            if (station := graph.stations.get(station_id)) is not None
-        ),
-    )
 
 
 def _reanchor_concentric_corner_fans(
