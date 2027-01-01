@@ -355,7 +355,7 @@ def test_lightweight_dispositions_match_final_execution_in_canonical_order() -> 
 
 def test_a_planned_system_records_the_child_verdict_its_owner_supersedes() -> None:
     observation = _observe(
-        ROOT / "examples" / "topologies" / "convergent_offrow_exit_climb.mmd"
+        ROOT / "examples" / "topologies" / "plan_owned_distinct_lane_separation.mmd"
     )
     recorded = tuple(
         (system, verdict)
@@ -452,9 +452,7 @@ def test_promoted_subcascade_reasons_are_retired() -> None:
 def test_gap_allocation_reasons_are_retired() -> None:
     registered = ROUTE_SYSTEM_COMPATIBILITY_REASONS["exit-turn-plan"]
     retired = {
-        "fixed-axis-conflict",
         "seating-group-owns-the-descent-column",
-        "planned-axis-overlaps-compatibility-channel",
         "trunk-band-owns-the-chained-same-line-trunk",
     }
 

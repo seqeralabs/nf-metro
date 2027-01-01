@@ -3,8 +3,7 @@
 Regression lock for #1980. A section that receives a two-line bundle, exits
 LEFT, and fans that bundle to a perpendicular-entry target plus a side target
 carries an upstream exit-turn member whose landing-side corner is deliberately
-settled after gap allocation. The settled-turn radius validator must honour that
-family contract instead of demanding the not-yet-settled landing corner.
+settled after gap allocation, so no exit-turn check may demand that corner.
 """
 
 from __future__ import annotations

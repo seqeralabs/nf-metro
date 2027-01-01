@@ -1,4 +1,4 @@
-"""A settled turn ladder reserves the runway each of its members declares.
+"""A turn ladder reserves the runway each of its members declares.
 
 A fan's opening turn column is seated by the ladder origin, measured out from
 the members' launch coordinates.  Members already sharing one axis carry no

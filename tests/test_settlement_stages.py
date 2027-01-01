@@ -560,7 +560,6 @@ def test_final_fingerprint_uses_qualified_type_ids_and_rejects_objects() -> None
         "edge-line",
         "reservations",
         "realised-reservations",
-        "dispositions",
         "boundary-requirements",
         "diagnostics",
     ),
@@ -584,7 +583,6 @@ def test_post_final_route_and_ledger_mutations_are_rejected(
             field = {
                 "reservations": "reservations",
                 "realised-reservations": "realised_reservations",
-                "dispositions": "exit_turn_dispositions",
                 "boundary-requirements": "boundary_clearance_requirements",
                 "diagnostics": "diagnostics",
             }[mutation]

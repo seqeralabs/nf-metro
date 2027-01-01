@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import inspect
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import Enum
@@ -13,7 +14,6 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
-from corpus_sweep import corpus_check, corpus_observed_render
 
 import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.exit_turns as exit_turns
@@ -865,6 +865,35 @@ def test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy(
     assert result.legacy_reason == "lane-arms-pinned-to-overlapping-corners"
 
 
+def test_a_turn_axis_on_a_compatibility_channel_declines_its_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The decline carries a registered reason, so the map routes on legacy
+    rather than aborting.  No map draws a channel on a planned turn, so one is
+    claimed on every planned axis."""
+
+    def claim_every_planned_axis(graph, ctx, plans, assignments_by_plan):
+        return tuple(
+            exit_turns._CompatibilityChannelClaim(
+                "foreign", plan.source_axis, axis.coordinate, -math.inf, math.inf
+            )
+            for plan in plans
+            for axis in plan.axes
+        )
+
+    monkeypatch.setattr(
+        exit_turns, "_compatibility_channel_claims", claim_every_planned_axis
+    )
+
+    _graph, _offsets, observation = _observe(
+        TOPOLOGIES / "stacked_multiline_left_exit_drop.mmd"
+    )
+
+    (plan,) = observation.plan.exit_turn_plans
+    assert plan.disposition is ExitTurnDisposition.LEGACY
+    assert plan.legacy_reason == "planned-axis-overlaps-compatibility-channel"
+
+
 def test_multiline_stacked_left_exit_drop_is_planned() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "stacked_multiline_left_exit_drop.mmd"
@@ -987,191 +1016,10 @@ def test_gap_plan_validator_rejects_a_changed_corner_radius(
         _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
 
 
-# A graph with no corridor record: every route is checked as a settled exit turn
-# only, and no member-geometry freeze is consulted.
-_OFF_RECORD_GRAPH = SimpleNamespace(_corridor_plan=None)
-_NO_MEMBER_GEOMETRY = SimpleNamespace()
-
-
 def test_gap_plan_radius_validator_skips_without_exit_turn_planning() -> None:
     normalize.assert_planned_exit_turn_radii(
-        [], SimpleNamespace(exit_turns=None), _NO_MEMBER_GEOMETRY
+        [], SimpleNamespace(exit_turns=None), SimpleNamespace()
     )
-
-
-@pytest.mark.parametrize(
-    ("settled", "channel_rank"),
-    (
-        (None, 1),
-        (SimpleNamespace(validate_corner_radii=True), None),
-        (SimpleNamespace(validate_corner_radii=False), 1),
-    ),
-    ids=("unsettled", "pre-adoption", "non-terminal"),
-)
-def test_gap_plan_radius_validator_skips_members_owned_elsewhere(
-    settled: object | None, channel_rank: int | None
-) -> None:
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    route = SimpleNamespace(
-        edge=edge, line_id=edge.line_id, exit_turn_segment_rank=channel_rank
-    )
-    settled_by_edge = (
-        {} if settled is None else {(edge.source, edge.target, edge.line_id): settled}
-    )
-    ctx = SimpleNamespace(
-        graph=_OFF_RECORD_GRAPH,
-        seats=None,
-        exit_turns=object(),
-        settled_exit_turns=settled_by_edge,
-    )
-
-    normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
-
-
-@pytest.mark.parametrize(
-    "failure",
-    (
-        "radii",
-        "membership",
-        "planned-offsets",
-        "allocated-offsets",
-        "allocated-bases",
-        "offset",
-        "base",
-        "radius-index",
-        "point-index",
-    ),
-)
-def test_gap_plan_radius_validator_rejects_incomplete_ownership(
-    monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    channel_rank = 2 if failure in {"radius-index", "point-index"} else 1
-    route = SimpleNamespace(
-        edge=edge,
-        line_id=edge.line_id,
-        exit_turn_segment_rank=channel_rank,
-        exit_turn_family_id=RouteFamilyId.STANDARD_L_SHAPE.value,
-        curve_radii=(
-            None
-            if failure == "radii"
-            else [CURVE_RADIUS] * (3 if failure == "point-index" else 2)
-        ),
-        points=[(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)],
-        concentric_corner_offsets_by_segment=(
-            {}
-            if failure == "allocated-offsets"
-            else {
-                channel_rank: (
-                    None if failure == "offset" else 0.0,
-                    0.0,
-                )
-            }
-        ),
-        concentric_corner_bases_by_segment=(
-            {}
-            if failure == "allocated-bases"
-            else {
-                channel_rank: (
-                    None if failure == "base" else CURVE_RADIUS,
-                    CURVE_RADIUS,
-                )
-            }
-        ),
-    )
-    membership = None if failure == "membership" else object()
-    ctx = SimpleNamespace(
-        graph=_OFF_RECORD_GRAPH,
-        seats=None,
-        exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: membership),
-        settled_exit_turns={
-            (edge.source, edge.target, edge.line_id): SimpleNamespace(
-                validate_corner_radii=True
-            )
-        },
-    )
-    monkeypatch.setattr(
-        exit_turns,
-        "planned_exit_turn_corner_offsets",
-        lambda _membership: (
-            None
-            if failure == "planned-offsets"
-            else (None if failure == "offset" else 0.0, 0.0)
-        ),
-    )
-
-    with pytest.raises(ExitTurnInvariantError):
-        normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
-
-
-def _settled_turn_validation(
-    *,
-    family_value: str,
-    allocated_offsets: tuple[float | None, float | None],
-    allocated_bases: tuple[float | None, float | None],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    channel_rank = 1
-    points = [(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)]
-    entry_radius = concentric_corner_radius_at(
-        points[channel_rank - 1],
-        points[channel_rank],
-        points[channel_rank + 1],
-        allocated_offsets[0] or 0.0,
-        allocated_bases[0] or CURVE_RADIUS,
-    )
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    route = SimpleNamespace(
-        edge=edge,
-        line_id=edge.line_id,
-        exit_turn_segment_rank=channel_rank,
-        exit_turn_family_id=family_value,
-        curve_radii=[entry_radius, CURVE_RADIUS],
-        points=points,
-        concentric_corner_offsets_by_segment={channel_rank: allocated_offsets},
-        concentric_corner_bases_by_segment={channel_rank: allocated_bases},
-    )
-    ctx = SimpleNamespace(
-        graph=_OFF_RECORD_GRAPH,
-        seats=None,
-        exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: object()),
-        settled_exit_turns={
-            (edge.source, edge.target, edge.line_id): SimpleNamespace(
-                validate_corner_radii=True
-            )
-        },
-    )
-    monkeypatch.setattr(
-        exit_turns,
-        "planned_exit_turn_corner_offsets",
-        lambda _membership: (0.0, 0.0),
-    )
-    normalize.assert_planned_exit_turn_radii([route], ctx, _NO_MEMBER_GEOMETRY)
-
-
-def test_landing_settled_later_family_skips_the_absent_landing_corner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A settled turn whose landing corner is not yet seated validates cleanly."""
-    _settled_turn_validation(
-        family_value=RouteFamilyId.TOP_ENTRY_L_SHAPE.value,
-        allocated_offsets=(0.0, None),
-        allocated_bases=(CURVE_RADIUS, None),
-        monkeypatch=monkeypatch,
-    )
-
-
-def test_landing_settled_later_family_still_holds_the_entry_corner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Skipping the landing corner does not disable the entry-side corner check."""
-    with pytest.raises(ExitTurnInvariantError, match="radius index 0"):
-        _settled_turn_validation(
-            family_value=RouteFamilyId.TOP_ENTRY_L_SHAPE.value,
-            allocated_offsets=(0.0, None),
-            allocated_bases=(None, None),
-            monkeypatch=monkeypatch,
-        )
 
 
 @pytest.mark.parametrize(
@@ -1181,7 +1029,7 @@ def test_landing_settled_later_family_still_holds_the_entry_corner(
         "reconverge_reversed_fold.mmd",
     ),
 )
-def test_gap_allocated_turns_hold_each_destination_to_its_own_ladder(
+def test_turns_hold_each_destination_to_its_own_ladder(
     fixture: str,
 ) -> None:
     """Two entry groups sharing no lane keep the depths their own ports draw."""
@@ -3112,55 +2960,6 @@ def test_existing_exit_bundle_regressions_render_through_the_public_api(
 ) -> None:
     svg = render_string(path.read_text())
     assert "<svg " in svg
-
-
-# _adopt_prior_dispositions forces a settlement re-route's exit-turn
-# disposition to match the frozen pass whenever the fresh cross-plan verdict
-# on settled geometry differs from it -- the correct ownership boundary, but
-# one that makes the re-route's own verdict unobservable for that plan.  This
-# pins how often the corpus actually exercises that override (as opposed to
-# the frozen and fresh verdicts simply agreeing) so a change that makes it
-# common trips an assertion instead of passing unnoticed.  Fixture path ->
-# override count, as ``_disposition_overrides`` reports it; unlisted maps have
-# none.
-EXPECTED_ADOPTED_DISPOSITION_OVERRIDES: dict[str, int] = {}
-
-_DISPOSITION_OVERRIDE_CORPUS = (
-    *sorted((ROOT / "examples").rglob("*.mmd")),
-    *sorted((ROOT / "tests" / "fixtures").rglob("*.mmd")),
-    *sorted((ROOT / "tests" / "fixtures").rglob("*.metro")),
-)
-
-
-def _disposition_overrides(path: Path) -> int | None:
-    """Count of ``exit-turn-disposition-adopted`` diagnostics on *path*'s
-    observed render plan, or ``None`` when it does not render to a route plan."""
-    observed = corpus_observed_render(path)
-    if observed is None:
-        return None
-    plan = observed.route_plan
-    if plan is None:
-        return None
-    return sum(
-        1 for item in plan.diagnostics if item.code == "exit-turn-disposition-adopted"
-    )
-
-
-@corpus_check(_DISPOSITION_OVERRIDE_CORPUS)
-def test_settlement_rarely_overrides_a_fresh_exit_turn_disposition(path: Path) -> None:
-    key = str(path.relative_to(ROOT))
-    expected = EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.get(key)
-    count = _disposition_overrides(path)
-    if count is None:
-        assert expected is None, f"{key} is listed but no longer renders a plan"
-        pytest.skip("no route plan to inspect")
-    assert count == (expected or 0)
-
-
-def test_every_listed_disposition_override_is_a_corpus_map() -> None:
-    corpus = {str(path.relative_to(ROOT)) for path in _DISPOSITION_OVERRIDE_CORPUS}
-    assert set(EXPECTED_ADOPTED_DISPOSITION_OVERRIDES) <= corpus
-    assert all(count > 0 for count in EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.values())
 
 
 def test_a_handover_station_seats_its_two_names_on_adjacent_lanes() -> None:

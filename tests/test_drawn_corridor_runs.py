@@ -232,36 +232,6 @@ def test_endpoint_section_lead_is_not_filed_in_a_neighbouring_gap(
     assert set(filed) == {None}
 
 
-@pytest.mark.parametrize(
-    "relative_path",
-    ("examples/topologies/merge_right_entry.mmd", "examples/riboseq_metro.mmd"),
-)
-def test_an_exit_turn_gap_allocation_is_settled_by_the_next_execution(
-    relative_path: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The member-geometry execution that allocates pending exit-turn gaps is
-    followed by one that plans against the settled allocation."""
-    executions: list[tuple[bool, bool]] = []
-    real_execution = planning.build_member_geometry_execution
-
-    def record(*args, **kwargs):
-        executions.append(
-            (
-                bool(kwargs["pending_exit_turn_plan_ids"]),
-                bool(kwargs["settled_exit_turn_plan_ids"]),
-            )
-        )
-        return real_execution(*args, **kwargs)
-
-    monkeypatch.setattr(planning, "build_member_geometry_execution", record)
-    observe_map(relative_path)
-
-    assert any(
-        allocation[0] and settled[1]
-        for allocation, settled in zip(executions, executions[1:], strict=False)
-    )
-
-
 def test_cross_column_overflow_at_narrow_spacing_renders_without_a_curve_abort() -> (
     None
 ):
