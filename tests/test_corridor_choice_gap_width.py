@@ -36,7 +36,7 @@ from corpus_sweep import corpus_check, per_map_cache
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.convert import convert_dag
 from nf_metro.layout import envelope_settlement
-from nf_metro.layout.constants import SETTLEMENT_QUANTUM
+from nf_metro.layout.constants import COORD_TOLERANCE, SETTLEMENT_QUANTUM
 from nf_metro.layout.corridor_plan import CorridorPath
 from nf_metro.layout.envelope_settlement import (
     COLUMN_AXIS,
@@ -49,11 +49,13 @@ from nf_metro.layout.envelope_settlement import (
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.phases.junctions import reanchor_junctions
 from nf_metro.layout.routing import common as routing_common
+from nf_metro.layout.routing import grid_order
 from nf_metro.layout.routing import inter_section_handlers as handlers
+from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.context import build_active_routing_context
-from nf_metro.layout.routing.grid_order import choosing, deciding
+from nf_metro.layout.routing.grid_order import InBand, InGap, choosing, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, Section
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,6 +204,8 @@ class _Stage:
 
     graph: MetroGraph | None = None
     """The placement the last corridor stage chose from."""
+    final: MetroGraph | None = None
+    """The finished layout, before the render."""
     paths: dict[tuple[str, str, str], CorridorPath] = field(default_factory=dict)
     chosen: bool = False
     translations: list[float] = field(default_factory=list)
@@ -258,6 +262,7 @@ def corridor_stage(source: Source) -> _Stage:
                 input_format=source.input_format,  # type: ignore[arg-type]
                 source_dir=str(source.path.parent),
             )
+            stage.final = copy.deepcopy(graph)
             build_render_plan(graph, resolve_theme(graph))
         except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
             pass
@@ -326,3 +331,109 @@ def test_emission_reads_each_row_gap_as_the_choice_did(source: Source) -> None:
     if not stage.chosen:
         pytest.skip("no corridor stage")
     assert stage.row_gap_refusals == []
+
+
+_OVERLAPPING_ROWS = (
+    "rows overlap in pixels: a channel stated in a gap sits inside the box "
+    "beside it, and grid order hides that crossing"
+)
+_BOX_PAST_ITS_BAND = (
+    "a box reaches past its row band into the next gap, so a channel stated "
+    "in that gap lies inside the box"
+)
+PROVENANCE_EXCEPTIONS: dict[str, str] = {
+    "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": (
+        _BOX_PAST_ITS_BAND
+    ),
+    "examples/topologies/packed_cell_right_exit_left_entry_wrap_y90.mmd": (
+        _BOX_PAST_ITS_BAND
+    ),
+    "tests/fixtures/tb_exit_terminal_on_carrier.mmd": _BOX_PAST_ITS_BAND,
+    **{
+        f"tests/fixtures/run_patterns/fork_top_exit_to_{name}.mmd": _OVERLAPPING_ROWS
+        for name in (
+            "bottom_entry_above_and_left_entry_below_right",
+            "left_entry_below_right_and_right_entry_above_right",
+            "left_entry_above_right_and_right_entry_below_left",
+            "left_entry_above_right_and_right_entry_below_left_bt_to_lr",
+            "right_entry_below_left_and_right_entry_above_left",
+        )
+    },
+}
+"""Maps whose stated provenance their finished pixels contradict, with why.
+The list is strict and may only shrink.  Owner: #2094 7rp-8, which sizes gaps
+at placement."""
+
+
+def _side(lo: float, hi: float, value: float) -> int:
+    if value < lo - COORD_TOLERANCE:
+        return -1
+    return 1 if value > hi + COORD_TOLERANCE else 0
+
+
+def provenance_faults(graph: MetroGraph) -> list[str]:
+    """Each place the corridor choice, run again on *graph*'s finished
+    layout, states a run in a gap or band that its pixels contradict.
+
+    A part stated :class:`InGap` or :class:`InBand` must lie on the side of
+    each box it is tested against that its slot says, wherever the slot puts
+    it wholly before or after the box; and a run that grid order says cannot
+    meet a box must not cross that box's interior in pixels.
+    """
+    faults: list[str] = []
+    real = grid_order.run_meets
+
+    def spans(section: Section, axis: str) -> tuple[float, float]:
+        if axis == "x":
+            return section.bbox_x, section.bbox_x + section.bbox_w
+        return section.bbox_y, section.bbox_y + section.bbox_h
+
+    def meets(graph, section, fixed_axis, run, v, e0, e1):  # noqa: ANN001, ANN202
+        answer = real(graph, section, fixed_axis, run, v, e0, e1)
+        other = "x" if fixed_axis == "y" else "y"
+        caller = next(
+            frame.function
+            for frame in inspect.stack()[1:]
+            if "segment" not in frame.function
+            and frame.function != "_clear_channel_x_in_band"
+        )
+        for part, value, axis in (
+            (run.at, v, fixed_axis),
+            (run.start, e0, other),
+            (run.end, e1, other),
+        ):
+            if not isinstance(part, (InGap, InBand)):
+                continue
+            slot = 2 * part.band - (1 if isinstance(part, InGap) else 0)
+            c0, c1 = grid_order.span(section, axis)
+            stated = -1 if slot < 2 * c0 else (1 if slot > 2 * c1 else 0)
+            if stated and _side(*spans(section, axis), value) != stated:
+                faults.append(
+                    f"{caller}: {part} at {axis}={value:.1f} against {section.id}"
+                )
+        fixed, extent = answer
+        if fixed is False or extent is False:
+            f_lo, f_hi = spans(section, fixed_axis)
+            o_lo, o_hi = spans(section, other)
+            a, b = sorted((e0, e1))
+            if f_lo + 0.5 < v < f_hi - 0.5 and a < o_hi - 0.5 and b > o_lo + 0.5:
+                faults.append(f"{caller}: grid order hides a crossing of {section.id}")
+        return answer
+
+    with pytest.MonkeyPatch.context() as mp:
+        for module in (grid_order, routing_common, routing_normalize):
+            mp.setattr(module, "run_meets", meets)
+        choose(graph)
+    return sorted(set(faults))
+
+
+@corpus_check(SOURCES, path_of=lambda source: source.path)
+def test_stated_provenance_holds_at_the_finished_layout(source: Source) -> None:
+    stage = corridor_stage(source)
+    if stage.final is None:
+        pytest.skip("the layout does not finish")
+    faults = provenance_faults(copy.deepcopy(stage.final))
+    if source.name in PROVENANCE_EXCEPTIONS:
+        assert faults, f"{source.name} holds its provenance: unlist it"
+        return
+    assert faults == []
