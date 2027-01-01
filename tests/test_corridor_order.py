@@ -51,6 +51,7 @@ from nf_metro.layout.corridor_order import (
     travel_right,
 )
 from nf_metro.layout.corridor_rules import VoteKind
+from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.parser.model import PortSide
 from nf_metro.render.svg import build_render_plan
 
@@ -372,7 +373,12 @@ _OWNER_7RP_8 = (
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=_OWNER_7RP_8))
+        pytest.param(
+            name,
+            marks=pytest.mark.xfail(
+                strict=True, raises=CurveInvariantError, reason=_OWNER_7RP_8
+            ),
+        )
         for name in ("packed_cell_cellmate_bypass", "manual_rl_row_nonconsumer_bypass")
     ],
 )
