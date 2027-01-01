@@ -192,18 +192,6 @@ def _planner_owns_channel(channel: _VChannel) -> bool:
     return planner_owns_segment_or_boundary(channel.route, channel.idx)
 
 
-def assert_planned_exit_turn_radii(
-    routes: list[RoutedPath],
-    ctx: _RoutingCtx,
-    member_geometry: MemberGeometryExecution,
-) -> None:
-    """Validate every corner drawn on its corridor record against the record's
-    corners and the radii the freeze gave it (:func:`_assert_record_turn_radii`)."""
-    if ctx.exit_turns is None:
-        return
-    _assert_record_turn_radii(routes, ctx, member_geometry)
-
-
 def _record_stated_corners(
     route: RoutedPath, ctx: _RoutingCtx
 ) -> list[tuple[float, float]]:
@@ -229,7 +217,7 @@ def _record_stated_corners(
     return list(seated.points)
 
 
-def _assert_record_turn_radii(
+def assert_record_turn_radii(
     routes: list[RoutedPath],
     ctx: _RoutingCtx,
     member_geometry: MemberGeometryExecution,
@@ -239,6 +227,8 @@ def _assert_record_turn_radii(
     sizing gave it.  No point or radius is read from a drawn route.  A route's
     ends are not compared: a convergence plan seats a feeder's landing on its
     trunk."""
+    if ctx.exit_turns is None:
+        return
     from nf_metro.layout.routing.centrelines import drawn_on_record
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 

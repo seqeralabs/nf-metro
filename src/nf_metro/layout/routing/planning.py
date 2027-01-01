@@ -187,12 +187,9 @@ def prepare_route_system_planning(
         planned_system_ids=planned_system_ids,
         include_resources=include_convergence_resources,
     )
-    # Member templates consume exit-turn axes even when another planner owns the
-    # complete system. Publishing only system-owned records would hide those
-    # coordinates from the templates that must freeze them.
-    emission_exit_turns = exit_turns.query
+    # ``ctx.exit_turns`` keeps every system's plans: member templates consume
+    # exit-turn axes even when another planner owns the complete system.
     exit_turns = exit_turns.restrict_to_systems(planned_system_ids)
-    ctx.exit_turns = emission_exit_turns
     ctx.convergences = convergences.query.restrict_to_systems(planned_system_ids)
     return RoutePlanningExecution(
         exit_turns,

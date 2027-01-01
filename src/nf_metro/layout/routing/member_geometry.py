@@ -679,7 +679,6 @@ def build_member_geometry_execution(
     allow_clearance_requirements: bool = False,
 ) -> MemberGeometryExecution:
     """Freeze each eligible non-convergence member's sole production template."""
-    clearance_requirements: tuple[BoundaryClearanceRequirement, ...] = ()
     convergence_edges = frozenset(
         edge
         for plan in convergence_plans
@@ -736,11 +735,13 @@ def build_member_geometry_execution(
 
             del ctx.built_routes[system_start:]
 
-        candidate_routes = [candidate.route for candidate in candidates]
         # Each channel pass ranks a gap over its whole population, and the freeze
         # makes that rank permanent, so the immutable convergence strokes travel
         # with the candidates rather than being discovered after the fact.
-        member_population = [*candidate_routes, *context_routes]
+        member_population = [
+            *(candidate.route for candidate in candidates),
+            *context_routes,
+        ]
         clearance_requirements = _short_destination_row_demands(
             member_population,
             graph,

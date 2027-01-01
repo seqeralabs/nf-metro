@@ -115,7 +115,7 @@ Lanes are the lane plan's: the planner reads each source lane from the record at
 Its published nest order (`ExitTurnPlan.nest_order`) is the order the two start legs of one planned plan nest in where they share a trunk slot; every other pair at a trunk anchor's corner nests by its lanes in the lane plan, on a horizontal run, a line whose run carries on level through the node meeting a leaving leg beyond, and a joining leg before, every line whose run ends there.
 
 Every downstream route-mutating pass is ratcheted against a snapshot of the owned segments and transitions.
-`assert_planned_exit_turn_radii` checks every corner of a route drawn on its corridor record against the record's vertices and the radii the member-geometry freeze gave it.
+`assert_record_turn_radii` checks every corner of a route drawn on its corridor record against the record's vertices and the radii the member-geometry freeze gave it.
 Moving, dropping or replacing one raises an invariant error naming its route system and connectors.
 A lane transition must preserve every pairwise source-lane order at its target, and planning fails if it cannot.
 The final runtime check uses the geometry the renderer draws, verifies structural anchors and runway, and confirms that each assignment was consumed once.

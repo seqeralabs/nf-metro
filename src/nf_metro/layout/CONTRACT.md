@@ -1947,7 +1947,7 @@ through the record's draw accessors (`planned_offsets` in
   and every station offset: the planner computes no lane.  Downstream
   passes may change unowned route geometry but cannot move, remove, or replace
   a planner-owned source-turn segment or lane transition.
-  `assert_planned_exit_turn_radii` holds every corner of a route drawn on its
+  `assert_record_turn_radii` holds every corner of a route drawn on its
   corridor record at the record's vertex and at the radius the member-geometry
   freeze gave it; nothing allocates an axis after the record seats it. A planned
   axis derives its opening corner from the source-lane
@@ -2434,12 +2434,15 @@ They are design evidence, not part of this specification.
   no silent pair outside this live contract.
 - **Containment is closed on the drawn geometry, not in the handlers**:
   `ReservedCorridors` answers "what is clear at this boundary", which is the
-  intersection of every claim crossing it. A leg the ledger claims is read
-  through `ReservedCorridors.for_segment` by the claim's
-  `(source, target, line_id, segment_rank)` identity, which is the same band the
-  closing guard scores it against. Consuming the reservation rather than
-  re-deriving one is the whole point of having allocated it: settlement widened
-  that boundary for this corridor over the corridor's own declared span.
+  intersection of every claim crossing it. Handlers read that from its `rows`
+  and `columns`, and a bypass trunk reads its edge's one row band through
+  `claimed_row_band`. Each claim also has its own band, keyed by the claim's
+  `(source, target, line_id, segment_rank)` identity;
+  `seat_bundle_in_claimed_bands` alone reads it, through
+  `ReservedCorridors.for_segment`, to seat a bypass descent's bundle. Consuming
+  the reservation rather than re-deriving one is the whole point of having
+  allocated it: settlement widened that boundary for this corridor over the
+  corridor's own declared span.
   Every realised gap claim is drawn inside the band its own reservation
   realises. `tests/test_reserved_claim_consumption.py` holds the whole corpus to
   that invariant, with no claim accepted within tolerance
