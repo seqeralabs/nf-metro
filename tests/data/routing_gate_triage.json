@@ -1347,11 +1347,11 @@
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L937. The arm belongs to the exit-turn plan (_family_turn_requirement), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "exit_turns.py::if (::#7": {
+  "exit_turns.py::if (::#6": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3122. The arm belongs to the exit-turn plan (consume_exit_turn_route), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "exit_turns.py::if (::#8": {
+  "exit_turns.py::if (::#7": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3528. The arm belongs to the exit-turn plan (validate_exit_turn_plans), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
@@ -1956,7 +1956,7 @@
     "status": "needs-review"
   },
   "normalize.py::if abs(drawn - want) > COORD_TOLERANCE_FINE:::#1": {
-    "note": "Owner A4: No corpus fixture takes ->L407 of this gate in _assert_record_turn_radii. The arm belongs to a post-routing pass (_assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner A4: No corpus fixture takes ->L407 of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if abs(x3 - x2) > COORD_TOLERANCE or abs(y3 - y2) <= COORD_TOLERANCE:::#1": {
@@ -2012,7 +2012,7 @@
     "status": "needs-review"
   },
   "normalize.py::if frozen is None:::#1": {
-    "note": "Owner A4: No corpus fixture takes ->L389 of this gate in _assert_record_turn_radii. The arm belongs to a post-routing pass (_assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner A4: No corpus fixture takes ->L389 of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if grp[0].dips_down != t.dips_down:::#1": {
