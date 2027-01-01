@@ -281,8 +281,6 @@ def order(
 def one_band(graph: MetroGraph, axis: str, a: Station, b: Station) -> bool:
     """Whether one band carries both *a* and *b* along *axis*, so their pixel
     distance is what every gap width leaves it."""
-    if levelled(graph, axis, a, b):
-        return True
     ka, kb = key(graph, axis, a), key(graph, axis, b)
     return ka is None or kb is None or ka == kb
 

@@ -2260,13 +2260,11 @@ def _merge_entry_perpendicular_level(
 def _merge_branch_level(f: _InterFacts) -> CorridorLevel | None:
     """A merge feeder rises to the trunk's channel where the channel stands
     level with or above it, else descends."""
-    merge = f.ctx.merge
-    trunk_by = merge.trunk_by.get(f.edge.target)
-    if trunk_by is None:
+    merge, t = f.ctx.merge, f.edge.target
+    below = placed_order(f.graph, "y", merge.trunk_placed[t], merge.trunk_by[t], f.src)
+    if below is not Order.BEFORE:
         return CorridorLevel.RISE
-    placed = merge.trunk_placed[f.edge.target]
-    below = placed_order(f.graph, "y", placed, trunk_by, f.src)
-    return CorridorLevel.RISE if below is not Order.BEFORE else None
+    return None
 
 
 _LevelChooser = Callable[[_InterFacts, CorridorPath], CorridorLevel | None]
@@ -3269,7 +3267,9 @@ def _bypass_level(
     below = placed_order(
         f.graph, "y", trunk.placed, trunk.base_y, f.src, COORD_TOLERANCE
     )
-    return CorridorLevel.RISE if below is Order.AFTER else None
+    if below is Order.AFTER:
+        return CorridorLevel.RISE
+    return None
 
 
 def _bypass_geometry_at(
@@ -4531,12 +4531,9 @@ def _perp_exit_over_shape(
         return None
     _line_ids, _src_offs, cy_base = _perp_exit_over_corridor(edge, src, ctx)
     graph = ctx.graph
-    source = resolve_section(graph, src)
-    channel: Placed = Off(src)
-    if source is not None:
-        rows = section_row_span(source)
-        up = graph.ports[edge.source].side == PortSide.TOP
-        channel = InGap(rows[0]) if up else InGap(rows[1] + 1)
+    port = graph.ports[edge.source]
+    rows = section_row_span(graph.sections[port.section_id])
+    channel = InGap(rows[0]) if port.side == PortSide.TOP else InGap(rows[1] + 1)
     target = placed_order(graph, "y", channel, cy_base, tgt)
     if target is (Order.BEFORE if tgt_port.side == PortSide.TOP else Order.AFTER):
         return CorridorShape.ENTRY_SIDE_CROSSING
@@ -5610,10 +5607,9 @@ def _perp_entry_frame(
     # Y for the horizontal trunk channel in the inter-row gap.
     src_sec = resolve_section(ctx.graph, src)
     tgt_sec = resolve_section(ctx.graph, tgt)
-    edge_gap: Placed = Off(src)
-    if tgt_sec is not None:
-        rows = section_row_span(tgt_sec)
-        edge_gap = InGap(rows[0]) if is_top else InGap(rows[1] + 1)
+    assert tgt_sec is not None
+    rows = section_row_span(tgt_sec)
+    edge_gap: Placed = InGap(rows[0]) if is_top else InGap(rows[1] + 1)
     if channel_y is not None:
         mid_y, mid_placed = channel_y, edge_gap
     else:
@@ -6889,7 +6885,9 @@ def _band_hop_geometry(f: _InterFacts) -> _BandHopGeometry | None:
     assert f.src_row is not None and f.tgt_row is not None
     band0_top, band0_bottom = gap_above_row(graph, f.src_row + 1)
     band1_top, band1_bottom = gap_above_row(graph, f.tgt_row)
-    if band0_bottom <= band0_top or band1_bottom <= band1_top:
+    if band0_bottom <= band0_top:
+        return None
+    if band1_bottom <= band1_top:
         return None
     if band1_top <= band0_bottom + COORD_TOLERANCE:
         return None  # the hop needs a row between the two bands
