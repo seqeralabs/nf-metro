@@ -3888,6 +3888,13 @@ def _validate_fan_runtime_frame(
                 perpendicular_sides=perpendicular_sides,
                 axis_name=plan.frame.secondary.name,
             )
+            # A seam-free TB section can draw its lanes on the positive X side.
+            section = graph.sections.get(graph.section_for_station(station_id) or "")
+            lane_frame = (
+                _section_lane_frame(graph, section, positive_fan)
+                if section is not None
+                else plan.frame
+            )
             for (endpoint_id, line_id), incident in endpoints.items():
                 if endpoint_id != station_id:
                     continue
@@ -3898,7 +3905,7 @@ def _validate_fan_runtime_frame(
                 )
                 expected = (
                     plan.frame.secondary.get(station)
-                    + plan.frame.secondary_sign * offset
+                    + lane_frame.secondary_sign * offset
                 )
                 if any(
                     abs(point[secondary_axis] - expected) > COORD_TOLERANCE_FINE
