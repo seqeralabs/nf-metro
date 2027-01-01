@@ -223,6 +223,25 @@ test("undo and redo are the host's", async () => {
   await expect.poll(async () => (await messages("redo")).length).toBe(1);
 });
 
+test("a change reaches the host before an undo, or leaving the map", async () => {
+  const order = async (then) => {
+    await open(MAP);
+    await clear();
+    // Sent well within the pause that gathers quick changes into one.
+    await page.frames()[1].evaluate((next) => {
+      editor.replaceRange("%% note\n", { line: 0, ch: 0 });
+      if (next === "undo") undoAny();
+      else window.dispatchEvent(new Event("blur"));
+      setTimeout(() => parent.postMessage({ type: "later" }, "*"), 60);
+    }, then);
+    await expect.poll(async () => (await messages("later")).length).toBe(1);
+    const types = await page.evaluate(() => messages.map((m) => m.type));
+    return types.filter((type) => type !== "drawing");
+  };
+  expect(await order("undo")).toEqual(["change", "undo", "later"]);
+  expect(await order("blur")).toEqual(["change", "later"]);
+});
+
 test("the drawing does not depend on the host's theme", async () => {
   await say({ type: "theme", theme: "dark" });
   const dark = await open(MAP);
@@ -261,4 +280,14 @@ test("a read-only map cannot be changed", async () => {
   await expect(embed().locator("#prop-panel")).toBeHidden();
   await page.waitForTimeout(500);
   expect(await messages("change")).toEqual([]);
+});
+
+test("a renderer that cannot start is reported", async () => {
+  const runtime = path.join(folder, "embed", "runtime.json");
+  const good = fs.readFileSync(runtime);
+  fs.writeFileSync(runtime, JSON.stringify({ pyodide: "none/", wheels: [] }));
+  await page.reload();
+  await expect.poll(async () => (await messages("failed")).length).toBe(1);
+  expect((await messages("failed"))[0].error).toContain("failed to start");
+  fs.writeFileSync(runtime, good);
 });

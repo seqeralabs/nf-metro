@@ -6,7 +6,7 @@ const REPO = "seqeralabs/nf-metro";
 // history, over the messages embed.js handles. Nothing is stored here then.
 const EMBED = document.documentElement.hasAttribute("data-nfm-embed");
 // What the page around an embedded playground is told; embed.js fills it in.
-const host = { edited() {}, drawn() {}, undo() {}, redo() {} };
+const host = { edited() {}, drawn() {}, undo() {}, redo() {}, failed() {} };
 const storage = EMBED
   ? { getItem: () => null, setItem: () => {} }
   : {
@@ -665,6 +665,7 @@ function setBootMsg(msg) {
 }
 
 function showBootFailure(message) {
+  host.failed(message);
   clearTimeout(bootTimeout);
   setBootMsg(message);
   setRenderStatus("Renderer unavailable", "error");

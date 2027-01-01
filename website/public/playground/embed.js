@@ -26,7 +26,9 @@
 //   drawing {source, svg, error, missingLogos}
 //            what that source draws, or why it can't be drawn; a logo with no
 //            image is drawn as a placeholder and named in missingLogos
-//   undo, redo                          the keys were pressed in here
+//   undo, redo                          the keys were pressed in here; sent
+//            after any change made before them
+//   failed  {error}                     the renderer couldn't start
 (() => {
   const PUBLISH_DELAY = 100;
   const send = (message) => parent.postMessage(message, location.origin);
@@ -94,8 +96,13 @@
     });
   };
 
-  host.undo = () => send({ type: "undo" });
-  host.redo = () => send({ type: "redo" });
+  const publishNow = () => publish(publishChange);
+  host.undo = () => publishNow().then(() => send({ type: "undo" }));
+  host.redo = () => publishNow().then(() => send({ type: "redo" }));
+  host.failed = (error) => send({ type: "failed", error });
+
+  // The user is going to the page around the iframe, which may take it away.
+  window.addEventListener("blur", publishNow);
 
   async function load({ source, files, readOnly: locked = false }) {
     const mine = ++generation;
@@ -218,6 +225,7 @@
     editor.operation(() => {
       for (const edit of edits) added = OPS[edit.op]?.(edit) ?? added;
     });
+    publishNow();
     doRender();
     if (added) setSelection({ kind: "station", id: added });
   }

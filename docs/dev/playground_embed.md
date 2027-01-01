@@ -46,7 +46,8 @@ The header of `website/public/playground/embed.js` lists every field.
 | `ready`        | The editor can take messages                                                           |
 | `change`       | The user or an `edit` changed the map. `source` is the whole file, hand edits included |
 | `drawing`      | What a source draws as SVG, or the error. It follows each `load` and each `change`     |
-| `undo`, `redo` | The user pressed the keys in the editor                                                |
+| `undo`, `redo` | The user pressed the keys in the editor. Any change made before comes first            |
+| `failed`       | The renderer could not start, and why                                                  |
 
 Opening a map never sends a `change`.
 When the host undoes a change, it sends the earlier file with `load`.
