@@ -207,6 +207,8 @@
  "examples/topologies/junction_left_exit_loop_round_hop.mmd": "aaf85bf0fb2ba3d0",
  "examples/topologies/left_entry_from_above_far.mmd": "34717038801f660a",
  "examples/topologies/left_entry_up_wrap.mmd": "e9b3703b1183cd16",
+ "examples/topologies/left_entry_wrap_blocked_below_past_stack.mmd": "fba930bf280abd93",
+ "examples/topologies/left_entry_wrap_blocked_gap_above.mmd": "6e618dc7b81823c9",
  "examples/topologies/left_exit_fan_perp_entry_landing.mmd": "7fbe87ef8420883f",
  "examples/topologies/left_exit_sink_below.mmd": "68a245e9c99fd090",
  "examples/topologies/left_exit_wrap_under_own_section.mmd": "fa4d9c2b04b5f4c0",

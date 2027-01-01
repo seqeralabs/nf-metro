@@ -209,6 +209,8 @@ examples/topologies/junction_left_exit_loop_round_below.mmd 1
 examples/topologies/junction_left_exit_loop_round_hop.mmd 1
 examples/topologies/left_entry_from_above_far.mmd 0
 examples/topologies/left_entry_up_wrap.mmd 0
+examples/topologies/left_entry_wrap_blocked_below_past_stack.mmd 0
+examples/topologies/left_entry_wrap_blocked_gap_above.mmd 0
 examples/topologies/left_exit_fan_perp_entry_landing.mmd 0
 examples/topologies/left_exit_sink_below.mmd 0
 examples/topologies/left_exit_wrap_under_own_section.mmd 0

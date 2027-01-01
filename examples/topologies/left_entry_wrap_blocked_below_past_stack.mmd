@@ -23,12 +23,8 @@ graph LR
     subgraph index [Reference Index]
         %%metro direction: TB
         genome[Genome]
-        mask[Mask Repeats]
         build[Build Index]
-        dict[Sequence Dictionary]
-        genome -->|ref| mask
-        mask -->|ref| build
-        build -->|ref| dict
+        genome -->|ref| build
     end
 
     subgraph qc [Quality Control]
