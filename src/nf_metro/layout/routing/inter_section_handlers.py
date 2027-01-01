@@ -159,7 +159,6 @@ from nf_metro.layout.routing.grid_order import (
     one_band,
     order,
     past_far_edge,
-    placed_order,
     reaches,
 )
 from nf_metro.layout.routing.normalize import (
@@ -2257,8 +2256,8 @@ def _merge_branch_level(f: _InterFacts) -> CorridorLevel | None:
     """A merge feeder rises to the trunk's channel where the channel stands
     level with or above it, else descends."""
     merge, t = f.ctx.merge, f.edge.target
-    below = placed_order(f.graph, "y", merge.trunk_placed[t], merge.trunk_by[t], f.src)
-    if below is not Order.BEFORE:
+    placed, trunk_by = merge.trunk_placed[t], merge.trunk_by[t]
+    if reaches(f.graph, "y", placed, trunk_by, f.src, -1.0, 0.0):
         return CorridorLevel.RISE
     return None
 
@@ -3260,10 +3259,9 @@ def _bypass_level(
     ):
         return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
-    below = placed_order(
-        f.graph, "y", trunk.placed, trunk.base_y, f.src, COORD_TOLERANCE
-    )
-    if below is Order.AFTER:
+    if not reaches(
+        f.graph, "y", trunk.placed, trunk.base_y, f.src, 1.0, -COORD_TOLERANCE
+    ):
         return CorridorLevel.RISE
     return None
 
@@ -4530,8 +4528,8 @@ def _perp_exit_over_shape(
     port = graph.ports[edge.source]
     rows = section_row_span(graph.sections[port.section_id])
     channel = InGap(rows[0]) if port.side == PortSide.TOP else InGap(rows[1] + 1)
-    target = placed_order(graph, "y", channel, cy_base, tgt)
-    if target is (Order.BEFORE if tgt_port.side == PortSide.TOP else Order.AFTER):
+    toward_port = -1.0 if tgt_port.side == PortSide.TOP else 1.0
+    if not reaches(graph, "y", channel, cy_base, tgt, toward_port, 0.0):
         return CorridorShape.ENTRY_SIDE_CROSSING
     return CorridorShape.STRAIGHT_IN
 

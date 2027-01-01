@@ -2976,7 +2976,6 @@ def bypass_bottom(
             # and loop back up to the entry port).
             upper_bottom, lower_top = gap_above_row(graph, tgt_row)
             return _claimed(
-                graph,
                 _center_inter_row_channel(
                     upper_bottom,
                     lower_top,
@@ -2994,12 +2993,11 @@ def bypass_bottom(
         if all_in_range:
             last_row = max(section_row_span(s)[1] for s in all_in_range)
             return _claimed(
-                graph,
                 max(s.bbox_y + s.bbox_h for s in all_in_range) + clearance,
                 InGap(last_row + 1),
                 claim,
             )
-        return _claimed(graph, clearance, InGap(0), claim)
+        return _claimed(clearance, InGap(0), claim)
 
     def _in_row(s: Section) -> bool:
         return src_row is None or s.grid_row == src_row
@@ -3023,7 +3021,7 @@ def bypass_bottom(
             if s.bbox_w > 0 and s.grid_col in (lo, hi) and _in_row(s)
         ]
         if not endpoints:
-            return _claimed(graph, clearance, InGap(0), claim)
+            return _claimed(clearance, InGap(0), claim)
         deepest = max(endpoints, key=lambda s: s.bbox_y + s.bbox_h)
         candidate = deepest.bbox_y + deepest.bbox_h + clearance
 
@@ -3048,26 +3046,22 @@ def bypass_bottom(
                         candidate = (row_bottom + header_top) / 2
 
     return _claimed(
-        graph,
         held_in_reserved_gap_band(graph, candidate, reserved),
         Off(deepest),
         claim,
     )
 
 
-def _claimed(
-    graph: MetroGraph, y: float, placed: Placed, claim: ReservedBand | None
-) -> PlacedCoord:
-    """*y* held in the trunk's own *claim*, placed in the gap the claim holds
-    it in when the claim moves it."""
-    held = held_in_reserved_band(y, claim)
+def _claimed(y: float, placed: Placed, claim: ReservedBand | None) -> PlacedCoord:
+    """*y* held in the trunk's own *claim*, placed in the row gap the claim
+    was reserved in when the claim moves it."""
+    if claim is None:
+        return PlacedCoord(y, placed)
+    held = claim.hold(y)
     if held == y:
         return PlacedCoord(y, placed)
-    upper = inter_row_gap_upper_row(graph, held)
-    if upper is None:
-        last = max_grid_row_with_content(graph)
-        return PlacedCoord(held, InGap(0 if last is None else last + 1))
-    return PlacedCoord(held, InGap(upper + 1))
+    assert claim.gap is not None
+    return PlacedCoord(held, InGap(claim.gap))
 
 
 def held_in_reserved_gap_band(
