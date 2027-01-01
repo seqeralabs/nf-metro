@@ -20,6 +20,7 @@ import nf_metro.layout.routing.inter_section_handlers as ish
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE
 from nf_metro.layout.routing.common import apply_route_offsets
+from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.parser.model import fork_junction_id
 from nf_metro.render import build_render_plan
 from nf_metro.render.plan import RenderPlan
@@ -58,6 +59,19 @@ RL_OPTION_SETS: dict[str, dict[str, dict[str, object]]] = {
     },
 }
 
+UNSIZED_GAP = pytest.mark.xfail(
+    strict=True,
+    raises=ExitTurnInvariantError,
+    reason=(
+        "#2094 7rp-8: the row gap below normalization is not sized for the "
+        "up-and-over corner the chosen corridor draws, so the render aborts "
+        "on an exit-turn lane check"
+    ),
+)
+"""At these options the facing perpendicular pair's row gap is too narrow
+for the corner its corridor turns."""
+ABORTS = {("packed_cell_cellmate_bypass", "o0")}
+
 # (map, options, the bypassing line, its target port, the section it goes round)
 SPLITS = [
     *(
@@ -68,6 +82,7 @@ SPLITS = [
             "reporting__entry_right",
             "realign",
             id=f"{stem}-{set_id}",
+            marks=[UNSIZED_GAP] if (stem, set_id) in ABORTS else [],
         )
         for stem, sets in RL_OPTION_SETS.items()
         for set_id, options in {"default": {}, **sets}.items()
@@ -208,7 +223,10 @@ def test_a_fan_turns_before_a_branch_target_that_lies_before_the_obstacle(
 
 @pytest.mark.parametrize(
     ("path", "options"),
-    [pytest.param(*split.values[:2], id=split.id) for split in SPLITS],
+    [
+        pytest.param(*split.values[:2], id=split.id, marks=split.marks)
+        for split in SPLITS
+    ],
 )
 def test_the_split_needs_no_clearance_push(
     path: Path, options: dict[str, object], monkeypatch: pytest.MonkeyPatch

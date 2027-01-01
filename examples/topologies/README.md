@@ -88,7 +88,7 @@ The fixtures below are tagged with the layout class(es) they primarily exercise.
 | `wide_label_fan.mmd`                         | wide station labels / auto label-wrap + column-spread (issue #405)                                                                                                                                                                    |
 | `wrapped_label_trunk.mmd`                    | wrapped label on a lower track pulled off the metro line above (issue #617)                                                                                                                                                           |
 | `route_around_intervening.mmd`               | inter-section line detouring around an intervening section box (issue #484)                                                                                                                                                           |
-| `self_crossing_bridge.mmd`                   | same-colour self-crossing bridge glyph (issue #484)                                                                                                                                                                                   |
+| `self_crossing_bridge.mmd`                   | one colour's feed and its independent connector kept apart by a widened row gap, so no self-crossing bridge is drawn (issue #484)                                                                                                     |
 | `convergence_stacked_sink.mmd`               | convergence return-row stacked-sibling migration (issue #484)                                                                                                                                                                         |
 | `cross_row_gap_wrap.mmd`                     | cross-row feed wrapping via the inter-row gap, no counter-flow (issue #484)                                                                                                                                                           |
 | `stacked_lr_serpentine.mmd`                  | tall rowspan section alongside stacked single-row sections in the same column                                                                                                                                                         |
@@ -397,13 +397,13 @@ python scripts/list_topology_fixtures.py
 
 ### Compact layout / gap heuristics
 
-| Fixture                            | What it tests                                                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `compact_gap_peer_conflict.mmd`    | Compaction gap peer conflict - two peer sections compete for the same gap; tests that compact offsets resolve without overlap             |
-| `compact_hidden_passthrough.mmd`   | Hidden pass-through compact - a hidden station sits in the compact gap; tests that compaction skips hidden-station rows correctly         |
-| `corridor_narrow_gap_fallback.mmd` | Corridor narrow gap fallback - an inter-section corridor is too narrow to route cleanly; tests the fallback routing path                  |
-| `divergent_fanout_split.mmd`       | Divergent fanout split - a fan-out where targets diverge immediately after the junction; tests that no false-positive overlap guard fires |
-| `fan_bypass_nesting.mmd`           | Fan-out combined with a nested bypass - tests that bypass nesting under a fan-out does not violate the crossing invariant                 |
+| Fixture                            | What it tests                                                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `compact_gap_peer_conflict.mmd`    | Compaction gap peer conflict - two peer sections compete for the same gap; tests that compact offsets resolve without overlap                          |
+| `compact_hidden_passthrough.mmd`   | Hidden pass-through compact - a hidden station sits in the compact gap; tests that compaction skips hidden-station rows correctly                      |
+| `corridor_narrow_gap_fallback.mmd` | Corridor narrow gap fallback - the row gap a corridor turns through is widened to hold its clearance band rather than the feed detouring round the map |
+| `divergent_fanout_split.mmd`       | Divergent fanout split - a fan-out where targets diverge immediately after the junction; tests that no false-positive overlap guard fires              |
+| `fan_bypass_nesting.mmd`           | Fan-out combined with a nested bypass - tests that bypass nesting under a fan-out does not violate the crossing invariant                              |
 
 ### Cross-column perpendicular drop / perp entry
 

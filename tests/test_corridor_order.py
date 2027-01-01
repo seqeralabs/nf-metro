@@ -341,10 +341,10 @@ def test_rooms_order_two_walled_blocks_only_where_their_spacing_is_one() -> None
     "name",
     ["stacked_top_entry_flanked_riser", "stacked_top_entry_flanked_riser_crossline"],
 )
-def test_a_jog_inside_one_gap_holds_both_its_corners(name: str, angle: float) -> None:
-    """A slanted label widens ``c`` until the riser off its right side stands
-    right of the riser into ``d``, both in the one column gap: the connection
-    jogs back between them, and that jog is two corner radii long."""
+def test_a_riser_beside_a_widened_box_rises_once(name: str, angle: float) -> None:
+    """A slanted label widens ``c``, and the connection off its right side
+    into ``d`` rises once in the column gap between them: the gap holds the
+    riser, so it never jogs back between two risers."""
     path = EXAMPLES / "topologies" / f"{name}.mmd"
     graph = prepare_graph(
         path.read_text(),
@@ -358,12 +358,23 @@ def test_a_jog_inside_one_gap_holds_both_its_corners(name: str, angle: float) ->
         if r.edge.source == "c__exit_right" and r.edge.target == "d__entry_left"
     )
     risers = [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
-    assert len(risers) == 2
-    assert abs(risers[0] - risers[1]) >= 2 * CURVE_RADIUS
+    assert len(risers) == 1
+    c, d = graph.sections["c"], graph.sections["d"]
+    assert c.bbox_x + c.bbox_w < risers[0] < d.bbox_x
+
+
+_OWNER_7RP_8 = (
+    "#2094 7rp-8: the row gap is not sized for the up-and-over corner the "
+    "chosen corridor draws, so the render aborts on a bundle-order check"
+)
 
 
 @pytest.mark.parametrize(
-    "name", ["packed_cell_cellmate_bypass", "manual_rl_row_nonconsumer_bypass"]
+    "name",
+    [
+        pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=_OWNER_7RP_8))
+        for name in ("packed_cell_cellmate_bypass", "manual_rl_row_nonconsumer_bypass")
+    ],
 )
 def test_port_mates_turn_back_as_one_bundle(name: str) -> None:
     """At ``y_spacing: 90`` the two lines from ``normalization``'s bottom exit

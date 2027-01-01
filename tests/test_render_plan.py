@@ -129,7 +129,7 @@ def test_repeated_plan_emission_is_byte_identical() -> None:
 
 
 def test_bridge_gaps_are_settled_in_plan() -> None:
-    _, plan = _plan("examples/topologies/self_crossing_bridge.mmd")
+    _, plan = _plan("examples/genomic_pipeline.mmd")
 
     assert any(plan.bridge_breaks)
     assert len(plan.bridge_breaks) == len(plan.edge_routes)

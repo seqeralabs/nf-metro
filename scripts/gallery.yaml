@@ -409,8 +409,9 @@ gallery:
     source_dir: examples/topologies
     category: Basic Topologies
     description:
-      One colour whose vertical bus crosses its own independent horizontal connector
-      earns a bridge gap (same-colour crossover, not a fan).
+      One colour's feed from Top down to Bus Sink and its independent connector from
+      Mid Source to Mid Sink never cross. The row gap below Top widens to carry the feed
+      round the left of Mid Source, so no same-colour bridge gap is drawn.
 
   # ── Fan-out and Fan-in ─────────────────────────────────────────────────────
   - id: out_of_section_retag_fan
@@ -2069,10 +2070,10 @@ gallery:
     source_dir: examples/topologies
     category: Inter-section Routing
     description:
-      "A left-entry feed crosses two rows past a wider intervening section whose
-      inter-row gap is too narrow for the corridor's clearance band, so it falls back to the
-      around-below loop clear of that section while the adjacent feeder takes the corridor (issue
-      #722)."
+      "A two-line left-entry feed crosses two rows past a wider intervening section. The
+      gap below the source row widens to hold the corridor's clearance band, so the feed runs
+      through it and down the left of that section, and line A's feed from the intervening
+      section joins it in one upright into the target (issue #722)."
   - id: around_section_below
     source_dir: examples/topologies
     category: Inter-section Routing

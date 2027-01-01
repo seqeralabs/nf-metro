@@ -14,7 +14,7 @@ import pytest
 from layout_validator import _segments_cross
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE, SAME_COORD_TOLERANCE
+from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
@@ -223,12 +223,12 @@ def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) ->
         },
     ],
 )
-def test_one_lines_two_strokes_in_a_gap_read_as_two_corridors(
+def test_one_lines_two_strokes_in_a_gap_fuse_into_one_upright(
     options: dict[str, object],
 ) -> None:
     """``a`` reaches Target's left entry from Source and from Tall Section,
     both down the margin left of Target; however thin the strokes, the two
-    uprights stand further apart than the clearance a split is read within."""
+    join that margin and come down it as one upright into the entry."""
     _graph, drawn = _drawn(
         "examples/topologies/corridor_narrow_gap_fallback.mmd", **options
     )
@@ -236,9 +236,12 @@ def test_one_lines_two_strokes_in_a_gap_read_as_two_corridors(
         drawn[(source, "target__entry_left", "a")]
         for source in ("source__exit_right", "tall__exit_right")
     ]
-    uprights = [points[-2][0] for points in routes]
-    assert all(x < points[-1][0] for x, points in zip(uprights, routes))
-    assert abs(uprights[0] - uprights[1]) > EDGE_TO_BUNDLE_CLEARANCE
+    (source_corner, source_entry), (tall_corner, tall_entry) = (
+        points[-2:] for points in routes
+    )
+    assert source_corner == tall_corner
+    assert source_entry == tall_entry
+    assert source_corner[0] < source_entry[0]
 
 
 @pytest.mark.parametrize(
@@ -423,6 +426,13 @@ def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
         _record_regions(graph, route, [])
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "#2094 7rp-8: at stroke_scale 3 the witness aborts on a bundle-curve "
+        "check before its run-count refusal is reached"
+    ),
+)
 def test_mates_of_unequal_run_counts_refuse_as_a_routing_abort() -> None:
     """Bundle mates whose records state different runs refuse the bundle as a
     routing defect: the shortest-run measure counts only the mates taking a

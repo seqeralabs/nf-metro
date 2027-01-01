@@ -92,8 +92,12 @@ def test_inter_facts_owns_raw_section_queries() -> None:
 
 def _fake_graph(**fields: object) -> SimpleNamespace:
     """A graph stub whose edges carry no lines, so no bundle reads as running
-    straight on its drawn lanes and the rules key on the port centres."""
-    return SimpleNamespace(edges_from=lambda _node: (), **fields)
+    straight on its drawn lanes and the rules key on the port centres.  It
+    has no ports or junctions unless given, so grid order falls back to the
+    stations' pixels."""
+    return SimpleNamespace(
+        edges_from=lambda _node: (), **{"ports": {}, "junctions": {}, **fields}
+    )
 
 
 def _port(side: PortSide, *, is_entry: bool) -> SimpleNamespace:
@@ -123,6 +127,18 @@ def _cell(col: int, row: int) -> dict[str, int]:
     return {"grid_col": col, "grid_row": row, "grid_col_span": 1, "grid_row_span": 1}
 
 
+def _unboxed(direction: str, col: int = 0, row: int = 0) -> SimpleNamespace:
+    """A section with no drawn box in grid cell (*col*, *row*)."""
+    return SimpleNamespace(
+        direction=direction,
+        bbox_x=0.0,
+        bbox_y=0.0,
+        bbox_w=0.0,
+        bbox_h=0.0,
+        **_cell(col, row),
+    )
+
+
 def _stacked_column_ctx(*, mid_row: int, tgt_row: int) -> SimpleNamespace:
     """A TB source column, grid column 0, with one box in row *mid_row* and the
     target's section in row *tgt_row*."""
@@ -132,13 +148,17 @@ def _stacked_column_ctx(*, mid_row: int, tgt_row: int) -> SimpleNamespace:
         graph=_fake_graph(
             stations={},
             sections={
-                "src_sec": SimpleNamespace(direction="TB", bbox_w=0.0, **_cell(0, 0)),
+                "src_sec": _unboxed("TB"),
                 "mid": SimpleNamespace(
-                    id="mid", direction="LR", bbox_w=20.0, **_cell(0, mid_row)
+                    id="mid",
+                    direction="LR",
+                    bbox_x=-10.0,
+                    bbox_y=40.0 * mid_row,
+                    bbox_w=20.0,
+                    bbox_h=20.0,
+                    **_cell(0, mid_row),
                 ),
-                "tgt_sec": SimpleNamespace(
-                    direction="TB", bbox_w=0.0, **_cell(0, tgt_row)
-                ),
+                "tgt_sec": _unboxed("TB", row=tgt_row),
             },
         ),
     )
@@ -177,6 +197,12 @@ def _facts(**overrides: object) -> H._InterFacts:
         merge_ep=None,
     )
     defaults.update(overrides)
+    for end, x, y in (("src", "sx", "sy"), ("tgt", "tx", "ty")):
+        station = defaults[end]
+        if not hasattr(station, "x"):
+            defaults[end] = SimpleNamespace(
+                **{"id": end, **vars(station), "x": defaults[x], "y": defaults[y]}
+            )
     fake_ctx = defaults["ctx"]
     if not hasattr(fake_ctx, "graph"):
         fake_ctx.graph = _fake_graph(sections={})
@@ -207,9 +233,7 @@ _CASES = [
             ctx=_ctx(
                 tb_sections={"src_sec"},
                 station_offsets={"x": 1.0},
-                graph=_fake_graph(
-                    sections={"src_sec": SimpleNamespace(direction="TB", bbox_w=0.0)}
-                ),
+                graph=_fake_graph(sections={"src_sec": _unboxed("TB")}),
             ),
         ),
         "TB bottom exit",
@@ -255,9 +279,7 @@ _CASES = [
             ctx=_ctx(
                 tb_sections={"src_sec"},
                 station_offsets={"x": 1.0},
-                graph=_fake_graph(
-                    sections={"src_sec": SimpleNamespace(direction="BT", bbox_w=0.0)}
-                ),
+                graph=_fake_graph(sections={"src_sec": _unboxed("BT")}),
             ),
         ),
         "TB bottom exit",
