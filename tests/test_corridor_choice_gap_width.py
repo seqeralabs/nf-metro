@@ -1,0 +1,285 @@
+"""No corridor choice moves when only a gap width changes.
+
+The corridor stage chooses every connection's corridor and then widens gaps
+for the record's seats
+(:func:`~nf_metro.layout.envelope_settlement.widen_gaps_for_seats`), and later
+settlement widens more.  A choice that read a gap's width could
+therefore answer differently from the placement it is drawn at.
+
+At the last corridor stage of each committed map, every grid boundary is
+widened by 40 and 200 px, every boundary of an axis by 100 px together, and
+each boundary narrowed to a quarter of its gap.  Each change goes through
+production's own write (``translation_ownership`` and ``apply_translation``,
+then ``reanchor_junctions``), and the paths chosen from the changed copy must
+equal the paths chosen from the original.  A change whose choice raises counts
+as a move.
+
+Narrowing never happens after the choice in production, so a map whose choice
+moves only under narrowing is listed in :data:`NARROWING_MOVES`.  The list is
+strict and may only shrink: an entry that stops moving fails until it is
+removed.
+"""
+
+from __future__ import annotations
+
+import copy
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from corpus_sweep import corpus_check
+
+from nf_metro.api import prepare_graph
+from nf_metro.convert import convert_dag
+from nf_metro.layout import envelope_settlement
+from nf_metro.layout.constants import SETTLEMENT_QUANTUM
+from nf_metro.layout.corridor_plan import CorridorPath
+from nf_metro.layout.envelope_settlement import (
+    COLUMN_AXIS,
+    ROW_AXIS,
+    SettlementAxisGeometry,
+    apply_translation,
+    quantised_allocation,
+    translation_ownership,
+)
+from nf_metro.layout.pass_metrics import graph_radius_context
+from nf_metro.layout.phases.junctions import reanchor_junctions
+from nf_metro.layout.routing import inter_section_handlers as handlers
+from nf_metro.layout.routing.context import build_active_routing_context
+from nf_metro.layout.routing.offsets import compute_station_offsets
+from nf_metro.parser.model import MetroGraph
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures"
+
+WIDENINGS = (40.0, 200.0)
+AXIS_WIDENING = 100.0
+NARROWED_TO = 0.25
+
+NARROWING_MOVES: dict[str, frozenset[str]] = {
+    "examples/genomeassembly_staggered.mmd": frozenset(
+        {"y3-0.75", "y7-0.75", "y8-0.75"}
+    ),
+    "examples/showcase/seqinspector.mmd": frozenset({"y1-0.75"}),
+}
+"""Per map, the narrowings its choice moves under.  A coordinate carried by a
+section spanning several rows is ordered against a later row by pixel band
+edges, so a later row narrowed past it reorders them.  Owner: #2094 7rp-8."""
+
+
+@dataclass(frozen=True)
+class Source:
+    """A map as the gallery and docs lay it out: a committed file, converted
+    from *input_format* with *lines* when it is a workflow export."""
+
+    path: Path
+    input_format: str | None = None
+    lines: str | None = None
+
+    @property
+    def name(self) -> str:
+        rel = self.path.relative_to(ROOT).as_posix()
+        return rel if self.lines is None else f"{rel} (lines {self.lines})"
+
+    def text(self) -> str:
+        text = self.path.read_text()
+        if self.lines is None:
+            return text
+        assert self.input_format is not None
+        return convert_dag(text, self.input_format, lines=self.lines)  # type: ignore[arg-type]
+
+
+def _committed() -> list[Source]:
+    maps = sorted(
+        {
+            *(ROOT / "examples").rglob("*.mmd"),
+            *FIXTURES.rglob("*.mmd"),
+        }
+    )
+    out = []
+    for path in maps:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith("tests/fixtures/invalid/") or path.name.startswith("seed_"):
+            continue
+        fmt = "nextflow" if rel.startswith("tests/fixtures/nextflow/") else None
+        out.append(Source(path, fmt))
+    snakemake = FIXTURES / "snakemake"
+    for dot in sorted(snakemake.glob("*.rulegraph.dot")):
+        out.append(Source(dot, "snakemake"))
+    out.append(
+        Source(snakemake / "variant_calling.rulegraph.dot", "snakemake", "sections")
+    )
+    out.append(Source(FIXTURES / "nextflow" / "flat_pipeline.mmd", "nextflow", "graph"))
+    return out
+
+
+SOURCES = _committed()
+
+
+def choose(graph: MetroGraph) -> dict[tuple[str, str, str], CorridorPath]:
+    """The corridor paths the corridor stage chooses from *graph*'s placement."""
+    with graph_radius_context(graph):
+        ctx = build_active_routing_context(graph, compute_station_offsets(graph))
+        return dict(handlers.corridor_paths(ctx))
+
+
+def _edge(section: object, axis: str, far: bool) -> float:
+    lo = section.bbox_x if axis == "x" else section.bbox_y  # type: ignore[attr-defined]
+    size = section.bbox_w if axis == "x" else section.bbox_h  # type: ignore[attr-defined]
+    return lo + size if far else lo
+
+
+def boundary_gap(
+    graph: MetroGraph, axis: SettlementAxisGeometry, boundary: int
+) -> float | None:
+    """The least distance from a box that stays to a box *boundary* moves.
+
+    A box that starts before the boundary but reaches past the moved band's
+    near edge spans the gap rather than bounding it.
+    """
+    name = "x" if axis is COLUMN_AXIS else "y"
+    own = translation_ownership(graph, axis, boundary)
+    boxed = {k for k, s in graph.sections.items() if s.bbox_w > 0 and s.bbox_h > 0}
+    moved = set(own.moved_section_ids) & boxed
+    if not moved:
+        return None
+    far = min(_edge(graph.sections[k], name, False) for k in moved)
+    spanning = set(own.spanning_section_ids) | {
+        k for k in boxed - moved if _edge(graph.sections[k], name, True) > far
+    }
+    bounding = boxed - moved - spanning
+    if not bounding:
+        return None
+    return far - max(_edge(graph.sections[k], name, True) for k in bounding)
+
+
+Step = tuple[SettlementAxisGeometry, int, float]
+
+
+def gap_changes(graph: MetroGraph) -> list[tuple[str, list[Step]]]:
+    """Every gap change the ratchet applies, each with its label."""
+    out: list[tuple[str, list[Step]]] = []
+    for axis, name in ((COLUMN_AXIS, "x"), (ROW_AXIS, "y")):
+        last = max(map(axis.start_index, graph.sections.values()), default=0)
+        for b in range(1, last + 1):
+            if not translation_ownership(graph, axis, b).moved_section_ids:
+                continue
+            for amount in WIDENINGS:
+                out.append((f"{name}{b}+{int(amount)}", [(axis, b, amount)]))
+            gap = boundary_gap(graph, axis, b)
+            if gap is not None and gap > 2:
+                cut = 1 - NARROWED_TO
+                out.append((f"{name}{b}-{cut}", [(axis, b, -cut * gap)]))
+        if last >= 1:
+            out.append(
+                (
+                    f"{name}*+{int(AXIS_WIDENING)}",
+                    [(axis, b, AXIS_WIDENING) for b in range(1, last + 1)],
+                )
+            )
+    return out
+
+
+def apply_gap_change(graph: MetroGraph, steps: list[Step]) -> None:
+    for axis, boundary, amount in steps:
+        apply_translation(
+            graph, axis, translation_ownership(graph, axis, boundary), amount
+        )
+    reanchor_junctions(graph)
+
+
+@dataclass
+class _Stage:
+    graph: MetroGraph | None = None
+    paths: dict[tuple[str, str, str], CorridorPath] = field(default_factory=dict)
+    chosen: bool = False
+    translations: list[float] = field(default_factory=list)
+
+
+@contextmanager
+def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
+    decide = handlers.decide_corridor_paths
+    translate = envelope_settlement.apply_translation
+
+    def decided(graph: MetroGraph) -> None:
+        stage.graph = copy.deepcopy(graph)
+        decide(graph)
+        assert graph._corridor_plan is not None
+        stage.paths = dict(graph._corridor_plan.paths)
+        stage.chosen = True
+
+    def translated(graph: MetroGraph, axis, ownership, amount: float) -> None:  # noqa: ANN001
+        if stage.chosen:
+            stage.translations.append(amount)
+        translate(graph, axis, ownership, amount)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(handlers, "decide_corridor_paths", decided)
+        mp.setattr(envelope_settlement, "apply_translation", translated)
+        yield
+
+
+def _moves(graph: MetroGraph) -> dict[str, str]:
+    base = choose(copy.deepcopy(graph))
+    moves: dict[str, str] = {}
+    for label, steps in gap_changes(graph):
+        changed = copy.deepcopy(graph)
+        try:
+            apply_gap_change(changed, steps)
+            got = choose(changed)
+        except Exception as err:  # noqa: BLE001 - a raising choice is a move
+            moves[label] = f"raises {type(err).__name__}: {str(err)[:120]}"
+            continue
+        differ = sorted(
+            "|".join(key)
+            for key in base.keys() | got.keys()
+            if base.get(key) != got.get(key)
+        )
+        if differ:
+            moves[label] = ", ".join(differ[:3]) + (" ..." if len(differ) > 3 else "")
+    return moves
+
+
+@corpus_check(SOURCES, path_of=lambda source: source.path)
+def test_corridor_choice_reads_no_gap_width(source: Source) -> None:
+    stage = _Stage()
+    with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
+        warnings.simplefilter("ignore")
+        try:
+            prepare_graph(
+                source.text(),
+                input_format=source.input_format,  # type: ignore[arg-type]
+                source_dir=str(source.path.parent),
+            )
+        except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
+            pass
+    if stage.graph is None:
+        pytest.skip("no corridor stage")
+    assert choose(copy.deepcopy(stage.graph)) == stage.paths, (
+        "choosing again from the stage's placement differs from the stage"
+    )
+    assert [a for a in stage.translations if not a > 0] == []
+    moves = _moves(stage.graph)
+    expected = NARROWING_MOVES.get(source.name, frozenset())
+    unexpected = {k: v for k, v in moves.items() if k not in expected}
+    assert unexpected == {}, f"{source.name}: the choice moves with a gap width"
+    assert expected <= moves.keys(), (
+        f"{source.name}: listed narrowings no longer move, remove them from "
+        f"NARROWING_MOVES: {sorted(expected - moves.keys())}"
+    )
+
+
+@pytest.mark.parametrize("deficit", [-5.0, -1e-9, 0.0])
+def test_a_deficit_met_allocates_nothing(deficit: float) -> None:
+    assert quantised_allocation(deficit) == 0.0
+
+
+@pytest.mark.parametrize("deficit", [1e-9, 0.5, 1.0, 2.5, 40.0])
+def test_a_deficit_short_allocates_a_positive_widening(deficit: float) -> None:
+    """Every translation after the corridor choice is an allocation of a
+    positive deficit, so it widens: a gap never narrows past the choice."""
+    amount = quantised_allocation(deficit)
+    assert amount >= max(deficit, 2 * SETTLEMENT_QUANTUM)
