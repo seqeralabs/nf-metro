@@ -42,6 +42,7 @@ from nf_metro.layout.routing.common import (
     Direction,
     RoutedPath,
     _h_segment_penetrates_section,
+    bypass_bottom_placed,
     bypass_bottom_y,
     compute_bundle_info,
     fan_corridor_band,
@@ -54,6 +55,7 @@ from nf_metro.layout.routing.common import (
     row_top_edge,
     vertical_flow_sections,
 )
+from nf_metro.layout.routing.grid_order import Order, Placed, order
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
@@ -172,6 +174,9 @@ class _MergeRouting:
     drop level matches the channel the trunk actually runs.
     """
 
+    trunk_placed: dict[str, Placed]
+    """merge_id -> where :func:`bypass_bottom_y` placed ``trunk_by``."""
+
     entry_port_for: dict[str, str]
     """merge_id -> entry port station ID (pre-resolved)."""
 
@@ -264,6 +269,7 @@ class _RoutingCtx:
             junctions=set(),
             trunk_source={},
             trunk_by={},
+            trunk_placed={},
             entry_port_for={},
             branch_edges=set(),
             skip_edges=set(),
@@ -293,6 +299,7 @@ def _classify_merge_edges(
 
     trunk_source: dict[str, str] = {}
     trunk_by: dict[str, float] = {}
+    trunk_placed: dict[str, Placed] = {}
 
     for mjid in entry_port_for:
         mst = graph.stations.get(mjid)
@@ -313,6 +320,7 @@ def _classify_merge_edges(
         farthest_source: str | None = None
         farthest_span = 0
         trunk_pred_by = 0.0
+        trunk_pred_placed: Placed | None = None
         for edge in graph.edges_to(mjid):
             pred = graph.station_for_edge_source(edge)
             pred_col, pred_row = _resolve_section_colrow(graph, pred)
@@ -344,9 +352,14 @@ def _classify_merge_edges(
                     farthest_span = span
                     farthest_source = edge.source
                     trunk_pred_by = by
+                    trunk_pred_placed = bypass_bottom_placed(
+                        graph, pred_col, tgt_col, pred_row, cross_row, tgt_row
+                    )
         if farthest_source and trunk_pred_by > 0:
+            assert trunk_pred_placed is not None
             trunk_source[mjid] = farthest_source
             trunk_by[mjid] = trunk_pred_by
+            trunk_placed[mjid] = trunk_pred_placed
 
     # Classify edges into branch (truncated descent onto the trunk's channel),
     # skip (not routed at all) and index_exclude (routed but off the bundle)
@@ -395,6 +408,7 @@ def _classify_merge_edges(
         junctions=junctions,
         trunk_source=trunk_source,
         trunk_by=trunk_by,
+        trunk_placed=trunk_placed,
         entry_port_for=entry_port_for,
         branch_edges=branch_edges,
         skip_edges=skip_edges,
@@ -1383,7 +1397,7 @@ def _compute_junction_fan_info(
                     and _has_intervening_sections(graph, src_col, tgt_col, tgt_row)
                 )
             )
-            dx_edge = tgt.x - jst.x
+            towards = order(graph, "x", jst, tgt)
             is_wrap = (
                 tgt_port is not None
                 and tgt_port.is_entry
@@ -1392,8 +1406,8 @@ def _compute_junction_fan_info(
                 and tgt_row is not None
                 and src_row != tgt_row
                 and (
-                    (tgt_port.side == PortSide.RIGHT and dx_edge > 0)
-                    or (tgt_port.side == PortSide.LEFT and dx_edge < 0)
+                    (tgt_port.side == PortSide.RIGHT and towards is Order.AFTER)
+                    or (tgt_port.side == PortSide.LEFT and towards is Order.BEFORE)
                 )
             )
             # A TOP/BOTTOM entry reached from a different row travels the same

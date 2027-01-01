@@ -49,6 +49,7 @@ from nf_metro.layout.corridor_membership import (
     edge_runs,
     flat_legs,
     grid_of,
+    header_box_id,
     header_of,
     invert_legs,
     port_run,
@@ -674,6 +675,9 @@ class OrderInputs:
     starts: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     """Each section's first grid column and first grid row: a widening at a
     grid boundary carries the sections that start past it."""
+    bands: Mapping[str, tuple[int, int, int, int]] = field(default_factory=dict)
+    """Each section's grid cell as ``(first column, first row, last column,
+    last row)``: a box edge lies in its band, whatever the gap beside it."""
 
 
 def order_inputs(
@@ -739,6 +743,12 @@ def order_inputs(
         ),
         MappingProxyType(
             {sid: (cell.cols[0], cell.rows[0]) for sid, cell in grid.cells.items()}
+        ),
+        MappingProxyType(
+            {
+                sid: (cell.cols[0], cell.rows[0], cell.cols[1], cell.rows[1])
+                for sid, cell in grid.cells.items()
+            }
         ),
     )
 
@@ -1947,6 +1957,7 @@ def decide_orders(
     on_crossed_straight: OnCrossedStraight = lambda a, ea, b, eb: False,
     split: Split = lambda legs: [legs],
     rigid: Callable[[Mapping[Item, Sequence[Entry]]], Rigid] = lambda lanes: Rigid(),
+    bands: Mapping[str, tuple[int, int, int, int]] = MappingProxyType({}),
 ) -> CorridorOrders:
     """The corridor orders of *entries* under the rule.
 
@@ -2001,11 +2012,22 @@ def decide_orders(
             _cap, (strip_interval(strip, boxes) for strip in strips_of[(e.edge, e.run)])
         )
 
-    beside = {
-        (item[x], item[y])
-        for x, y in cos
-        if _overlaps(stretch(entries[x]), stretch(entries[y]))
-    }
+    def grid_stretch(e: Entry) -> GridInterval | None:
+        found = [
+            grid_strip_interval(strip, boxes, bands)
+            for strip in strips_of[(e.edge, e.run)]
+        ]
+        if any(f is None for f in found):
+            return None
+        return reduce(_grid_cap, found)  # type: ignore[arg-type]
+
+    def is_beside(x: int, y: int) -> bool:
+        a, b = grid_stretch(entries[x]), grid_stretch(entries[y])
+        if a is None or b is None:
+            return _overlaps(stretch(entries[x]), stretch(entries[y]))
+        return _grid_overlaps(a, b)
+
+    beside = {(item[x], item[y]) for x, y in cos if is_beside(x, y)}
 
     def cycle(left: AbstractSet[Item]) -> None:
         lines = tuple(sorted({it[1] for it in left}))
@@ -2132,6 +2154,7 @@ def orders_of(inputs: OrderInputs) -> CorridorOrders:
         on_crossed_straight_of(inputs.node_orders, straights(inputs)),
         seating.split,
         seating.rigid,
+        inputs.bands,
     )
 
 
@@ -2142,6 +2165,59 @@ def orders_of(inputs: OrderInputs) -> CorridorOrders:
 
 def _meets(a: Interval, b: Interval) -> bool:
     return max(a[0], b[0]) <= min(a[1], b[1]) + SAME_COORD_TOLERANCE
+
+
+GridEdge = tuple[float, float]
+"""A box edge in grid order: its band, then its placed coordinate."""
+GridInterval = tuple[GridEdge, GridEdge]
+
+
+def grid_strip_interval(
+    strip: Strip,
+    boxes: Mapping[str, Box],
+    bands: Mapping[str, tuple[int, int, int, int]],
+) -> GridInterval | None:
+    """:func:`strip_interval` in grid order: each boundary box's edge is read
+    in its band first, so a box reaching past its band's gap still bounds
+    the strip from its own band.  ``None`` when a boundary box has no grid
+    cell."""
+    axis, low, high = strip
+    near, far = (0, 2) if axis == "x" else (1, 3)
+
+    def band(sid: str, end: int) -> float:
+        cell = bands.get(sid.removesuffix(header_box_id("")))
+        return math.nan if cell is None else cell[end]
+
+    lows = [(band(s, far), boxes[s][far]) for s in low if s in boxes]
+    highs = [(band(s, near), boxes[s][near]) for s in high if s in boxes]
+    if any(math.isnan(b) for b, _ in lows + highs):
+        return None
+    return (
+        max(lows, default=(-math.inf, -math.inf)),
+        min(highs, default=(math.inf, math.inf)),
+    )
+
+
+def _grid_cap(a: GridInterval, b: GridInterval) -> GridInterval:
+    return max(a[0], b[0]), min(a[1], b[1])
+
+
+def _grid_overlaps(a: GridInterval, b: GridInterval) -> bool:
+    """:func:`_overlaps` in grid order: two stretches whose shared part runs
+    from one band into another share a length; within one band, pixels
+    decide."""
+    lo, hi = _grid_cap(a, b)
+    if lo[0] != hi[0]:
+        return hi > lo
+    if hi[1] - lo[1] > SAME_COORD_TOLERANCE:
+        return True
+
+    def holds(s: GridInterval) -> bool:
+        return (s[0][0] < lo[0] or s[0][1] + SAME_COORD_TOLERANCE < lo[1]) and (
+            hi[0] < s[1][0] or hi[1] < s[1][1] - SAME_COORD_TOLERANCE
+        )
+
+    return hi[1] >= lo[1] - SAME_COORD_TOLERANCE and any(holds(s) for s in (a, b))
 
 
 def _overlaps(a: Interval, b: Interval) -> bool:

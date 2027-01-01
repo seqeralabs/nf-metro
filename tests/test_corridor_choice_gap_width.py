@@ -49,6 +49,7 @@ from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.phases.junctions import reanchor_junctions
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing.context import build_active_routing_context
+from nf_metro.layout.routing.grid_order import deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph
 
@@ -122,7 +123,8 @@ SOURCES = _committed()
 def choose(graph: MetroGraph) -> dict[tuple[str, str, str], CorridorPath]:
     """The corridor paths the corridor stage chooses from *graph*'s placement."""
     with graph_radius_context(graph):
-        ctx = build_active_routing_context(graph, compute_station_offsets(graph))
+        with deciding(graph):
+            ctx = build_active_routing_context(graph, compute_station_offsets(graph))
         return dict(handlers.corridor_paths(ctx))
 
 

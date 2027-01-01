@@ -42,6 +42,15 @@ from nf_metro.layout.pass_metrics import (
 from nf_metro.layout.route_topology import (
     convergence_junction_ids,
 )
+from nf_metro.layout.routing.grid_order import (
+    InGap,
+    Off,
+    Placed,
+    Run,
+    choosing,
+    require,
+    run_meets,
+)
 from nf_metro.layout.routing.reserved_bands import (
     ReservedBand,
     ReservedBands,
@@ -3035,6 +3044,42 @@ def bypass_bottom_y(
     )
 
 
+def bypass_bottom_placed(
+    graph: MetroGraph,
+    src_col: int,
+    tgt_col: int,
+    src_row: int | None = None,
+    cross_row: bool = False,
+    tgt_row: int | None = None,
+) -> Placed:
+    """Where :func:`bypass_bottom_y` places its trunk: the gap above a
+    bottom-row target, the gap below every row of the column range, or below
+    the deepest box of the source row it passes (that row's band or the gap
+    below it, read within the row)."""
+    lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
+    if cross_row:
+        max_content_row = max_grid_row_with_content(graph)
+        if tgt_row is not None and tgt_row == max_content_row and tgt_row > 0:
+            return InGap(tgt_row)
+        rows = [
+            s.grid_row + s.grid_row_span - 1
+            for s in graph.sections.values()
+            if s.bbox_w > 0 and lo <= s.grid_col <= hi
+        ]
+        return InGap(max(rows, default=0) + 1)
+    in_row = [
+        s
+        for s in graph.sections.values()
+        if s.bbox_w > 0 and (src_row is None or s.grid_row == src_row)
+    ]
+    passed = [s for s in in_row if lo < s.grid_col < hi] or [
+        s for s in in_row if s.grid_col in (lo, hi)
+    ]
+    if not passed:
+        return InGap(0)
+    return Off(max(passed, key=lambda s: s.bbox_y + s.bbox_h))
+
+
 def held_in_reserved_gap_band(
     graph: MetroGraph, y: float, reserved: ReservedBands | None
 ) -> float:
@@ -3072,7 +3117,7 @@ def merge_trunk_force_cross_row(
     Both the routing context (branch drop level) and the trunk route consult
     this, so branches land at the Y the trunk actually runs.
     """
-    if src_row is None or tgt_row != src_row:
+    if src_row is None or tgt_row != src_row or choosing():
         return False
     shallow = bypass_bottom_y(
         graph,
@@ -3141,24 +3186,35 @@ def _v_segment_crosses_other_section(
     margin: float = 0.0,
     *,
     include_margin_boundary: bool = True,
+    run: Run | None = None,
 ) -> bool:
     """Whether a vertical segment at *x* crosses a non-exempt section.
 
     The segment and each section use open Y interiors. The X test includes the
     expanded box boundary by default; callers policing a prospective move can
     request an open expanded boundary without changing the segment endpoints.
+    With *run* (where ``x``, ``y1`` and ``y2`` were placed from), grid order
+    decides each axis it can (:func:`~nf_metro.layout.routing.grid_order.run_meets`).
     """
+    run = require(graph, run, "_v_segment_crosses_other_section")
     lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
     for section in graph.sections.values():
         if section.bbox_w <= 0 or section.id in exclude_section_ids:
             continue
+        fixed, extent = (
+            (None, None)
+            if run is None
+            else run_meets(graph, section, "x", run, x, y1, y2)
+        )
+        if fixed is False or extent is False:
+            continue
         bottom = section.bbox_y + section.bbox_h
-        if hi_y <= section.bbox_y or lo_y >= bottom:
+        if extent is None and (hi_y <= section.bbox_y or lo_y >= bottom):
             continue
         left = section.bbox_x - margin
         right = section.bbox_x + section.bbox_w + margin
         inside_x = left <= x <= right if include_margin_boundary else left < x < right
-        if inside_x:
+        if fixed or inside_x:
             return True
     return False
 
@@ -3362,6 +3418,8 @@ def _inter_row_band_fits(upper_bottom: float, lower_top: float) -> bool:
     route prefers a different channel (the around-below loop / canvas-bottom
     dive) over this band.
     """
+    if choosing():
+        return True
     return (
         upper_bottom + inter_row_edge_clearance()
         <= lower_top - inter_row_header_clearance()
