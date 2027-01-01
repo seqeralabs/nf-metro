@@ -713,6 +713,16 @@ def _station_marker_boxes(
     }
 
 
+def _label_marker_bbox(
+    placement: LabelPlacement,
+    box: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Include descenders below the last baseline when checking markers."""
+    if placement.above and not placement.angle and not placement.dominant_baseline:
+        return (*box[:3], _label_ink_y_band(placement)[1])
+    return box
+
+
 def _label_clear_of_everything(
     placement: LabelPlacement,
     others: list[LabelPlacement],
@@ -727,7 +737,7 @@ def _label_clear_of_everything(
     """
     if _has_collision(placement, others):
         return False
-    box = _label_bbox(placement)
+    box = _label_marker_bbox(placement, _label_bbox(placement))
     for sid, mbox in markers.items():
         if sid == placement.station_id:
             continue
@@ -785,6 +795,7 @@ def find_label_overlaps(
 
     markers = _station_marker_boxes(graph, station_offsets)
     for p, lb in boxes:
+        lb = _label_marker_bbox(p, lb)
         for sid, mb in markers.items():
             if sid == p.station_id:
                 continue

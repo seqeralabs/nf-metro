@@ -22,11 +22,13 @@ from nf_metro.layout.labels import (
     _find_clear_reflow_candidate,
     _intrusion,
     _label_bbox,
+    _label_clear_of_everything,
     _make_obstacle_placements,
     _places_label_beside_pill,
     _station_marker_boxes,
     _trial_cost,
     _wrap_text_to_chars,
+    find_label_overlaps,
     find_wrapped_label_trunk_strikes,
     label_glyph_ink_bbox,
     place_labels,
@@ -61,6 +63,20 @@ def _make_graph(stations, edges, ports):
     for p in ports:
         g.ports[p.id] = p
     return g
+
+
+@pytest.mark.parametrize("text", ["Step", "Return target\nStep"])
+def test_above_label_descender_overlaps_neighbour_marker(text):
+    label = LabelPlacement(station_id="a", text=text, x=100, y=640, above=True)
+    neighbour = Station(id="b", label="Input", x=100, y=640)
+    graph = _make_graph([neighbour], [], [])
+    # The pill starts 0.6px above the baseline, inside the graze tolerance.
+    neighbour.y += 639.4 - _station_marker_boxes(graph, {})["b"][1]
+    markers = _station_marker_boxes(graph, {})
+    overlaps = find_label_overlaps(graph, [label], {})
+    assert [(o.kind, o.a, o.b) for o in overlaps] == [("marker", "a", "b")]
+    assert overlaps[0].oy == pytest.approx(label_glyph_ink_bbox(label)[3] - 639.4)
+    assert not _label_clear_of_everything(label, [], markers)
 
 
 class TestComputePortLabelPreference:
