@@ -208,6 +208,7 @@ examples/topologies/junction_left_exit_loop_round.mmd 1
 examples/topologies/junction_left_exit_loop_round_below.mmd 1
 examples/topologies/junction_left_exit_loop_round_hop.mmd 1
 examples/topologies/left_entry_from_above_far.mmd 0
+examples/topologies/left_entry_rising_wrap_past_tall_row.mmd 0
 examples/topologies/left_entry_up_wrap.mmd 0
 examples/topologies/left_entry_wrap_blocked_below_past_stack.mmd 0
 examples/topologies/left_entry_wrap_blocked_gap_above.mmd 0
@@ -307,6 +308,7 @@ examples/topologies/return_trunk_over_member_run.mmd 4
 examples/topologies/reversed_section_junction_reseat.mmd 1
 examples/topologies/riboseq_fold_two_dir_entry.mmd 0
 examples/topologies/riboseq_fold_two_dir_entry_hintless.mmd 0
+examples/topologies/right_entry_drop_in_beside_wider_box.mmd 0
 examples/topologies/right_entry_from_above.mmd 0
 examples/topologies/right_entry_from_above_far.mmd 0
 examples/topologies/right_entry_gap_above_empty_row.mmd 0
