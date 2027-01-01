@@ -43,9 +43,11 @@ from nf_metro.layout.route_topology import (
     convergence_junction_ids,
 )
 from nf_metro.layout.routing.grid_order import (
+    InBand,
     InGap,
     Off,
     Placed,
+    PlacedCoord,
     Run,
     choosing,
     require,
@@ -2924,7 +2926,7 @@ def section_ids_of_stations(graph: MetroGraph, *stations: Station) -> tuple[str,
     )
 
 
-def bypass_bottom_y(
+def bypass_bottom(
     graph: MetroGraph,
     src_col: int,
     tgt_col: int,
@@ -2934,8 +2936,9 @@ def bypass_bottom_y(
     tgt_row: int | None = None,
     reserved: ReservedBands | None = None,
     claim: ReservedBand | None = None,
-) -> float:
-    """Bottom Y for a bypass route around intervening sections.
+) -> PlacedCoord:
+    """Bottom Y for a bypass route around intervening sections, and where it
+    was placed.
 
     When *cross_row* is True, the route must clear ALL sections in
     the column range (regardless of grid row) so it goes cleanly
@@ -2973,12 +2976,14 @@ def bypass_bottom_y(
             # rather than below the whole canvas (which would overshoot
             # and loop back up to the entry port).
             upper_bottom, lower_top = gap_above_row(graph, tgt_row)
-            return held_in_reserved_band(
+            return _claimed(
+                graph,
                 _center_inter_row_channel(
                     upper_bottom,
                     lower_top,
                     reserved=None if reserved is None else reserved.at(tgt_row),
                 ),
+                InGap(tgt_row),
                 claim,
             )
         # Route below ALL sections in the column range.
@@ -2988,10 +2993,14 @@ def bypass_bottom_y(
             if s.bbox_w > 0 and lo <= s.grid_col <= hi
         ]
         if all_in_range:
-            return held_in_reserved_band(
-                max(s.bbox_y + s.bbox_h for s in all_in_range) + clearance, claim
+            last_row = max(section_row_span(s)[1] for s in all_in_range)
+            return _claimed(
+                graph,
+                max(s.bbox_y + s.bbox_h for s in all_in_range) + clearance,
+                InGap(last_row + 1),
+                claim,
             )
-        return held_in_reserved_band(clearance, claim)
+        return _claimed(graph, clearance, InGap(0), claim)
 
     def _in_row(s: Section) -> bool:
         return src_row is None or s.grid_row == src_row
@@ -3002,10 +3011,10 @@ def bypass_bottom_y(
         for s in graph.sections.values()
         if s.bbox_w > 0 and lo < s.grid_col < hi and _in_row(s)
     ]
-    max_intervening = max((s.bbox_y + s.bbox_h for s in intervening), default=0.0)
+    deepest = max(intervening, key=lambda s: s.bbox_y + s.bbox_h, default=None)
 
-    if max_intervening > 0:
-        candidate = max_intervening + clearance
+    if deepest is not None and deepest.bbox_y + deepest.bbox_h > 0:
+        candidate = deepest.bbox_y + deepest.bbox_h + clearance
     else:
         # No intervening sections: use the shorter endpoint section so
         # the bypass hugs tight instead of being pushed by the tall one.
@@ -3014,10 +3023,10 @@ def bypass_bottom_y(
             for s in graph.sections.values()
             if s.bbox_w > 0 and s.grid_col in (lo, hi) and _in_row(s)
         ]
-        if endpoints:
-            candidate = max(s.bbox_y + s.bbox_h for s in endpoints) + clearance
-        else:
-            return held_in_reserved_band(clearance, claim)
+        if not endpoints:
+            return _claimed(graph, clearance, InGap(0), claim)
+        deepest = max(endpoints, key=lambda s: s.bbox_y + s.bbox_h)
+        candidate = deepest.bbox_y + deepest.bbox_h + clearance
 
     # Keep the bypass at least HEADER_CLEARANCE above any LOWER-row
     # section header_top; the stacked-line bundle otherwise crowds the
@@ -3039,45 +3048,44 @@ def bypass_bottom_y(
                     else:
                         candidate = (row_bottom + header_top) / 2
 
-    return held_in_reserved_band(
-        held_in_reserved_gap_band(graph, candidate, reserved), claim
+    return _claimed(
+        graph,
+        held_in_reserved_gap_band(graph, candidate, reserved),
+        Off(deepest),
+        claim,
     )
 
 
-def bypass_bottom_placed(
+def _claimed(
+    graph: MetroGraph, y: float, placed: Placed, claim: ReservedBand | None
+) -> PlacedCoord:
+    """*y* held in the trunk's own *claim*, placed in the gap the claim holds
+    it in when the claim moves it."""
+    held = held_in_reserved_band(y, claim)
+    if held == y:
+        return PlacedCoord(y, placed)
+    upper = inter_row_gap_upper_row(graph, held)
+    if upper is None:
+        last = max_grid_row_with_content(graph)
+        return PlacedCoord(held, InGap(0 if last is None else last + 1))
+    return PlacedCoord(held, InGap(upper + 1))
+
+
+def bypass_bottom_y(
     graph: MetroGraph,
     src_col: int,
     tgt_col: int,
+    clearance: float | None = None,
     src_row: int | None = None,
     cross_row: bool = False,
     tgt_row: int | None = None,
-) -> Placed:
-    """Where :func:`bypass_bottom_y` places its trunk: the gap above a
-    bottom-row target, the gap below every row of the column range, or below
-    the deepest box of the source row it passes (that row's band or the gap
-    below it, read within the row)."""
-    lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
-    if cross_row:
-        max_content_row = max_grid_row_with_content(graph)
-        if tgt_row is not None and tgt_row == max_content_row and tgt_row > 0:
-            return InGap(tgt_row)
-        rows = [
-            s.grid_row + s.grid_row_span - 1
-            for s in graph.sections.values()
-            if s.bbox_w > 0 and lo <= s.grid_col <= hi
-        ]
-        return InGap(max(rows, default=0) + 1)
-    in_row = [
-        s
-        for s in graph.sections.values()
-        if s.bbox_w > 0 and (src_row is None or s.grid_row == src_row)
-    ]
-    passed = [s for s in in_row if lo < s.grid_col < hi] or [
-        s for s in in_row if s.grid_col in (lo, hi)
-    ]
-    if not passed:
-        return InGap(0)
-    return Off(max(passed, key=lambda s: s.bbox_y + s.bbox_h))
+    reserved: ReservedBands | None = None,
+    claim: ReservedBand | None = None,
+) -> float:
+    """The y of :func:`bypass_bottom`."""
+    return bypass_bottom(
+        graph, src_col, tgt_col, clearance, src_row, cross_row, tgt_row, reserved, claim
+    ).value
 
 
 def held_in_reserved_gap_band(
@@ -3298,7 +3306,7 @@ def reserved_row_band_between(
     return reserved.at(max(src_row, tgt_row))
 
 
-def inter_row_channel_y(
+def inter_row_channel(
     graph: MetroGraph,
     src: Station,
     tgt: Station,
@@ -3308,8 +3316,10 @@ def inter_row_channel_y(
     max_r: float,
     offset: float = 0.0,
     reserved: ReservedBands | None = None,
-) -> float:
-    """Compute Y for a horizontal channel in an inter-row gap.
+) -> PlacedCoord:
+    """Compute Y for a horizontal channel in an inter-row gap, and where it
+    was placed: the gap between two adjacent rows, else the occupied row
+    strictly between them nearest their middle, else beside the target.
 
     Vertical equivalent of ``inter_column_channel_x``: places the
     channel in the inter-row gap, clear of section headers (numbered
@@ -3338,31 +3348,59 @@ def inter_row_channel_y(
             else:
                 upper_bottom = row_bottom_edge(graph, tgt_row, default=ty)
                 lower_top = row_top_edge(graph, src_row, default=sy)
-            return _center_inter_row_channel(
-                upper_bottom,
-                lower_top,
-                offset,
-                reserved=reserved_row_band_between(reserved, src_row, tgt_row),
+            return PlacedCoord(
+                _center_inter_row_channel(
+                    upper_bottom,
+                    lower_top,
+                    offset,
+                    reserved=reserved_row_band_between(reserved, src_row, tgt_row),
+                ),
+                InGap(max(src_row, tgt_row)),
             )
 
         # Multi-row crossing: an intervening row sits between source and
         # target. Keep the midpoint so the around-section-below route
         # still detects the section in the channel's path and routes around
         # it rather than the run being lifted into a gap it can't reach.
+        lo, hi = sorted((src_row, tgt_row))
+        between = sorted(
+            {
+                k
+                for section in graph.sections.values()
+                if section.bbox_w > 0 and section.bbox_h > 0
+                for k in range(section.grid_row, section_row_span(section)[1] + 1)
+                if lo < k < hi
+            },
+            key=lambda k: (abs(2 * k - lo - hi), k),
+        )
+        placed: Placed = InBand(between[0]) if between else InGap(hi)
         if dy > 0:
             bottom = row_bottom_edge(graph, src_row, default=sy)
             top = row_top_edge(graph, tgt_row, default=ty)
-            return (bottom + (top - HEADER_CLEARANCE)) / 2 + offset
-        else:
-            top = row_top_edge(graph, src_row, default=sy)
-            bottom = row_bottom_edge(graph, tgt_row, default=ty)
-            return (top + (bottom + HEADER_CLEARANCE)) / 2 + offset
+            return PlacedCoord((bottom + (top - HEADER_CLEARANCE)) / 2 + offset, placed)
+        top = row_top_edge(graph, src_row, default=sy)
+        bottom = row_bottom_edge(graph, tgt_row, default=ty)
+        return PlacedCoord((top + (bottom + HEADER_CLEARANCE)) / 2 + offset, placed)
 
     # Fallback: place near target, clearing the header zone
     if dy > 0:
-        return ty - HEADER_CLEARANCE - max_r + offset
-    else:
-        return ty + HEADER_CLEARANCE + max_r + offset
+        return PlacedCoord(ty - HEADER_CLEARANCE - max_r + offset, Off(tgt))
+    return PlacedCoord(ty + HEADER_CLEARANCE + max_r + offset, Off(tgt))
+
+
+def inter_row_channel_y(
+    graph: MetroGraph,
+    src: Station,
+    tgt: Station,
+    sy: float,
+    ty: float,
+    dy: float,
+    max_r: float,
+    offset: float = 0.0,
+    reserved: ReservedBands | None = None,
+) -> float:
+    """The y of :func:`inter_row_channel`."""
+    return inter_row_channel(graph, src, tgt, sy, ty, dy, max_r, offset, reserved).value
 
 
 def _inter_row_band_fits(upper_bottom: float, lower_top: float) -> bool:

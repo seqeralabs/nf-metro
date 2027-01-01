@@ -42,7 +42,7 @@ from nf_metro.layout.routing.common import (
     Direction,
     RoutedPath,
     _h_segment_penetrates_section,
-    bypass_bottom_placed,
+    bypass_bottom,
     bypass_bottom_y,
     compute_bundle_info,
     fan_corridor_band,
@@ -332,7 +332,7 @@ def _classify_merge_edges(
                 cross_row = (
                     pred_row is not None and tgt_row is not None and pred_row != tgt_row
                 )
-                by = bypass_bottom_y(
+                by, placed = bypass_bottom(
                     graph,
                     pred_col,
                     tgt_col,
@@ -349,9 +349,7 @@ def _classify_merge_edges(
                     farthest_span = span
                     farthest_source = edge.source
                     trunk_pred_by = by
-                    trunk_pred_placed = bypass_bottom_placed(
-                        graph, pred_col, tgt_col, pred_row, cross_row, tgt_row
-                    )
+                    trunk_pred_placed = placed
         if farthest_source and trunk_pred_by > 0:
             assert trunk_pred_placed is not None
             trunk_source[mjid] = farthest_source

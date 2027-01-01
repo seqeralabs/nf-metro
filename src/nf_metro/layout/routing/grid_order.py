@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.geometry import section_column_span, section_row_span
@@ -76,6 +76,13 @@ class InBand:
 
 
 Placed = At | Off | InGap | InBand
+
+
+class PlacedCoord(NamedTuple):
+    """A coordinate a producer placed, and where it placed it from."""
+
+    value: float
+    placed: Placed
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,31 +380,6 @@ def past_far_edge(
     if k is not None and k[0] != last:
         return k[0] > last
     return v >= _hi(section, axis) - COORD_TOLERANCE_FINE
-
-
-def inter_row_channel_placed(graph: MetroGraph, src: Station, tgt: Station) -> Placed:
-    """Where :func:`~nf_metro.layout.routing.common.inter_row_channel_y`
-    places its channel: the gap between two adjacent rows, else the occupied
-    row strictly between them nearest their middle, else beside the target."""
-    from nf_metro.layout.routing.common import resolve_section
-
-    a, b = resolve_section(graph, src), resolve_section(graph, tgt)
-    if a is None or b is None or a.grid_row == b.grid_row:
-        return Off(tgt)
-    lo, hi = sorted((a.grid_row, b.grid_row))
-    if hi - lo == 1:
-        return InGap(hi)
-    rows = sorted(
-        {
-            k
-            for section in graph.sections.values()
-            if section.bbox_w > 0 and section.bbox_h > 0
-            for k in range(span(section, "y")[0], span(section, "y")[1] + 1)
-            if lo < k < hi
-        },
-        key=lambda k: (abs(2 * k - lo - hi), k),
-    )
-    return InBand(rows[0]) if rows else InGap(hi)
 
 
 def placed_order(

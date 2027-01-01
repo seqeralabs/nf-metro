@@ -94,7 +94,7 @@ from nf_metro.layout.routing.common import (
     _sections_in_col,
     _v_segment_crosses_other_section,
     bundle_width,
-    bypass_bottom_placed,
+    bypass_bottom,
     bypass_bottom_y,
     centre_inter_column_channel,
     clear_channel_of_section_edge,
@@ -108,6 +108,7 @@ from nf_metro.layout.routing.common import (
     header_corridor_y,
     horizontal_direction,
     inter_column_channel_x,
+    inter_row_channel,
     inter_row_channel_y,
     inter_row_gap_upper_row,
     is_trailing_exit,
@@ -155,9 +156,9 @@ from nf_metro.layout.routing.grid_order import (
     Off,
     Order,
     Placed,
+    PlacedCoord,
     Run,
     deciding,
-    inter_row_channel_placed,
     key,
     one_band,
     order,
@@ -1218,7 +1219,7 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
     src, tgt, ctx, graph = f.src, f.tgt, f.ctx, f.graph
     if f.is_left_exit:
         return CorridorShape.LEFT_EXIT_DROP
-    wrap_hy = inter_row_channel_y(
+    wrap_hy, wrap_placed = inter_row_channel(
         graph,
         src,
         tgt,
@@ -1238,7 +1239,7 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
         f.tx,
         wrap_hy,
         exclude,
-        run=Run(inter_row_channel_placed(graph, src, tgt), At(src), At(tgt)),
+        run=Run(wrap_placed, At(src), At(tgt)),
     ):
         return CorridorShape.WRAP
     if _corridor_is_viable(ctx, src, tgt):
@@ -2203,8 +2204,18 @@ def _merge_entry_riser_shape(f: _InterFacts) -> CorridorShape:
 def _merge_below_shape(f: _InterFacts, *, trunk: bool) -> CorridorShape:
     ep = f.merge_ep
     assert ep is not None
-    channel_y = f.ctx.merge.trunk_by.get(f.edge.target) if trunk else None
-    return _below_shape(f.ctx, f.edge, f.src, ep, f.i, f.n, channel_y)
+    merge = f.ctx.merge
+    if not trunk or f.edge.target not in merge.trunk_by:
+        return _below_shape(f.ctx, f.edge, f.src, ep, f.i, f.n)
+    return _below_shape(
+        f.ctx,
+        f.edge,
+        f.src,
+        ep,
+        f.i,
+        f.n,
+        (merge.trunk_by[f.edge.target], merge.trunk_placed[f.edge.target]),
+    )
 
 
 def _perp_entry_riser_chooser(side: PortSide) -> _Chooser:
@@ -3117,7 +3128,7 @@ def _bypass_geometry(
     return _bypass_geometry_at(f, shape, decided_level(f.graph, f.edge))
 
 
-def _bypass_trunk_base_y(f: _InterFacts) -> tuple[float, bool]:
+def _bypass_trunk_base_y(f: _InterFacts) -> tuple[PlacedCoord, bool]:
     """The bypass trunk's Y below the sections in its column range, before
     any per-line nesting, and whether the hop crosses rows.
 
@@ -3128,7 +3139,7 @@ def _bypass_trunk_base_y(f: _InterFacts) -> tuple[float, bool]:
         f.src_row is not None and f.tgt_row is not None and f.src_row != f.tgt_row
     )
     assert f.src_col is not None and f.tgt_col is not None
-    base_y = bypass_bottom_y(
+    bottom = bypass_bottom(
         f.graph,
         f.src_col,
         f.tgt_col,
@@ -3138,7 +3149,7 @@ def _bypass_trunk_base_y(f: _InterFacts) -> tuple[float, bool]:
         tgt_row=f.tgt_row,
         reserved=f.ctx.reserved_bands.rows,
     )
-    return base_y, cross_row
+    return bottom, cross_row
 
 
 def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) -> bool:
@@ -3152,7 +3163,7 @@ def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) ->
     trunk below the row instead.
     """
     edge, src = f.edge, f.src
-    base_y, cross_row = _bypass_trunk_base_y(f)
+    (base_y, _placed), cross_row = _bypass_trunk_base_y(f)
     assert f.src_col is not None and f.tgt_col is not None
     if cross_row:
         return _is_row_level_bottom_row_climb(
@@ -3184,12 +3195,14 @@ def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) ->
 
 class _BypassTrunk(NamedTuple):
     """A U-shaped hop's trunk: its Y before the per-line ``nest_offset``,
-    whether the hop crosses rows, and the Y its source leg leaves on."""
+    whether the hop crosses rows, the Y its source leg leaves on, and where
+    the channel below the row it runs in was placed."""
 
     base_y: float
     nest_offset: float
     cross_row: bool
     src_leg_y: float
+    placed: Placed
 
 
 def _bypass_trunk_y(
@@ -3207,7 +3220,7 @@ def _bypass_trunk_y(
         nest_offset = g2_j * ctx.offset_step
     else:
         nest_offset = max(f.i, g2_j) * ctx.offset_step
-    base_y, cross_row = _bypass_trunk_base_y(f)
+    (base_y, placed), cross_row = _bypass_trunk_base_y(f)
 
     src_off = _get_offset(ctx, edge.source, edge.line_id)
     if own_track:
@@ -3255,7 +3268,7 @@ def _bypass_trunk_y(
         and (step > COORD_TOLERANCE or base_y > sy + COORD_TOLERANCE)
     ):
         base_y = src_leg_y + step_runway - nest_offset
-    return _BypassTrunk(base_y, nest_offset, cross_row, src_leg_y)
+    return _BypassTrunk(base_y, nest_offset, cross_row, src_leg_y, placed)
 
 
 def _bypass_level(
@@ -3280,11 +3293,7 @@ def _bypass_level(
     ):
         return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
-    assert f.src_col is not None and f.tgt_col is not None
-    _base, cross_row = _bypass_trunk_base_y(f)
-    placed = bypass_bottom_placed(
-        f.graph, f.src_col, f.tgt_col, f.src_row, cross_row, f.tgt_row
-    )
+    placed = trunk.placed
     if placed_key(f.graph, "y", placed, trunk.base_y) == key(f.graph, "y", f.src):
         rises = trunk.base_y < f.src.y - COORD_TOLERANCE
     else:
@@ -3344,7 +3353,7 @@ def _bypass_geometry_at(
 
     fan = ctx.junction_fan_info.get(ekey)
     on_leg = level is CorridorLevel.OWN_TRACK
-    base_y, nest_offset, cross_row, src_leg_y = _bypass_trunk_y(
+    base_y, nest_offset, cross_row, src_leg_y, trunk = _bypass_trunk_y(
         f, shape, own_track=on_leg
     )
     tgt_row = f.tgt_row
@@ -3373,13 +3382,6 @@ def _bypass_geometry_at(
         gap2_vertical=gap2_vertical,
     )
     by = base_y + nest_offset
-    trunk: Placed = (
-        Off(f.src)
-        if f.src_col is None or f.tgt_col is None
-        else bypass_bottom_placed(
-            f.graph, f.src_col, f.tgt_col, f.src_row, cross_row, f.tgt_row
-        )
-    )
     gap1_run = Run(Off(f.src), At(f.src), trunk)
     gap2_run = Run(Off(f.tgt), trunk, At(f.tgt))
 
@@ -4955,28 +4957,6 @@ def _traverse_then_turn_is_clear(
     )
 
 
-def _perp_entry_channel_placed(
-    graph: MetroGraph,
-    src: Station,
-    tgt: Station,
-    tgt_sec: Section | None,
-    channel_y: float | None,
-    *,
-    is_top: bool,
-) -> Placed:
-    """Where a perpendicular entry's channel was placed
-    (:func:`_perp_entry_frame`): the gap touching the port's edge when the
-    caller pins it there or the source shares the target's row, else where
-    :func:`~nf_metro.layout.routing.common.inter_row_channel_y` places it."""
-    src_sec = resolve_section(graph, src)
-    if tgt_sec is None:
-        return Off(src)
-    rows = section_row_span(tgt_sec)
-    if channel_y is not None or src_sec is None or src_sec.grid_row == tgt_sec.grid_row:
-        return InGap(rows[0]) if is_top else InGap(rows[1] + 1)
-    return inter_row_channel_placed(graph, src, tgt)
-
-
 def _perp_entry_source_beyond_channel(
     src: Station,
     tgt: Station,
@@ -5628,6 +5608,7 @@ class _PerpEntryFrame:
 
     is_top: bool
     mid_y: float
+    mid_placed: Placed
     tgt_sec: Section | None
     exit_side: Direction | None
     lead: Direction
@@ -5656,9 +5637,16 @@ def _perp_entry_frame(
     dy = ty - sy
 
     # Y for the horizontal trunk channel in the inter-row gap.
-    mid_y = channel_y
-    if mid_y is None:
-        mid_y = inter_row_channel_y(
+    src_sec = resolve_section(ctx.graph, src)
+    tgt_sec = resolve_section(ctx.graph, tgt)
+    edge_gap: Placed = Off(src)
+    if tgt_sec is not None:
+        rows = section_row_span(tgt_sec)
+        edge_gap = InGap(rows[0]) if is_top else InGap(rows[1] + 1)
+    if channel_y is not None:
+        mid_y, mid_placed = channel_y, edge_gap
+    else:
+        mid_y, mid_placed = inter_row_channel(
             ctx.graph,
             src,
             tgt,
@@ -5674,8 +5662,6 @@ def _perp_entry_frame(
     # wrong side of the boundary for a port that must be approached from
     # outside it; :func:`_perp_entry_channel_y` gives the safe channel beyond
     # the target's own edge.
-    src_sec = resolve_section(ctx.graph, src)
-    tgt_sec = resolve_section(ctx.graph, tgt)
     if (
         channel_y is None
         and src_sec is not None
@@ -5683,7 +5669,7 @@ def _perp_entry_frame(
         and src_sec.grid_row == tgt_sec.grid_row
         and ((mid_y > ty) if is_top else (mid_y < ty))
     ):
-        mid_y = _perp_entry_channel_y(ctx, tgt_sec, side)
+        mid_y, mid_placed = _perp_entry_channel_y(ctx, tgt_sec, side), edge_gap
 
     # A multi-line bundle fans the channel toward the source box (the line
     # nearest it sits a bundle-width off the centre); keep the centre far enough
@@ -5752,6 +5738,7 @@ def _perp_entry_frame(
     return _PerpEntryFrame(
         is_top,
         mid_y,
+        mid_placed,
         tgt_sec,
         exit_side,
         lead,
@@ -5914,9 +5901,7 @@ def _perp_entry_level(
         frame.tgt_sec,
         frame.final_x,
         frame.mid_y,
-        _perp_entry_channel_placed(
-            ctx.graph, src, tgt, frame.tgt_sec, channel_y, is_top=frame.is_top
-        ),
+        frame.mid_placed,
         frame.lead,
         n,
         ctx,
@@ -6682,11 +6667,11 @@ def _around_below_descent(
     entry_port: Station,
     i: int,
     n: int,
-    channel_y: float | None,
-) -> tuple[int, float, float, float, int | None]:
-    """The fan size, member delta, V1 descent X and traverse Y of a loop
-    below the target row (:func:`_below_shape`), with the entry's grid
-    column."""
+    channel: tuple[float, Placed] | None,
+) -> tuple[int, float, float, float, Placed, int | None]:
+    """The fan size, member delta, V1 descent X, traverse Y and where the
+    traverse was placed of a loop below the target row (:func:`_below_shape`),
+    with the entry's grid column."""
     # The route shares its first corner with any sibling routes from the same
     # junction (junction_fan_info pivots all outgoing edges through one shared
     # corner; merge-branch edges are excluded, so for the merge case the fan is
@@ -6700,26 +6685,24 @@ def _around_below_descent(
     # Fallbacks if a column can't be resolved (degenerate cases).
     bc_src_col = src_col if src_col is not None else 0
     bc_tgt_col = ep_col if ep_col is not None else bc_src_col
-    if channel_y is not None:
-        by = channel_y
+    if channel is not None:
+        by, placed = channel
     else:
         # The bypass bottom is the clearance the lane nearest the boxes above it
         # owes them, and the bundle stacks from its centreline toward that edge,
         # so the whole ladder seats one half-width deeper.  A run settled after
         # the fact would be pushed here anyway; a planned turn leg is frozen
         # against that settlement and so has to state it.
-        by = (
-            bypass_bottom_y(
-                ctx.graph,
-                bc_src_col,
-                bc_tgt_col,
-                bypass_clearance(),
-                src_row=src_row,
-                cross_row=True,
-            )
-            + bundle_width(pos_n, ctx.offset_step) / 2
+        bottom, placed = bypass_bottom(
+            ctx.graph,
+            bc_src_col,
+            bc_tgt_col,
+            bypass_clearance(),
+            src_row=src_row,
+            cross_row=True,
         )
-    return pos_n, delta, corner_x, by, ep_col
+        by = bottom + bundle_width(pos_n, ctx.offset_step) / 2
+    return pos_n, delta, corner_x, by, placed, ep_col
 
 
 def _below_shape(
@@ -6729,20 +6712,18 @@ def _below_shape(
     entry_port: Station,
     i: int,
     n: int,
-    channel_y: float | None = None,
+    channel: tuple[float, Placed] | None = None,
 ) -> CorridorShape:
     """Whether a loop below the target row descends beside its source, or
-    past a box stacked below the source that its V1 channel would cut."""
-    _pos_n, _delta, corner_x, by, _ep_col = _around_below_descent(
-        ctx, edge, src, entry_port, i, n, channel_y
+    past a box stacked below the source that its V1 channel would cut.
+
+    *channel* is the traverse's y and where it was placed, when the loop runs
+    in a channel placed for it (a merge trunk's); else the traverse runs below
+    every row of its column range."""
+    _pos_n, _delta, corner_x, by, bottom, _ep_col = _around_below_descent(
+        ctx, edge, src, entry_port, i, n, channel
     )
     exclude = {src.section_id} if src.section_id else set[str]()
-    src_col, src_row = _resolve_section_colrow(ctx.graph, src)
-    ep_col = _resolve_section_col(ctx.graph, entry_port)
-    start = src_col if src_col is not None else 0
-    bottom = bypass_bottom_placed(
-        ctx.graph, start, ep_col if ep_col is not None else start, src_row, True
-    )
     if _descent_rightward_clearable_pierce(
         ctx, corner_x, src.y, by, exclude, run=Run(Off(src), At(src), bottom)
     ):
@@ -7000,10 +6981,20 @@ def _band_hop_geometry(f: _InterFacts) -> _BandHopGeometry | None:
     # The descent column is nudged clear of every section its full band0->band1
     # span pierces, forced left of the source (bound_right) so the branch peels
     # off toward its down-and-left target rather than escaping right.
+    descent = Run(Off(src), InGap(f.src_row + 1), InGap(f.tgt_row))
     corner_x = _clear_channel_x_in_band(
-        graph, src.x, band0_y, band1_y, clearance, exclude, bound_right=src.x
+        graph,
+        src.x,
+        band0_y,
+        band1_y,
+        clearance,
+        exclude,
+        bound_right=src.x,
+        run=descent,
     )
-    if f.v_segment_crosses_other_section(corner_x, band0_y, band1_y, exclude):
+    if f.v_segment_crosses_other_section(
+        corner_x, band0_y, band1_y, exclude, run=descent
+    ):
         return None
     _fan, pos_n, delta, _cx = _wrap_fan_geometry(
         ctx, f.edge, src, f.i, f.n, Direction.D
@@ -7041,10 +7032,20 @@ def _left_entry_band_hop_is_clear(f: _InterFacts) -> bool:
     if geom is None:
         return False
     src, tgt = f.src, f.tgt
-    if f.v_segment_crosses_other_section(geom.lead_x, src.y, geom.band0_y):
+    assert f.src_row is not None and f.tgt_row is not None
+    band0, band1 = InGap(f.src_row + 1), InGap(f.tgt_row)
+    if f.v_segment_crosses_other_section(
+        geom.lead_x, src.y, geom.band0_y, run=Run(Off(src), At(src), band0)
+    ):
         return False
-    if f.h_segment_crosses_other_section(geom.lead_x, geom.corner_x, geom.band0_y):
+    if f.h_segment_crosses_other_section(
+        geom.lead_x, geom.corner_x, geom.band0_y, run=Run(band0, Off(src), Off(src))
+    ):
         return False
-    if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):
+    if f.h_segment_crosses_other_section(
+        geom.corner_x, geom.vx, geom.band1_y, run=Run(band1, Off(src), Off(tgt))
+    ):
         return False
-    return not f.v_segment_crosses_other_section(geom.vx, geom.band1_y, tgt.y)
+    return not f.v_segment_crosses_other_section(
+        geom.vx, geom.band1_y, tgt.y, run=Run(Off(tgt), band1, At(tgt))
+    )
