@@ -2187,6 +2187,14 @@
     "note": "Every record for one edge and segment rank observes the same physical route segment. Disjoint clearance intervals for that key therefore require a fabricated or inconsistent reservation ledger; the raise protects the published claim view from contradictory corridor bounds.",
     "status": "defensive"
   },
+  "reserved_bands.py::if is_row:::#1": {
+    "note": "Owner B2: No corpus fixture takes ->L487 of this gate in _claim_views. The arm belongs to an inherited routing decision (_claim_views), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "reserved_bands.py::if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):::#1": {
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L384. The arm belongs to an inherited routing decision (_measured_gap_bands), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
   "reserved_bands.py::if not items:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L279. The arm belongs to an inherited routing decision (bundle_travel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
