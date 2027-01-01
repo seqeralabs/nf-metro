@@ -452,6 +452,7 @@ def test_promoted_subcascade_reasons_are_retired() -> None:
 def test_gap_allocation_reasons_are_retired() -> None:
     registered = ROUTE_SYSTEM_COMPATIBILITY_REASONS["exit-turn-plan"]
     retired = {
+        "missing-source-turn",
         "seating-group-owns-the-descent-column",
         "trunk-band-owns-the-chained-same-line-trunk",
     }

@@ -1246,11 +1246,6 @@ def _classify_assignment_seeds(
         reason = reason or requirement.legacy_reason
         if requirement.turn_direction is None and requirement.legacy_reason is None:
             straight_edges.append(edge)
-        elif (
-            requirement.turn_direction is None
-            and family_id is not RouteFamilyId.MERGE_ENTRY
-        ):
-            reason = reason or "missing-source-turn"
         classified.append(
             _ClassifiedMember(
                 edge,

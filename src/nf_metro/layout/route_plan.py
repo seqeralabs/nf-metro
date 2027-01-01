@@ -583,7 +583,6 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                     "missing-or-ambiguous-source-order",
                     "missing-outbound-member",
                     "missing-production-family",
-                    "missing-source-turn",
                 ),
                 _reasons(
                     _TURN_HAS_NO_RUNWAY,
