@@ -1,0 +1,52 @@
+---
+title: "Embedding the playground"
+description: How another site serves the playground's map editor in an iframe and exchanges maps with it.
+sidebar:
+  order: 12
+---
+
+Another web app can show the playground's map editor in its own page.
+The app owns the map: it sends one to edit, saves every change, and keeps the undo history.
+The embedded editor shows the map and its edit tools only, and stores nothing in the browser.
+
+## Build the folder
+
+```bash frame="terminal"
+node website/scripts/build-embed.mjs path/to/folder
+```
+
+The folder needs two more files from the embedding site:
+
+| File           | Content                                                                                              |
+| -------------- | ---------------------------------------------------------------------------------------------------- |
+| `runtime.json` | `pyodide`, the URL of a folder with Pyodide's module build, and `wheels`, the URLs of every wheel    |
+| `host.css`     | The site's own styles, loaded last. Set the `--pg-*` custom properties on `.nfm-playground` to theme |
+
+URLs in `runtime.json` are relative to `worker.js`.
+Nothing is resolved at run time, so `wheels` lists nf-metro and all it imports: `lark`, `drawsvg`, `networkx`, `pillow` and `pyyaml`.
+Use the builds of `pillow` and `pyyaml` that belong to the Pyodide version.
+
+Serve the folder from the same origin as the page around it.
+The editor ignores messages from any other origin.
+
+## Messages
+
+Each message is an object with a `type`, sent with `postMessage`.
+The header of `website/public/playground/embed.js` lists every field.
+
+| From the host | Meaning                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| `load`        | Show this map. `files` gives logo images as data URIs, and `readOnly` turns off editing            |
+| `edit`        | Change the source: add or delete a station, link it to a process or unlink it, or ignore a process |
+| `select`      | Select a station                                                                                   |
+| `theme`       | `light` or `dark`                                                                                  |
+
+| To the host    | Meaning                                                                                |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `ready`        | The editor can take messages                                                           |
+| `change`       | The user or an `edit` changed the map. `source` is the whole file, hand edits included |
+| `drawing`      | What a source draws as SVG, or the error. It follows each `load` and each `change`     |
+| `undo`, `redo` | The user pressed the keys in the editor                                                |
+
+Opening a map never sends a `change`.
+When the host undoes a change, it sends the earlier file with `load`.

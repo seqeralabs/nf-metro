@@ -411,6 +411,8 @@ Options:
 | `--processes <file>` | A newline-delimited list of process names, for example captured from a run. An authoritative alternative to `--dag`. |
 | `--ignore <regex>`   | Processes deliberately left unmapped (plumbing such as `.*:DUMPSOFTWAREVERSIONS`). Repeatable.                       |
 
+To keep an ignored process with the map, so that every check skips it, write `%%metro process_ignore: <regex>` in the `.mmd` instead.
+
 Stations with no mapping at all never light up.
 `check-mapping` reports them as a note rather than a failure, because leaving one unmapped is often deliberate.
 

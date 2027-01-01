@@ -289,6 +289,25 @@ def _dir_process(value: str, graph: MetroGraph) -> None:
     graph._pending_process.append((station_id, pattern))
 
 
+def _dir_process_ignore(value: str, graph: MetroGraph) -> None:
+    """Parse ``%%metro process_ignore: regex``.
+
+    Names processes the map leaves out on purpose, so check-mapping does not
+    report them. The whole value is one regular expression matched against the
+    fully-qualified process name, whether or not ``process_scope`` is set;
+    repeat the directive for more.
+    """
+    if not value:
+        _warn_malformed("process_ignore", value, "'regex'")
+        return
+    try:
+        re.compile(value)
+    except re.error as exc:
+        _warn_directive("process_ignore", f"invalid regex {value!r}: {exc}")
+        return
+    graph.process_ignore.append(value)
+
+
 _COLOR_FUNCTION = re.compile(r"[A-Za-z-]+\(.*\)\Z")
 _COLOR_KEYWORDS = frozenset({"currentcolor", "transparent", "none"})
 
@@ -898,6 +917,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "line": _dir_line,
         "off_track": _dir_off_track,
         "process": _dir_process,
+        "process_ignore": _dir_process_ignore,
         "grid": _parse_grid_directive,
         "line_spread": _parse_line_spread_directive,
         "legend_combo": _parse_legend_combo_directive,

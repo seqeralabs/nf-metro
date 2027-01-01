@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from click.testing import CliRunner
+
+from nf_metro.cli import cli
 from nf_metro.live.mapping import (
     check_mapping,
     process_names_from_dag,
@@ -104,3 +107,28 @@ def test_check_mapping_reports_unmapped_stations():
     )
     assert report.ok  # an unmapped station is reported but is not a failure
     assert report.unmapped_stations == ["decorative"]
+
+
+def test_check_mapping_command_honours_the_maps_own_ignores(tmp_path):
+    source = (
+        "%%metro line: a | A | #ff0000\n"
+        "%%metro process: trim | ^TRIM$\n"
+        "%%metro process: align | ^ALIGN$\n"
+        "{ignore}"
+        "graph LR\n    trim[Trim] -->|a| align[Align]\n"
+    )
+    names = tmp_path / "processes.txt"
+    names.write_text("TRIM\nALIGN\nDUMPSOFTWAREVERSIONS\n")
+    mmd = tmp_path / "map.mmd"
+    args = ["check-mapping", str(mmd), "--processes", str(names)]
+
+    mmd.write_text(source.format(ignore=""))
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert "DUMPSOFTWAREVERSIONS" in result.output
+
+    mmd.write_text(
+        source.format(ignore="%%metro process_ignore: ^DUMPSOFTWAREVERSIONS$\n")
+    )
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output

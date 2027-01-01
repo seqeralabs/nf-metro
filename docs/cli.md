@@ -534,6 +534,8 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 | `--processes PATH` | none    | Newline-delimited process names, for example captured from a run. Authoritative alternative to `--dag` |
 | `--ignore TEXT`    | none    | Regex for processes deliberately left unmapped (plumbing). Repeatable                                  |
 
+Processes matching a `%%metro process_ignore:` line in the map are skipped as well.
+
 ## `nf-metro check-edits`
 
 Measure how close the current engine gets to a user's hand edits.

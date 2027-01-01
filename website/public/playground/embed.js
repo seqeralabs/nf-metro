@@ -1,0 +1,252 @@
+"use strict";
+
+// The playground inside another site's page. The page around the iframe owns
+// the map: it sends one to edit, stores every change it is told about and
+// keeps the undo history, so this side stores nothing. Loaded after app.js, by
+// the page scripts/build-embed.mjs writes.
+//
+// Messages are plain objects with a `type`, exchanged only with a parent on
+// this page's own origin.
+//
+// From the host:
+//   load   {source, files?, readOnly?}  show this map, in place of the last;
+//            `files` holds logo images as data URIs by the path the map names
+//   theme  {theme: "light" | "dark"}
+//   select {station}                    select a station; null for none
+//   edit   {edits: [...]}               change the source, as one change:
+//     {op: "add-station", label, section?, pattern?, from?, to?, line?}
+//     {op: "delete-station", station}   its neighbours are joined up
+//     {op: "link", station, pattern}    add a %%metro process: line
+//     {op: "unlink", station, pattern?} remove one, or all of the station's
+//     {op: "ignore", pattern}           add a %%metro process_ignore: line
+//
+// To the host:
+//   ready                               messages can be sent
+//   change  {source}                    the map as a file, hand edits included
+//   drawing {source, svg, error, missingLogos}
+//            what that source draws, or why it can't be drawn; a logo with no
+//            image is drawn as a placeholder and named in missingLogos
+//   undo, redo                          the keys were pressed in here
+(() => {
+  const PUBLISH_DELAY = 100;
+  const send = (message) => parent.postMessage(message, location.origin);
+
+  // The file's text as the host last sent or was sent it.
+  let hostText = null;
+  let eol = "\n";
+  let readOnly = false;
+  let loading = false;
+  // Which load the state belongs to; async work of an earlier one is dropped.
+  let generation = 0;
+  let edited = false;
+  let timer = null;
+  let publishing = Promise.resolve();
+
+  async function publishChange() {
+    clearTimeout(timer);
+    if (!edited) return;
+    const mine = generation;
+    edited = false;
+    const text = await sourceWithEdits(editor.getValue());
+    if (mine !== generation) return;
+    const source = eol === "\n" ? text : text.replace(/\n/g, eol);
+    if (source === hostText) return;
+    hostText = source;
+    send({ type: "change", source });
+  }
+
+  // One at a time, so changes and drawings reach the host in order.
+  const publish = (step) => {
+    publishing = publishing.then(step).catch((error) => {
+      console.error(error);
+    });
+    return publishing;
+  };
+
+  host.edited = () => {
+    if (loading || readOnly || hostText === null) return;
+    edited = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => publish(publishChange), PUBLISH_DELAY);
+  };
+
+  host.drawn = (result) => {
+    // A newer render is on its way, and it reports instead.
+    if (renderInFlight || hostText === null) return;
+    const drawn = inFlightSource;
+    const mine = generation;
+    const mode = declaredMode();
+    const svg = !result.ok
+      ? null
+      : mode
+        ? pinColorScheme(result.svg, mode)
+        : result.svg;
+    publish(async () => {
+      await publishChange();
+      if (mine !== generation || edited || editor.getValue() !== drawn) return;
+      send({
+        type: "drawing",
+        source: hostText,
+        svg,
+        error: result.ok ? null : result.error,
+        missingLogos: result.logo_placeholders || [],
+      });
+    });
+  };
+
+  host.undo = () => send({ type: "undo" });
+  host.redo = () => send({ type: "redo" });
+
+  async function load({ source, files, readOnly: locked = false }) {
+    const mine = ++generation;
+    edited = false;
+    clearTimeout(timer);
+    const first = !hasDocument;
+    const text = source.replace(/\r\n?/g, "\n");
+    const { source: body, payload } = splitEmbeddedEdits(text);
+    let edits = [];
+    if (payload !== null) {
+      try {
+        edits = await decodeEmbeddedEdits(payload);
+      } catch (_) {
+        toast("This map's hand edits couldn't be read");
+      }
+    }
+    if (mine !== generation) return;
+    readOnly = locked;
+    document.documentElement.toggleAttribute("data-nfm-readonly", readOnly);
+    if (readOnly) setMode("select");
+    hostText = source;
+    eol = source.includes("\r\n") ? "\r\n" : "\n";
+    loading = true;
+    try {
+      discardFreeEdits();
+      freeEdits = edits;
+      editsAnchor = edits;
+      if (files) setLogoFiles(acceptedLogoFiles(files));
+      editor.setValue(body);
+      editor.clearHistory();
+      hasDocument = true;
+    } finally {
+      loading = false;
+    }
+    if (first) setSourceHidden(true);
+    doRender();
+  }
+
+  /* ------------------------------ host edits ------------------------------ */
+
+  // After the map's other directives, above its `graph` line.
+  const addDirective = (text) => {
+    const lines = docLines();
+    const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
+    const header = lines.slice(0, Math.max(graph, 0));
+    insertLineAt(
+      header.findLastIndex((l) => /^\s*%%metro\b/.test(l)) + 1,
+      text,
+    );
+  };
+
+  const stationId = (label) => {
+    const base = label.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+    const id = /^[a-z_]/.test(base) ? base : `n_${base}`;
+    const taken = existingIds();
+    if (!taken.has(id)) return id;
+    let n = 2;
+    while (taken.has(`${id}_${n}`)) n++;
+    return `${id}_${n}`;
+  };
+
+  // The line a new edge joins: one that already runs through the station at
+  // its other end.
+  const lineThrough = (station) =>
+    parseEdges().find((e) => e.src === station || e.tgt === station)?.lines[0];
+
+  const OPS = {
+    "add-station"({ label, section, pattern, from = [], to = [], line }) {
+      const id = stationId(label);
+      const block = section ? findSectionBlock(section) : null;
+      const declaration = `${id}[${label.replace(/[[\]\n]/g, " ")}]`;
+      if (block) insertLineAt(block.end, `        ${declaration}`);
+      else {
+        const last = editor.lastLine();
+        const end = { line: last, ch: editor.getLine(last).length };
+        const lead = end.ch ? "\n" : "";
+        editor.replaceRange(`${lead}    ${declaration}\n`, end);
+      }
+      const fallback = line || parseLineDefs()[0]?.id;
+      const taken = existingIds();
+      for (const other of from)
+        if (taken.has(other))
+          connect(other, id, lineThrough(other) || fallback);
+      for (const other of to)
+        if (taken.has(other))
+          connect(id, other, lineThrough(other) || fallback);
+      if (pattern) OPS.link({ station: id, pattern });
+      return id;
+    },
+    "delete-station"({ station }) {
+      const edges = parseEdges();
+      const into = edges.filter((e) => e.tgt === station && e.src !== station);
+      const out = edges.filter((e) => e.src === station && e.tgt !== station);
+      deleteStation(station);
+      for (const a of into)
+        for (const b of out) {
+          const shared = a.lines.filter((l) => b.lines.includes(l));
+          const joined = parseEdges().some(
+            (e) => e.src === a.src && e.tgt === b.tgt,
+          );
+          if (shared.length && !joined && a.src !== b.tgt)
+            connect(a.src, b.tgt, shared.join(","));
+        }
+    },
+    link({ station, pattern }) {
+      if (!processLinkLines(station, pattern).length)
+        addDirective(`%%metro process: ${station} | ${pattern}`);
+    },
+    unlink({ station, pattern = null }) {
+      removeLines(processLinkLines(station, pattern));
+    },
+    ignore({ pattern }) {
+      addDirective(`%%metro process_ignore: ${pattern}`);
+    },
+  };
+
+  function applyEdits({ edits }) {
+    if (readOnly || !hasDocument) return;
+    let added = null;
+    editor.operation(() => {
+      for (const edit of edits) added = OPS[edit.op]?.(edit) ?? added;
+    });
+    doRender();
+    if (added) setSelection({ kind: "station", id: added });
+  }
+
+  const HANDLERS = {
+    load,
+    edit: applyEdits,
+    theme({ theme }) {
+      document.documentElement.dataset.theme =
+        theme === "light" ? "light" : "dark";
+    },
+    select({ station }) {
+      if (editMode !== "select") setMode("select");
+      if (station) setSelection({ kind: "station", id: station });
+      else clearSelection();
+    },
+  };
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== parent || event.origin !== location.origin) return;
+    HANDLERS[event.data?.type]?.(event.data);
+  });
+
+  // A map shown read-only can be zoomed and scrolled, and nothing else.
+  const blockWhenLocked = (event) => {
+    if (readOnly) event.stopPropagation();
+  };
+  for (const type of ["pointerdown", "click", "dblclick", "keydown"])
+    el("preview").parentElement.addEventListener(type, blockWhenLocked, true);
+
+  send({ type: "ready" });
+})();

@@ -1,6 +1,18 @@
 "use strict";
 
 const REPO = "seqeralabs/nf-metro";
+// Set on <html> by the embeddable page (scripts/build-embed.mjs), where the
+// page around the iframe owns the map: it loads it, saves it and keeps its
+// history, over the messages embed.js handles. Nothing is stored here then.
+const EMBED = document.documentElement.hasAttribute("data-nfm-embed");
+// What the page around an embedded playground is told; embed.js fills it in.
+const host = { edited() {}, drawn() {}, undo() {}, redo() {} };
+const storage = EMBED
+  ? { getItem: () => null, setItem: () => {} }
+  : {
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+    };
 const DRAFT_KEY = "nf-metro-playground-draft-v2";
 // Uploaded logo images (data URIs) by the repo path a %%metro logo: names,
 // stored apart from the draft and sent to the worker only when they change.
@@ -131,7 +143,7 @@ function setLogoFiles(next) {
   logoFiles = next;
   logoFilesVersion += 1;
   try {
-    localStorage.setItem(LOGO_KEY, JSON.stringify(logoFiles));
+    storage.setItem(LOGO_KEY, JSON.stringify(logoFiles));
   } catch (_) {
     // Too large to keep locally; the logos still work for this session.
   }
@@ -218,6 +230,8 @@ let bootTimeout = null;
 // follow-up render of whatever the state is when the first one returns.
 let renderInFlight = 0;
 let renderQueued = false;
+// An embedded playground has no map until the page around it sends one.
+let hasDocument = !EMBED;
 // The source the latest render request was made for, so the editor's
 // debounced change render can skip a source an explicit render already sent.
 let requestedSource = null;
@@ -307,8 +321,10 @@ function initEditor() {
   editor.setValue(loadInitialSource());
   sourceBeforeTweaks = storedJson(DRAFT_KEY, null)?.sourceBeforeTweaks ?? null;
   lastSavedSource = editor.getValue();
-  loadHashMap();
-  window.addEventListener("hashchange", loadHashMap);
+  if (!EMBED) {
+    loadHashMap();
+    window.addEventListener("hashchange", loadHashMap);
+  }
   const renderAfterChange = debounce(() => {
     if (editor.getValue() !== requestedSource) doRender();
   }, 300);
@@ -318,6 +334,7 @@ function initEditor() {
     scheduleDraftSave();
     updateDocumentState();
     refreshEditsLine();
+    host.edited();
   });
 
   // CodeMirror measures gutter and line geometry once at creation and never
@@ -388,7 +405,7 @@ function showSourceCompletions(instance = editor) {
 
 function storedJson(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(key)) || fallback;
+    return JSON.parse(storage.getItem(key)) || fallback;
   } catch (_) {
     return fallback;
   }
@@ -423,7 +440,7 @@ function updateDocumentState() {
 function saveDraft() {
   const source = editor.getValue();
   try {
-    localStorage.setItem(
+    storage.setItem(
       DRAFT_KEY,
       JSON.stringify({
         source,
@@ -507,7 +524,7 @@ function archiveSource() {
     updatedAt: Date.now(),
   });
   try {
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, 8)));
+    storage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, 8)));
   } catch (_) {}
   refreshRecents();
 }
@@ -668,6 +685,14 @@ function rejectWorkerRequests(reason) {
   workerRequests.clear();
 }
 
+// Where an embedding site serves the runtime, or undefined for the CDN's.
+async function hostedRuntime() {
+  if (!EMBED) return undefined;
+  const response = await fetch("runtime.json");
+  if (!response.ok) throw new Error(`runtime.json: ${response.status}`);
+  return response.json();
+}
+
 function boot() {
   clearTimeout(bootTimeout);
   if (renderWorker) {
@@ -680,7 +705,10 @@ function boot() {
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
   setBootMsg("Loading the browser runtime");
-  renderWorker = new Worker(`worker.js${ASSET_QUERY}`);
+  // A hosted runtime is Pyodide's module build, which needs a module worker.
+  renderWorker = new Worker(`worker.js${ASSET_QUERY}`, {
+    type: EMBED ? "module" : "classic",
+  });
   logoFilesSent = -1;
   renderWorker.onmessage = ({ data }) => {
     if (data.type === "progress") {
@@ -736,7 +764,11 @@ function boot() {
       ),
     90000,
   );
-  renderWorker.postMessage({ type: "boot" });
+  const worker = renderWorker;
+  hostedRuntime().then(
+    (runtime) => worker.postMessage({ type: "boot", runtime }),
+    (error) => showBootFailure(`Renderer failed to start: ${error.message}`),
+  );
 }
 
 /* -------------------------------- render ------------------------------- */
@@ -854,6 +886,7 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
 }
 
 function doRender() {
+  if (!hasDocument) return;
   requestedSource = editor.getValue();
   if (!workerReady || renderInFlight) {
     renderQueued = true;
@@ -993,6 +1026,7 @@ function handleRenderResult({ id, result: res, duration }) {
   onFreeEditRender(id, res);
   refreshEditsLine();
   settleRenderQueue();
+  host.drawn(res);
 }
 
 /* ------------------------- keyboard selection ------------------------- */
@@ -1208,6 +1242,8 @@ function declaredMode() {
 }
 
 function modeFromSource() {
+  // The host saves the drawing, which must not depend on its theme.
+  if (EMBED) return declaredMode() || null;
   return (
     declaredMode() ||
     (document.documentElement.dataset.theme === "light" ? "light" : "dark")
@@ -2188,10 +2224,23 @@ const deleteStation = asOneEdit(function deleteStation(id) {
   parseEdges().forEach((e) => {
     if (e.src === id || e.tgt === id) remove.add(e.lineNo);
   });
+  processLinkLines(id).forEach((n) => remove.add(n));
   removeLines([...remove]);
   doRender();
   clearSelection();
 });
+
+// The `%%metro process:` lines that tie a station to a process: every one,
+// or those with one pattern.
+function processLinkLines(id, pattern = null) {
+  const re = /^\s*%%metro\s+process:\s*([^|]*?)\s*\|\s*(.*?)\s*$/;
+  return docLines().flatMap((line, n) => {
+    const m = line.match(re);
+    return m && m[1] === id && (pattern === null || m[2] === pattern)
+      ? [n]
+      : [];
+  });
+}
 
 const deleteEdge = asOneEdit(function deleteEdge(lineNo) {
   removeLines([lineNo]);
@@ -3421,6 +3470,7 @@ function pushUndo(stack, edits) {
 
 function setFreeEdits(edits, { record = true } = {}) {
   dropMapHash();
+  if (record) host.edited();
   if (engineView) setEngineView(false);
   if (record) {
     pushUndo(editUndo, freeEdits);
@@ -3490,11 +3540,13 @@ const redoFreeEdit = () => stepFreeEdit(editRedo, editUndo, "after");
 
 // Undo follows the mode: hand edits in free edit, the source everywhere else.
 function undoAny() {
+  if (EMBED) return host.undo();
   if (editMode === "free-edit") undoFreeEdit();
   else editor.undo();
 }
 
 function redoAny() {
+  if (EMBED) return host.redo();
   if (editMode === "free-edit") redoFreeEdit();
   else editor.redo();
 }
@@ -3692,6 +3744,7 @@ function onFreeEditRender(id, res) {
     if (sent && JSON.stringify(edits) !== JSON.stringify(freeEdits)) {
       pushUndo(editUndo, freeEdits);
       editRedo = [];
+      host.edited();
     }
     freeEdits = edits;
     if (sent) editsAnchor = edits;
@@ -7779,15 +7832,15 @@ function closeWelcome() {
 
 function markWelcomeSeen() {
   try {
-    localStorage.setItem(WELCOME_KEY, "seen");
+    storage.setItem(WELCOME_KEY, "seen");
   } catch (_) {}
 }
 
 function showWelcomeIfNeeded() {
-  if (new URLSearchParams(location.search).has("skip-welcome")) return;
+  if (EMBED || new URLSearchParams(location.search).has("skip-welcome")) return;
   let seen = false;
   try {
-    seen = localStorage.getItem(WELCOME_KEY) === "seen";
+    seen = storage.getItem(WELCOME_KEY) === "seen";
   } catch (_) {}
   if (!seen && !location.hash) {
     const draft = storedJson(DRAFT_KEY, null);
@@ -7807,7 +7860,7 @@ let mapSettingsOpen = storedJson(MAP_SETTINGS_KEY, false) === true;
 function setMapSettingsOpen(open, { layout = false } = {}) {
   mapSettingsOpen = open;
   try {
-    localStorage.setItem(MAP_SETTINGS_KEY, JSON.stringify(open));
+    storage.setItem(MAP_SETTINGS_KEY, JSON.stringify(open));
   } catch (_) {
     // Per-viewer convenience only.
   }
@@ -8153,6 +8206,7 @@ function wireControls() {
       return;
     }
     if (!(e.metaKey || e.ctrlKey)) return;
+    if (EMBED && ["k", "s", "o"].includes(e.key.toLowerCase())) return;
     if (e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommands();
@@ -8187,7 +8241,7 @@ function wireTheme() {
   const KEY = "starlight-theme";
   let stored = null;
   try {
-    stored = localStorage.getItem(KEY);
+    stored = storage.getItem(KEY);
   } catch {}
   const btn = el("btn-theme");
   const apply = (theme) => {
@@ -8206,7 +8260,7 @@ function wireTheme() {
       const next =
         document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       try {
-        localStorage.setItem(KEY, next);
+        storage.setItem(KEY, next);
       } catch {}
       apply(next);
     });
@@ -8222,12 +8276,14 @@ function wireTheme() {
 wireTheme();
 initEditor();
 wireControls();
-loadExamples();
-loadBuildInfo();
+if (!EMBED) {
+  loadExamples();
+  loadBuildInfo();
+}
 window.addEventListener("pagehide", () => {
   if (editor) saveDraft();
 });
 boot();
-if ("serviceWorker" in navigator) {
+if (!EMBED && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
