@@ -22,6 +22,7 @@ removed.
 
 from __future__ import annotations
 
+import ast
 import copy
 import inspect
 import warnings
@@ -36,7 +37,11 @@ from corpus_sweep import corpus_check, per_map_cache
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.convert import convert_dag
 from nf_metro.layout import envelope_settlement
-from nf_metro.layout.constants import COORD_TOLERANCE, SETTLEMENT_QUANTUM
+from nf_metro.layout.constants import (
+    COORD_TOLERANCE,
+    SAME_COORD_TOLERANCE,
+    SETTLEMENT_QUANTUM,
+)
 from nf_metro.layout.corridor_plan import CorridorPath
 from nf_metro.layout.envelope_settlement import (
     COLUMN_AXIS,
@@ -47,12 +52,14 @@ from nf_metro.layout.envelope_settlement import (
     translation_ownership,
 )
 from nf_metro.layout.pass_metrics import graph_radius_context
+from nf_metro.layout.phases._common import iter_fold_lr_exit_straight_runs
 from nf_metro.layout.phases.junctions import reanchor_junctions
 from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import grid_order
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.context import build_active_routing_context
+from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, choosing, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph, Section
@@ -437,3 +444,66 @@ def test_stated_provenance_holds_at_the_finished_layout(source: Source) -> None:
         assert faults, f"{source.name} holds its provenance: unlist it"
         return
     assert faults == []
+
+
+@corpus_check(SOURCES, path_of=lambda source: source.path)
+def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
+    source: Source,
+) -> None:
+    """At the corridor choice, a port records the entry it was levelled with
+    exactly when it is a fold's side exit running straight to that entry."""
+    stage = corridor_stage(source)
+    if stage.graph is None:
+        pytest.skip("no corridor stage")
+    graph = stage.graph
+    recorded = {
+        port_id: port.levelled_with
+        for port_id, port in graph.ports.items()
+        if port.levelled_with is not None
+    }
+    straight = {
+        port_id: tgt.id
+        for port_id, tgt in iter_fold_lr_exit_straight_runs(graph, SAME_COORD_TOLERANCE)
+    }
+    assert recorded == straight
+
+
+def test_only_stage_6_15a_writes_a_levelled_record() -> None:
+    writes = set()
+    for path in sorted((ROOT / "src" / "nf_metro").rglob("*.py")):
+        tree = ast.parse(path.read_text())
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Attribute) and t.attr == "levelled_with"
+                    for t in node.targets
+                ):
+                    writes.add((path.name, fn.name))
+    assert writes == {("ports.py", "_realign_fold_lr_exit_ports")}
+
+
+def test_a_widening_that_parts_a_levelled_pair_leaves_a_family_reading_no_level() -> (
+    None
+):
+    """The one committed map whose levelled pair a later widening parts keeps
+    the record, and its connection's family does not read the level."""
+    source = Source(
+        FIXTURES / "run_patterns" / "left_exit_to_right_entry_below_left.mmd"
+    )
+    stage = corridor_stage.__wrapped__(source)  # type: ignore[attr-defined]
+    assert stage.final is not None
+    graph = stage.final
+    pairs = [
+        (port_id, port.levelled_with)
+        for port_id, port in graph.ports.items()
+        if port.levelled_with is not None
+    ]
+    assert len(pairs) == 1
+    exit_id, entry_id = pairs[0]
+    assert abs(graph.stations[exit_id].y - graph.stations[entry_id].y) > 1.0
+    plan = graph._corridor_plan
+    assert plan is not None
+    families = {path.family for key, path in plan.paths.items() if key[0] == exit_id}
+    assert families == {RouteFamilyId.BYPASS_FAMILY}

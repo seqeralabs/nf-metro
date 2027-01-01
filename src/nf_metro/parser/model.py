@@ -476,8 +476,11 @@ class Port:
     x: float = 0.0
     y: float = 0.0
     levelled_with: str | None = None
-    """The entry port placement levelled this fold side exit with, across a
-    row gap (:func:`~nf_metro.layout.phases.ports._realign_fold_lr_exit_ports`)."""
+    """The entry port placement levelled this fold side exit with across a
+    row gap, written at Stage 6.15a
+    (:func:`~nf_metro.layout.phases.ports._realign_fold_lr_exit_ports`) and
+    read by the corridor choice.  A later widening may part the pair; the field
+    keeps what placement decided."""
 
 
 # Synthetic node ids are built from the node's section, side, port and line,

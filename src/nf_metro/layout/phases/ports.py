@@ -1638,7 +1638,9 @@ def _realign_fold_lr_exit_ports(graph: MetroGraph) -> None:
 
     The bbox-contained alignment target keeps the snapped exit inside its
     section; see :func:`iter_fold_lr_exits_short_of_target` for which exits
-    qualify.
+    qualify.  Each exit then level with the entry it feeds records that entry
+    (:attr:`~nf_metro.parser.model.Port.levelled_with`); every other port's
+    record is cleared.
     """
     for port_id, tgt in iter_fold_lr_exits_short_of_target(graph, SAME_COORD_TOLERANCE):
         _set_port_y(graph, port_id, tgt.y)
