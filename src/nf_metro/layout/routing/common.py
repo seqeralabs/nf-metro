@@ -3341,29 +3341,38 @@ def inter_row_channel(
             )
 
         # Multi-row crossing: an intervening row sits between source and
-        # target. Keep the midpoint so the around-section-below route
-        # still detects the section in the channel's path and routes around
-        # it rather than the run being lifted into a gap it can't reach.
+        # target.  The run stands in the occupied row between them nearest
+        # their middle, so the around-section-below route still detects the
+        # sections of that row in its path rather than the run being lifted
+        # into a gap it can't reach.
         lo, hi = sorted((src_row, tgt_row))
+        boxes = [s for s in graph.sections.values() if s.bbox_w > 0 and s.bbox_h > 0]
         nearest = min(
             (
                 k
-                for section in graph.sections.values()
-                if section.bbox_w > 0 and section.bbox_h > 0
+                for section in boxes
                 for k in range(section.grid_row, section_row_span(section)[1] + 1)
                 if lo < k < hi
             ),
             key=lambda k: (abs(2 * k - lo - hi), k),
             default=None,
         )
-        placed: Placed = InGap(hi) if nearest is None else InBand(nearest)
+        if nearest is not None:
+            # Between every box wholly before that row and every box wholly
+            # after it: inside the row whatever width the gaps widen to.
+            before = max(
+                s.bbox_y + s.bbox_h for s in boxes if section_row_span(s)[1] < nearest
+            )
+            after = min(s.bbox_y for s in boxes if s.grid_row > nearest)
+            return PlacedCoord((before + after) / 2 + offset, InBand(nearest))
+        gap = InGap(hi)
         if dy > 0:
             bottom = row_bottom_edge(graph, src_row, default=sy)
             top = row_top_edge(graph, tgt_row, default=ty)
-            return PlacedCoord((bottom + (top - HEADER_CLEARANCE)) / 2 + offset, placed)
+            return PlacedCoord((bottom + (top - HEADER_CLEARANCE)) / 2 + offset, gap)
         top = row_top_edge(graph, src_row, default=sy)
         bottom = row_bottom_edge(graph, tgt_row, default=ty)
-        return PlacedCoord((top + (bottom + HEADER_CLEARANCE)) / 2 + offset, placed)
+        return PlacedCoord((top + (bottom + HEADER_CLEARANCE)) / 2 + offset, gap)
 
     # Fallback: place near target, clearing the header zone
     if dy > 0:

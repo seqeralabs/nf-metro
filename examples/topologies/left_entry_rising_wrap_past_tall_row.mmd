@@ -1,0 +1,34 @@
+%% A LEFT-entry feed rising three rows, past a thin row and then a tall one.
+%% Its wrap is tested in the occupied row nearest the middle of the rows it
+%% passes, the thin Index row, whose box lies clear of the feed, so it wraps
+%% round Variants and rises left of the first column into Report.
+%%metro title: Left entry rising wrap past a tall row
+%%metro line: calls | Calls | #1f77b4
+%%metro line: reads | Reads | #d62728
+%%metro grid: report | 0,0
+%%metro grid: index | 2,1
+%%metro grid: align | 0,2
+%%metro grid: variants | 1,3
+
+graph LR
+    subgraph report [Report]
+        %%metro entry: left | calls
+        collect[Collect]
+        summary[Summary]
+        collect -->|calls| summary
+    end
+    subgraph index [Index]
+        reference[Reference]
+    end
+    subgraph align [Alignment]
+        %%metro direction: TB
+        map[Map]
+        sort[Sort]
+        map -->|reads| sort
+    end
+    subgraph variants [Variants]
+        call[Call]
+        filter[Filter]
+        call -->|calls| filter
+    end
+    filter -->|calls| collect
