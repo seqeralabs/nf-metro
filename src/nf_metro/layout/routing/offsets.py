@@ -39,7 +39,7 @@ from nf_metro.layout.phases._common import (
 )
 from nf_metro.layout.port_order_plan import Approach, port_travel
 from nf_metro.layout.routing.common import (
-    bypass_bottom_y,
+    bypass_bottom,
     right_normal_axis_sign,
 )
 from nf_metro.layout.routing.context import (
@@ -138,7 +138,7 @@ def _arrives_on_same_row_bypass(
     A source on the port's own grid row that hops past intervening sections in
     that row detours off the row and turns back into the port, so its connector
     is not flat even though both ends share a Y.  The below-row channel is read
-    from :func:`bypass_bottom_y`, the lane the router lays the usual detour on; a
+    from :func:`bypass_bottom`, the lane the router lays the usual detour on; a
     channel no lower than the port is a straight run instead.  Which side the
     detour takes is the approach record's (:func:`_recorded_approach`).
     Callers that already resolved either grid cell pass it in.
@@ -153,9 +153,9 @@ def _arrives_on_same_row_bypass(
         graph, source_col, target_col, source_row
     ):
         return False
-    channel_y = bypass_bottom_y(
+    channel_y = bypass_bottom(
         graph, source_col, target_col, src_row=source_row, tgt_row=target_row
-    )
+    ).value
     return channel_y > port_station.y + _SAME_Y_TOLERANCE
 
 

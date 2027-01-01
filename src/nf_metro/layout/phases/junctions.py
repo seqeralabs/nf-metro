@@ -264,10 +264,11 @@ def junction_carrier(graph: MetroGraph, jid: str, axis: str) -> str | None:
     entry = graph.stations[port.id]
     if axis == "x":
         preds = [graph.station_for_edge_source(edge) for edge in graph.edges_to(jid)]
-        last = _merges_past_predecessors(
+        past = _merges_past_predecessors(
             graph, entry, port.side, [(p, p.x) for p in preds]
         )
-        if last is not None:
+        if past is not None:
+            last = past[0]
             if last.id in graph.junctions:
                 return junction_carrier(graph, last.id, axis)
             return last.section_id
@@ -279,9 +280,9 @@ def _merges_past_predecessors(
     entry: Station,
     entry_side: PortSide | None,
     preds: list[tuple[Station, float]],
-) -> Station | None:
-    """The right-most predecessor a merge junction stands a margin past, or
-    ``None`` when it stands a margin back from its entry port.
+) -> tuple[Station, float] | None:
+    """The right-most predecessor a merge junction stands a margin past, with
+    its x, or ``None`` when it stands a margin back from its entry port.
 
     Right-most and past are read in grid order
     (:func:`~nf_metro.layout.routing.grid_order.key_at`): a predecessor
@@ -297,7 +298,7 @@ def _merges_past_predecessors(
     """
     from nf_metro.layout.routing.grid_order import key_at
 
-    if entry_side in (PortSide.TOP, PortSide.BOTTOM) or not preds:
+    if entry_side in (PortSide.TOP, PortSide.BOTTOM):
         return None
     ranked = [(key_at(graph, "x", p, x), x, p) for p, x in preds]
     keys = [k for k, _x, _p in ranked if k is not None]
@@ -308,8 +309,8 @@ def _merges_past_predecessors(
         last_key = max(keys)
         entry_key = key_at(graph, "x", entry, entry.x)
         if entry_key is not None and entry_key != last_key:
-            return last if entry_key > last_key else None
-    return None if entry.x < last_x - JUNCTION_MARGIN else last
+            return (last, last_x) if entry_key > last_key else None
+    return None if entry.x < last_x - JUNCTION_MARGIN else (last, last_x)
 
 
 def _merge_junction_position(
@@ -333,9 +334,9 @@ def _merge_junction_position(
     entry_x, entry_y = entry.x, entry.y
     if entry_side in (PortSide.TOP, PortSide.BOTTOM):
         return entry_x, entry_y + (-margin if entry_side is PortSide.TOP else margin)
-    last = _merges_past_predecessors(graph, entry, entry_side, preds)
-    if last is not None:
-        return dict((p.id, x) for p, x in preds)[last.id] + margin, entry_y
+    past = _merges_past_predecessors(graph, entry, entry_side, preds)
+    if past is not None:
+        return past[1] + margin, entry_y
     return entry_x - margin, entry_y
 
 

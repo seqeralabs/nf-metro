@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from conftest import repository_maps
 from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import prepare_graph, resolve_theme
@@ -51,6 +52,7 @@ from nf_metro.layout.envelope_settlement import (
     quantised_allocation,
     translation_ownership,
 )
+from nf_metro.layout.geometry import section_bbox_span
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.phases._common import iter_fold_lr_exit_straight_runs
 from nf_metro.layout.phases.junctions import reanchor_junctions
@@ -60,9 +62,9 @@ from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.context import build_active_routing_context
 from nf_metro.layout.routing.families import RouteFamilyId
-from nf_metro.layout.routing.grid_order import InBand, InGap, choosing, deciding
+from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.parser.model import MetroGraph, Section
+from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,26 +108,20 @@ class Source:
 
 
 def _committed() -> list[Source]:
-    maps = sorted(
-        {
-            *(ROOT / "examples").rglob("*.mmd"),
-            *FIXTURES.rglob("*.mmd"),
-        }
-    )
-    out = []
-    for path in maps:
-        rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith("tests/fixtures/invalid/") or path.name.startswith("seed_"):
-            continue
-        fmt = "nextflow" if rel.startswith("tests/fixtures/nextflow/") else None
-        out.append(Source(path, fmt))
+    out = [
+        Source(ROOT / rel)
+        for rel in repository_maps()
+        if not Path(rel).name.startswith("seed_")
+    ]
+    nextflow = FIXTURES / "nextflow"
+    out.extend(Source(path, "nextflow") for path in sorted(nextflow.rglob("*.mmd")))
     snakemake = FIXTURES / "snakemake"
     for dot in sorted(snakemake.glob("*.rulegraph.dot")):
         out.append(Source(dot, "snakemake"))
     out.append(
         Source(snakemake / "variant_calling.rulegraph.dot", "snakemake", "sections")
     )
-    out.append(Source(FIXTURES / "nextflow" / "flat_pipeline.mmd", "nextflow", "graph"))
+    out.append(Source(nextflow / "flat_pipeline.mmd", "nextflow", "graph"))
     return out
 
 
@@ -138,12 +134,6 @@ def choose(graph: MetroGraph) -> dict[tuple[str, str, str], CorridorPath]:
         with deciding(graph):
             ctx = build_active_routing_context(graph, compute_station_offsets(graph))
         return dict(handlers.corridor_paths(ctx))
-
-
-def _edge(section: object, axis: str, far: bool) -> float:
-    lo = section.bbox_x if axis == "x" else section.bbox_y  # type: ignore[attr-defined]
-    size = section.bbox_w if axis == "x" else section.bbox_h  # type: ignore[attr-defined]
-    return lo + size if far else lo
 
 
 def boundary_gap(
@@ -160,14 +150,14 @@ def boundary_gap(
     moved = set(own.moved_section_ids) & boxed
     if not moved:
         return None
-    far = min(_edge(graph.sections[k], name, False) for k in moved)
+    far = min(section_bbox_span(graph.sections[k], name)[0] for k in moved)
     spanning = set(own.spanning_section_ids) | {
-        k for k in boxed - moved if _edge(graph.sections[k], name, True) > far
+        k for k in boxed - moved if section_bbox_span(graph.sections[k], name)[1] > far
     }
     bounding = boxed - moved - spanning
     if not bounding:
         return None
-    return far - max(_edge(graph.sections[k], name, True) for k in bounding)
+    return far - max(section_bbox_span(graph.sections[k], name)[1] for k in bounding)
 
 
 Step = tuple[SettlementAxisGeometry, int, float]
@@ -242,7 +232,7 @@ def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
 
     def fits(upper_bottom: float, lower_top: float) -> bool:
         answer = band_fits(upper_bottom, lower_top)
-        if stage.chosen and not answer and not choosing():
+        if stage.chosen and not answer:
             caller = inspect.stack()[1].function
             stage.row_gap_refusals.append(
                 f"{caller}: {upper_bottom:.1f}..{lower_top:.1f}"
@@ -275,8 +265,9 @@ def corridor_stage(source: Source) -> _Stage:
     return stage
 
 
-def _moves(graph: MetroGraph) -> dict[str, str]:
-    base = choose(copy.deepcopy(graph))
+def _moves(
+    graph: MetroGraph, base: dict[tuple[str, str, str], CorridorPath]
+) -> dict[str, str]:
     moves: dict[str, str] = {}
     for label, steps in gap_changes(graph):
         changed = copy.deepcopy(graph)
@@ -305,7 +296,7 @@ def test_corridor_choice_reads_no_gap_width(source: Source) -> None:
         "choosing again from the stage's placement differs from the stage"
     )
     assert [a for a in stage.translations if not a > 0] == []
-    moves = _moves(stage.graph)
+    moves = _moves(stage.graph, stage.paths)
     expected = NARROWING_MOVES.get(source.name, frozenset())
     unexpected = {k: v for k, v in moves.items() if k not in expected}
     assert unexpected == {}, f"{source.name}: the choice moves with a gap width"
@@ -389,20 +380,18 @@ def provenance_faults(graph: MetroGraph) -> list[str]:
     faults: list[str] = []
     real = grid_order.run_meets
 
-    def spans(section: Section, axis: str) -> tuple[float, float]:
-        if axis == "x":
-            return section.bbox_x, section.bbox_x + section.bbox_w
-        return section.bbox_y, section.bbox_y + section.bbox_h
-
     def meets(graph, section, fixed_axis, run, v, e0, e1):  # noqa: ANN001, ANN202
         answer = real(graph, section, fixed_axis, run, v, e0, e1)
         other = "x" if fixed_axis == "y" else "y"
-        caller = next(
-            frame.function
-            for frame in inspect.stack()[1:]
-            if "segment" not in frame.function
-            and frame.function != "_clear_channel_x_in_band"
-        )
+
+        def caller() -> str:
+            return next(
+                frame.function
+                for frame in inspect.stack()[2:]
+                if "segment" not in frame.function
+                and frame.function != "_clear_channel_x_in_band"
+            )
+
         for part, value, axis in (
             (run.at, v, fixed_axis),
             (run.start, e0, other),
@@ -413,17 +402,19 @@ def provenance_faults(graph: MetroGraph) -> list[str]:
             slot = 2 * part.band - (1 if isinstance(part, InGap) else 0)
             c0, c1 = grid_order.span(section, axis)
             stated = -1 if slot < 2 * c0 else (1 if slot > 2 * c1 else 0)
-            if stated and _side(*spans(section, axis), value) != stated:
+            if stated and _side(*section_bbox_span(section, axis), value) != stated:
                 faults.append(
-                    f"{caller}: {part} at {axis}={value:.1f} against {section.id}"
+                    f"{caller()}: {part} at {axis}={value:.1f} against {section.id}"
                 )
         fixed, extent = answer
         if fixed is False or extent is False:
-            f_lo, f_hi = spans(section, fixed_axis)
-            o_lo, o_hi = spans(section, other)
+            f_lo, f_hi = section_bbox_span(section, fixed_axis)
+            o_lo, o_hi = section_bbox_span(section, other)
             a, b = sorted((e0, e1))
             if f_lo + 0.5 < v < f_hi - 0.5 and a < o_hi - 0.5 and b > o_lo + 0.5:
-                faults.append(f"{caller}: grid order hides a crossing of {section.id}")
+                faults.append(
+                    f"{caller()}: grid order hides a crossing of {section.id}"
+                )
         return answer
 
     with pytest.MonkeyPatch.context() as mp:

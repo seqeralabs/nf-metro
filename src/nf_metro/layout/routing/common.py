@@ -473,7 +473,7 @@ def max_grid_row_with_content(graph: MetroGraph) -> int | None:
 
     The single definition of "the bottom row" shared by the routing
     decision to bypass in the gap *above* a bottommost-row target
-    (:func:`bypass_bottom_y`) and the placement reservation that keeps that
+    (:func:`bypass_bottom`) and the placement reservation that keeps that
     gap wide enough (``_merge_trunk_row_minimums``); ``None`` when no section
     has width yet.
     """
@@ -3070,23 +3070,6 @@ def _claimed(
     return PlacedCoord(held, InGap(upper + 1))
 
 
-def bypass_bottom_y(
-    graph: MetroGraph,
-    src_col: int,
-    tgt_col: int,
-    clearance: float | None = None,
-    src_row: int | None = None,
-    cross_row: bool = False,
-    tgt_row: int | None = None,
-    reserved: ReservedBands | None = None,
-    claim: ReservedBand | None = None,
-) -> float:
-    """The y of :func:`bypass_bottom`."""
-    return bypass_bottom(
-        graph, src_col, tgt_col, clearance, src_row, cross_row, tgt_row, reserved, claim
-    ).value
-
-
 def held_in_reserved_gap_band(
     graph: MetroGraph, y: float, reserved: ReservedBands | None
 ) -> float:
@@ -3362,17 +3345,18 @@ def inter_row_channel(
         # still detects the section in the channel's path and routes around
         # it rather than the run being lifted into a gap it can't reach.
         lo, hi = sorted((src_row, tgt_row))
-        between = sorted(
-            {
+        nearest = min(
+            (
                 k
                 for section in graph.sections.values()
                 if section.bbox_w > 0 and section.bbox_h > 0
                 for k in range(section.grid_row, section_row_span(section)[1] + 1)
                 if lo < k < hi
-            },
+            ),
             key=lambda k: (abs(2 * k - lo - hi), k),
+            default=None,
         )
-        placed: Placed = InBand(between[0]) if between else InGap(hi)
+        placed: Placed = InGap(hi) if nearest is None else InBand(nearest)
         if dy > 0:
             bottom = row_bottom_edge(graph, src_row, default=sy)
             top = row_top_edge(graph, tgt_row, default=ty)
@@ -3385,21 +3369,6 @@ def inter_row_channel(
     if dy > 0:
         return PlacedCoord(ty - HEADER_CLEARANCE - max_r + offset, Off(tgt))
     return PlacedCoord(ty + HEADER_CLEARANCE + max_r + offset, Off(tgt))
-
-
-def inter_row_channel_y(
-    graph: MetroGraph,
-    src: Station,
-    tgt: Station,
-    sy: float,
-    ty: float,
-    dy: float,
-    max_r: float,
-    offset: float = 0.0,
-    reserved: ReservedBands | None = None,
-) -> float:
-    """The y of :func:`inter_row_channel`."""
-    return inter_row_channel(graph, src, tgt, sy, ty, dy, max_r, offset, reserved).value
 
 
 def _inter_row_band_fits(upper_bottom: float, lower_top: float) -> bool:

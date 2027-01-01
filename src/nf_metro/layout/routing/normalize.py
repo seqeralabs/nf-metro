@@ -32,7 +32,6 @@ from nf_metro.layout.routing.common import (
     GapSlot,
     HTrunkSeg,
     RoutedPath,
-    _h_segment_penetrates_section,
     apply_route_offsets,
     column_gap_edges,
     gap_lo_for_x,
@@ -2190,24 +2189,21 @@ def _h_segment_crosses_other_section(
     """Return True if a horizontal segment at *y* crosses any section interior.
 
     Sections listed in *exclude_section_ids* are skipped entirely.  All
-    other sections are tested against the segment's open interior via
-    :func:`_h_segment_penetrates_section`.  The horizontal segment runs from
-    ``min(x1, x2)`` to ``max(x1, x2)``.  With *run* (where ``y``, ``x1`` and
-    ``x2`` were placed from), grid order decides each axis it can
+    other sections are tested against the segment's open interior, as
+    :func:`~nf_metro.layout.routing.common._h_segment_penetrates_section`
+    does.  The horizontal segment runs from ``min(x1, x2)`` to
+    ``max(x1, x2)``.  With *run* (where ``y``, ``x1`` and ``x2`` were placed
+    from), grid order decides each axis it can
     (:func:`~nf_metro.layout.routing.grid_order.run_meets`).
     """
     run = require(graph, run, "_h_segment_crosses_other_section")
     lo_x, hi_x = (x1, x2) if x1 <= x2 else (x2, x1)
     for s in graph.sections.values():
-        if s.id in exclude_section_ids:
+        if s.bbox_w <= 0 or s.id in exclude_section_ids:
             continue
-        if run is None:
-            if _h_segment_penetrates_section(lo_x, hi_x, y, s, margin):
-                return True
-            continue
-        if s.bbox_w <= 0:
-            continue
-        fixed, extent = run_meets(graph, s, "y", run, y, x1, x2)
+        fixed, extent = (
+            (None, None) if run is None else run_meets(graph, s, "y", run, y, x1, x2)
+        )
         if fixed is False or extent is False:
             continue
         if extent is None and (hi_x <= s.bbox_x or lo_x >= s.bbox_x + s.bbox_w):

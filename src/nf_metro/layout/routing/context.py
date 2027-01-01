@@ -43,7 +43,6 @@ from nf_metro.layout.routing.common import (
     RoutedPath,
     _h_segment_penetrates_section,
     bypass_bottom,
-    bypass_bottom_y,
     compute_bundle_info,
     fan_corridor_band,
     max_grid_row_with_content,
@@ -174,7 +173,7 @@ class _MergeRouting:
     """
 
     trunk_placed: dict[str, Placed]
-    """merge_id -> where :func:`bypass_bottom_y` placed ``trunk_by``."""
+    """merge_id -> where :func:`bypass_bottom` placed ``trunk_by``."""
 
     entry_port_for: dict[str, str]
     """merge_id -> entry port station ID (pre-resolved)."""
@@ -207,7 +206,7 @@ class FanCorridor:
 
     ``band_y`` is the inter-row-gap band (``None`` when the in-column gap below
     the junction is too narrow to hold the fan bundle).  ``bypass_band_y`` is the
-    below-row bypass band: the deepest ``bypass_bottom_y`` across the fan's
+    below-row bypass band: the deepest ``bypass_bottom`` across the fan's
     bypass branches, so a shallower sibling shares the deepest one's band rather
     than running a few px above it (``None`` when the fan has no bypass branch).
     A corridor exists whenever either band is available.  Co-descending branches
@@ -309,10 +308,10 @@ def _classify_merge_edges(
             continue
 
         # Find farthest bypass predecessor (trunk carrier).  Branches
-        # must land on the trunk's own bypass_bottom_y -- the value the
+        # must land on the trunk's own bypass_bottom -- the value the
         # trunk's route actually uses -- not the deepest across all
         # preds (which can disagree when the cap-at-midpoint guard in
-        # bypass_bottom_y fires for the trunk's span but not a closer
+        # bypass_bottom fires for the trunk's span but not a closer
         # branch's).  The branch drop level must use the trunk route's own
         # ``cross_row`` reading or it lands at a different Y from where the
         # trunk actually runs.
@@ -1606,7 +1605,7 @@ def _fan_bypass_band(
     """Deepest below-row bypass band across a fanning junction's bypass branches.
 
     Each of a fan's bypass branches sizes its own traverse via
-    :func:`bypass_bottom_y` from the sections its U-shape clears; siblings that
+    :func:`bypass_bottom` from the sections its U-shape clears; siblings that
     span different columns can land a few px apart.  Return the deepest so the
     shallower ones share it rather than running above it -- ``max`` guarantees no
     branch is pulled shallower than the sections it must clear.  ``None`` when the
@@ -1651,7 +1650,7 @@ def _fan_bypass_band(
             max_content_row=max_content_row,
         ):
             continue
-        by = bypass_bottom_y(
+        by = bypass_bottom(
             graph,
             src_col,
             tgt_col,
@@ -1663,6 +1662,6 @@ def _fan_bypass_band(
             claim=reserved_bands.claimed_row_band(
                 edge.source, edge.target, edge.line_id
             ),
-        )
+        ).value
         deepest = by if deepest is None else max(deepest, by)
     return deepest

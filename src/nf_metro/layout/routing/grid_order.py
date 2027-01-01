@@ -25,7 +25,11 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE_FINE
-from nf_metro.layout.geometry import section_column_span, section_row_span
+from nf_metro.layout.geometry import (
+    section_bbox_span,
+    section_column_span,
+    section_row_span,
+)
 from nf_metro.parser.model import Section
 
 if TYPE_CHECKING:
@@ -114,20 +118,10 @@ def deciding(graph: MetroGraph) -> Iterator[None]:
         _SCOPE.reset(token)
 
 
-def choosing() -> bool:
-    """Whether the corridor choice is running: a row gap then always holds
-    its run, because placement widens it to (the 7rp-7a ruling)."""
-    return _SCOPE.get() is not None
-
-
-def is_deciding(graph: MetroGraph) -> bool:
-    scope = _SCOPE.get()
-    return scope is not None and scope.graph is graph
-
-
 def require(graph: MetroGraph, run: Run | None, test: str) -> Run | None:
     """*run*, or raise when the choice is running and *run* is missing."""
-    if run is None and is_deciding(graph):
+    scope = _SCOPE.get()
+    if run is None and scope is not None and scope.graph is graph:
         raise MissingProvenance(f"{test} called by the corridor choice without a Run")
     return run
 
@@ -145,14 +139,6 @@ def span(section: Section, axis: str) -> tuple[int, int]:
     return (section_row_span if axis == "y" else section_column_span)(section)
 
 
-def _lo(section: Section, axis: str) -> float:
-    return section.bbox_y if axis == "y" else section.bbox_x
-
-
-def _hi(section: Section, axis: str) -> float:
-    return _lo(section, axis) + (section.bbox_h if axis == "y" else section.bbox_w)
-
-
 def coord(station: Station, axis: str) -> float:
     return station.y if axis == "y" else station.x
 
@@ -168,8 +154,9 @@ def _band_edges(graph: MetroGraph, axis: str) -> dict[int, tuple[float, float]]:
             if section.bbox_w <= 0 or section.bbox_h <= 0:
                 continue
             a, b = span(section, axis)
-            near[a] = min(near.get(a, _lo(section, axis)), _lo(section, axis))
-            far[b] = max(far.get(b, _hi(section, axis)), _hi(section, axis))
+            lo, hi = section_bbox_span(section, axis)
+            near[a] = min(near.get(a, lo), lo)
+            far[b] = max(far.get(b, hi), hi)
         return {
             k: (near.get(k, far.get(k, 0.0)), far.get(k, near.get(k, 0.0)))
             for k in set(near) | set(far)
@@ -376,7 +363,7 @@ def past_far_edge(
     last = 2 * span(section, axis)[1]
     if k is not None and k[0] != last:
         return k[0] > last
-    return v >= _hi(section, axis) - COORD_TOLERANCE_FINE
+    return v >= section_bbox_span(section, axis)[1] - COORD_TOLERANCE_FINE
 
 
 def placed_order(

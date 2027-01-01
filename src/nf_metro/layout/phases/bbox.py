@@ -78,7 +78,7 @@ def _predicted_bypass_bottom_in_row(
 ) -> dict[tuple[int, int], float]:
     """Predict bypass U-route bottom Ys for edges anchored in *row*.
 
-    Mirrors ``layout.routing.common.bypass_bottom_y`` for layout-time
+    Mirrors ``layout.routing.common.bypass_bottom`` for layout-time
     prediction: returns ``{(lo, hi): max(intervening_bottoms) + bypass_clearance()}``
     for each edge whose endpoints (after walking junctions) resolve to
     same-row sections spanning more than one column with at least one

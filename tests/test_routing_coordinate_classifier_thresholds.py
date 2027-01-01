@@ -291,7 +291,7 @@ def test_source_beyond_channel_needs_a_target_section(stacked: MetroGraph) -> No
 
 
 def test_a_source_across_the_gap_is_never_short_of_its_channel(
-    stacked: MetroGraph,
+    stacked: MetroGraph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A source carried by the row above and a channel in the gap between the
     rows compare by grid order: the gap is widened to hold the riser, so the
@@ -304,22 +304,19 @@ def test_a_source_across_the_gap_is_never_short_of_its_channel(
     src = dataclasses.replace(
         stacked.stations["t2"], id="src", x=tgt.x - runway, y=source_y
     )
-    stacked.stations["src"] = src
-    try:
-        assert not _perp_entry_source_beyond_channel(
-            src,
-            tgt,
-            tgt_sec,
-            tgt.x,
-            source_y + 1.0,
-            InGap(1),
-            Direction.R,
-            1,
-            ctx,
-            is_top=True,
-        )
-    finally:
-        del stacked.stations["src"]
+    monkeypatch.setitem(stacked.stations, "src", src)
+    assert not _perp_entry_source_beyond_channel(
+        src,
+        tgt,
+        tgt_sec,
+        tgt.x,
+        source_y + 1.0,
+        InGap(1),
+        Direction.R,
+        1,
+        ctx,
+        is_top=True,
+    )
 
 
 def test_topmost_row_traverse_rides_over_the_header_headroom(
