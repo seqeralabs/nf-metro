@@ -47,7 +47,6 @@ from nf_metro.layout.routing.common import (
     compute_bundle_info,
     fan_corridor_band,
     max_grid_row_with_content,
-    merge_trunk_force_cross_row,
     resolve_section,
     resolve_section_colrow,
     right_normal_axis_sign,
@@ -315,8 +314,8 @@ def _classify_merge_edges(
         # preds (which can disagree when the cap-at-midpoint guard in
         # bypass_bottom_y fires for the trunk's span but not a closer
         # branch's).  The branch drop level must use the trunk route's own
-        # ``cross_row`` decision (see ``merge_trunk_force_cross_row``) or it
-        # lands at a different Y from where the trunk actually runs.
+        # ``cross_row`` reading or it lands at a different Y from where the
+        # trunk actually runs.
         farthest_source: str | None = None
         farthest_span = 0
         trunk_pred_by = 0.0
@@ -330,9 +329,7 @@ def _classify_merge_edges(
                 and _has_intervening_sections(graph, pred_col, tgt_col, pred_row)
             ):
                 span = abs(tgt_col - pred_col)
-                cross_row = merge_trunk_force_cross_row(
-                    graph, pred_col, tgt_col, pred_row, tgt_row
-                ) or (
+                cross_row = (
                     pred_row is not None and tgt_row is not None and pred_row != tgt_row
                 )
                 by = bypass_bottom_y(

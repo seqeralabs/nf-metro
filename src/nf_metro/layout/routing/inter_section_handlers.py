@@ -115,7 +115,6 @@ from nf_metro.layout.routing.common import (
     iter_vertical_segments,
     junction_source_ports,
     max_grid_row_with_content,
-    merge_trunk_force_cross_row,
     needs_perp_approach_fan,
     packed_cell_neighbor_edges,
     reserved_row_band_between,
@@ -2916,7 +2915,6 @@ class _MergeTrunkShape(NamedTuple):
     entry_port: Station | None
     effective_tx: float
     effective_ty: float
-    force_cross_row: bool
     around_below_channel_y: float | None
 
 
@@ -2958,11 +2956,9 @@ def _merge_trunk_shape(f: _InterFacts) -> _MergeTrunkShape:
     stroke.
 
     When the trunk and entry are in the same grid row but separated by
-    intervening row-mates, the standard above-row bypass channel sits in the
-    inter-row gap that also holds the target row's section titles.
-    ``force_cross_row`` runs the channel BELOW all sections in the column
-    range instead, mirroring the around-section-below route and avoiding
-    overlap with the title text.
+    intervening row-mates, the bypass channel sits in the inter-row gap below
+    the row, which also holds the next row's section titles; placement widens
+    that gap to hold both.
 
     When a sibling edge to the same merge junction routes via
     the around-section-below route, both routes would place their V_up
@@ -2984,7 +2980,6 @@ def _merge_trunk_shape(f: _InterFacts) -> _MergeTrunkShape:
             ep,
             effective_tx,
             effective_ty,
-            False,
             ctx.merge.trunk_by.get(edge.target),
         )
     return _merge_trunk_u_shape(f)
@@ -3001,13 +2996,6 @@ def _merge_trunk_u_shape(f: _InterFacts) -> _MergeTrunkShape:
         ep,
         ep.x if ep else tgt.x,
         ep.y if ep else tgt.y,
-        merge_trunk_force_cross_row(
-            ctx.graph,
-            f.src_col,
-            f.tgt_col,
-            f.src_row,
-            f.tgt_row,
-        ),
         None,
     )
 
@@ -3129,13 +3117,14 @@ def _bypass_geometry(
     return _bypass_geometry_at(f, shape, decided_level(f.graph, f.edge))
 
 
-def _bypass_trunk_base_y(
-    f: _InterFacts, shape: _MergeTrunkShape | None
-) -> tuple[float, bool]:
+def _bypass_trunk_base_y(f: _InterFacts) -> tuple[float, bool]:
     """The bypass trunk's Y below the sections in its column range, before
-    any per-line nesting, and whether the hop crosses rows."""
-    force_cross_row = shape is not None and shape.force_cross_row
-    cross_row = force_cross_row or (
+    any per-line nesting, and whether the hop crosses rows.
+
+    A same-row trunk runs in the gap just below its row, never below every
+    row: placement widens that gap to hold the trunk beside the next row's
+    titles."""
+    cross_row = (
         f.src_row is not None and f.tgt_row is not None and f.src_row != f.tgt_row
     )
     assert f.src_col is not None and f.tgt_col is not None
@@ -3163,7 +3152,7 @@ def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) ->
     trunk below the row instead.
     """
     edge, src = f.edge, f.src
-    base_y, cross_row = _bypass_trunk_base_y(f, shape)
+    base_y, cross_row = _bypass_trunk_base_y(f)
     assert f.src_col is not None and f.tgt_col is not None
     if cross_row:
         return _is_row_level_bottom_row_climb(
@@ -3218,7 +3207,7 @@ def _bypass_trunk_y(
         nest_offset = g2_j * ctx.offset_step
     else:
         nest_offset = max(f.i, g2_j) * ctx.offset_step
-    base_y, cross_row = _bypass_trunk_base_y(f, shape)
+    base_y, cross_row = _bypass_trunk_base_y(f)
 
     src_off = _get_offset(ctx, edge.source, edge.line_id)
     if own_track:
@@ -3292,7 +3281,7 @@ def _bypass_level(
         return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
     assert f.src_col is not None and f.tgt_col is not None
-    _base, cross_row = _bypass_trunk_base_y(f, shape)
+    _base, cross_row = _bypass_trunk_base_y(f)
     placed = bypass_bottom_placed(
         f.graph, f.src_col, f.tgt_col, f.src_row, cross_row, f.tgt_row
     )

@@ -3097,50 +3097,6 @@ def held_in_reserved_gap_band(
     return y if upper is None else held_in_reserved_band(y, reserved.at(upper + 1))
 
 
-def merge_trunk_force_cross_row(
-    graph: MetroGraph,
-    src_col: int,
-    tgt_col: int,
-    src_row: int | None,
-    tgt_row: int | None,
-) -> bool:
-    """Whether a same-row merge trunk must route its bypass below ALL sections.
-
-    A same-row trunk normally bypasses in the inter-row gap just below its
-    row.  That gap also holds the next row's section title badges, so the
-    shallow channel is forced below everything only when a lower-row section
-    actually pokes up into it -- i.e. ``bypass_bottom_y``'s header-clearance
-    clamp cannot keep the shallow channel clear of the section header.  When
-    the gap has room, the shallow channel clears the header and diving below
-    the whole canvas would loop needlessly deep.
-
-    Both the routing context (branch drop level) and the trunk route consult
-    this, so branches land at the Y the trunk actually runs.
-    """
-    if src_row is None or tgt_row != src_row or choosing():
-        return False
-    shallow = bypass_bottom_y(
-        graph,
-        src_col,
-        tgt_col,
-        bypass_clearance(),
-        src_row=src_row,
-        cross_row=False,
-        tgt_row=tgt_row,
-    )
-    # A lower section grazes the shallow channel only where bypass_bottom_y's
-    # own clamp could not pull the channel down to section_header_safe_cap; the
-    # tolerance keeps a sub-pixel near-miss from forcing a needless deep dive.
-    lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
-    return any(
-        s.bbox_w > 0
-        and s.grid_row > src_row
-        and lo <= s.grid_col <= hi
-        and shallow > section_header_safe_cap(graph, s) + COORD_TOLERANCE
-        for s in graph.sections.values()
-    )
-
-
 # ---------------------------------------------------------------------------
 # Section resolution + inter-row channel placement
 # ---------------------------------------------------------------------------
@@ -3510,7 +3466,7 @@ def _center_inter_row_channel(
         return reserved.place(offset)
     lo = upper_bottom + inter_row_edge_clearance()
     hi = lower_top - inter_row_header_clearance()
-    if _inter_row_band_fits(upper_bottom, lower_top):
+    if lo <= hi:
         return min(max((lo + hi) / 2 + offset, lo), hi)
     # Gap too narrow for both margins (typically a heterogeneous-row case
     # where the global row edges over-state the obstruction at this x).

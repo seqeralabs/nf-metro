@@ -23,6 +23,7 @@ removed.
 from __future__ import annotations
 
 import copy
+import inspect
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,9 +31,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, per_map_cache
 
-from nf_metro.api import prepare_graph
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.convert import convert_dag
 from nf_metro.layout import envelope_settlement
 from nf_metro.layout.constants import SETTLEMENT_QUANTUM
@@ -47,11 +48,13 @@ from nf_metro.layout.envelope_settlement import (
 )
 from nf_metro.layout.pass_metrics import graph_radius_context
 from nf_metro.layout.phases.junctions import reanchor_junctions
+from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing.context import build_active_routing_context
-from nf_metro.layout.routing.grid_order import deciding
+from nf_metro.layout.routing.grid_order import choosing, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph
+from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -195,16 +198,24 @@ def apply_gap_change(graph: MetroGraph, steps: list[Step]) -> None:
 
 @dataclass
 class _Stage:
+    """What one map's layout and render show of its last corridor stage."""
+
     graph: MetroGraph | None = None
+    """The placement the last corridor stage chose from."""
     paths: dict[tuple[str, str, str], CorridorPath] = field(default_factory=dict)
     chosen: bool = False
     translations: list[float] = field(default_factory=list)
+    """Every translation applied after the first corridor choice."""
+    row_gap_refusals: list[str] = field(default_factory=list)
+    """Each reading, after the first choice and outside it, that a row gap
+    cannot hold its run."""
 
 
 @contextmanager
 def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
     decide = handlers.decide_corridor_paths
     translate = envelope_settlement.apply_translation
+    band_fits = routing_common._inter_row_band_fits
 
     def decided(graph: MetroGraph) -> None:
         stage.graph = copy.deepcopy(graph)
@@ -218,10 +229,39 @@ def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
             stage.translations.append(amount)
         translate(graph, axis, ownership, amount)
 
+    def fits(upper_bottom: float, lower_top: float) -> bool:
+        answer = band_fits(upper_bottom, lower_top)
+        if stage.chosen and not answer and not choosing():
+            caller = inspect.stack()[1].function
+            stage.row_gap_refusals.append(
+                f"{caller}: {upper_bottom:.1f}..{lower_top:.1f}"
+            )
+        return answer
+
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(handlers, "decide_corridor_paths", decided)
         mp.setattr(envelope_settlement, "apply_translation", translated)
+        mp.setattr(routing_common, "_inter_row_band_fits", fits)
+        mp.setattr(handlers, "_inter_row_band_fits", fits)
         yield
+
+
+@per_map_cache(copy_result=False)
+def corridor_stage(source: Source) -> _Stage:
+    """*source* laid out and rendered as the public API does, watched."""
+    stage = _Stage()
+    with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
+        warnings.simplefilter("ignore")
+        try:
+            graph = prepare_graph(
+                source.text(),
+                input_format=source.input_format,  # type: ignore[arg-type]
+                source_dir=str(source.path.parent),
+            )
+            build_render_plan(graph, resolve_theme(graph))
+        except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
+            pass
+    return stage
 
 
 def _moves(graph: MetroGraph) -> dict[str, str]:
@@ -247,17 +287,7 @@ def _moves(graph: MetroGraph) -> dict[str, str]:
 
 @corpus_check(SOURCES, path_of=lambda source: source.path)
 def test_corridor_choice_reads_no_gap_width(source: Source) -> None:
-    stage = _Stage()
-    with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
-        warnings.simplefilter("ignore")
-        try:
-            prepare_graph(
-                source.text(),
-                input_format=source.input_format,  # type: ignore[arg-type]
-                source_dir=str(source.path.parent),
-            )
-        except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
-            pass
+    stage = corridor_stage(source)
     if stage.graph is None:
         pytest.skip("no corridor stage")
     assert choose(copy.deepcopy(stage.graph)) == stage.paths, (
@@ -285,3 +315,14 @@ def test_a_deficit_short_allocates_a_positive_widening(deficit: float) -> None:
     positive deficit, so it widens: a gap never narrows past the choice."""
     amount = quantised_allocation(deficit)
     assert amount >= max(deficit, 2 * SETTLEMENT_QUANTUM)
+
+
+@corpus_check(SOURCES, path_of=lambda source: source.path)
+def test_emission_reads_each_row_gap_as_the_choice_did(source: Source) -> None:
+    """The choice reads every row gap as holding its run, because placement
+    widens it to fit.  Nothing routed after the choice, in layout or render,
+    reads a row gap as too narrow and detours instead."""
+    stage = corridor_stage(source)
+    if not stage.chosen:
+        pytest.skip("no corridor stage")
+    assert stage.row_gap_refusals == []
