@@ -22,6 +22,8 @@
 //
 // To the host:
 //   ready                               messages can be sent
+//   busy    {busy}                      true from a change being made here until
+//            its `change` is sent; removing the iframe before then loses it
 //   change  {source}                    the map as a file, hand edits included
 //   drawing {source, svg, error, missingLogos}
 //            what that source draws, or why it can't be drawn; a logo with no
@@ -41,10 +43,22 @@
   // Which load the state belongs to; async work of an earlier one is dropped.
   let generation = 0;
   let edited = false;
+  let busy = false;
   let timer = null;
   let publishing = Promise.resolve();
 
+  function setBusy(next) {
+    if (busy === next) return;
+    busy = next;
+    send({ type: "busy", busy });
+  }
+
   async function publishChange() {
+    await sendChange();
+    if (!edited && !pendingGestures.length) setBusy(false);
+  }
+
+  async function sendChange() {
     clearTimeout(timer);
     if (!edited) return;
     const mine = generation;
@@ -68,6 +82,7 @@
   host.edited = () => {
     if (loading || readOnly || hostText === null) return;
     edited = true;
+    setBusy(true);
     clearTimeout(timer);
     timer = setTimeout(() => publish(publishChange), PUBLISH_DELAY);
   };
@@ -96,7 +111,16 @@
     });
   };
 
-  const publishNow = () => publish(publishChange);
+  // A move made by hand is a change only once the renderer has drawn it.
+  const publishNow = () =>
+    publish(async () => {
+      await gesturesDrawn();
+      await publishChange();
+    });
+  host.gesture = () => {
+    setBusy(true);
+    publishNow();
+  };
   host.undo = () => publishNow().then(() => send({ type: "undo" }));
   host.redo = () => publishNow().then(() => send({ type: "redo" }));
   host.failed = (error) => send({ type: "failed", error });
@@ -107,6 +131,7 @@
   async function load({ source, files, readOnly: locked = false }) {
     const mine = ++generation;
     edited = false;
+    setBusy(false);
     clearTimeout(timer);
     const first = !hasDocument;
     const text = source.replace(/\r\n?/g, "\n");

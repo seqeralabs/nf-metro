@@ -236,10 +236,50 @@ test("a change reaches the host before an undo, or leaving the map", async () =>
     }, then);
     await expect.poll(async () => (await messages("later")).length).toBe(1);
     const types = await page.evaluate(() => messages.map((m) => m.type));
-    return types.filter((type) => type !== "drawing");
+    return types.filter((type) => !["drawing", "busy"].includes(type));
   };
   expect(await order("undo")).toEqual(["change", "undo", "later"]);
   expect(await order("blur")).toEqual(["change", "later"]);
+});
+
+test("a move still being drawn reaches the host before an undo, or leaving the map", async () => {
+  const order = async (then, gesture) => {
+    await open(MAP);
+    await clear();
+    await page.frames()[1].evaluate(
+      ([next, op]) => {
+        sendGesture(op);
+        if (next === "undo") undoAny();
+        else window.dispatchEvent(new Event("blur"));
+      },
+      [then, gesture],
+    );
+    await expect
+      .poll(async () => (await messages("busy")).map((m) => m.busy))
+      .toEqual([true, false]);
+    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    if (then === "undo")
+      await expect.poll(async () => (await messages("undo")).length).toBe(1);
+    const types = await page.evaluate(() => messages.map((m) => m.type));
+    return types.filter((type) => type !== "drawing");
+  };
+  const nudge = await page
+    .frames()[1]
+    .evaluate(() => moveGestures([{ kind: "station", id: "align" }], 0, 40));
+  expect(await order("undo", nudge.gestures)).toEqual([
+    "busy",
+    "change",
+    "busy",
+    "undo",
+  ]);
+  expect(await order("blur", nudge.gestures)).toEqual([
+    "busy",
+    "change",
+    "busy",
+  ]);
+  // One the renderer drops is no change, and the host isn't left waiting.
+  const none = { ...nudge.gestures[0], station: "gone" };
+  expect(await order("blur", none)).toEqual(["busy", "busy"]);
 });
 
 test("the drawing does not depend on the host's theme", async () => {
