@@ -535,11 +535,11 @@
     "note": "The same validator's concentric-inputs flank: the offset/base pair recorded for an owned corner's two segment ranks must still match the plan's. fresh_member_route copies both maps wholesale and only record_concentric_corner rewrites them, which the same ownership bar keeps off owned boundaries. Distinct from the radius-value raise above in that a pass could in principle re-record the inputs and still land on the planned radius; both are construction-bug guards.",
     "status": "defensive"
   },
-  "member_geometry.py::if any(::#2": {
+  "member_geometry.py::if any(::#1": {
     "note": "A continuing source trunk is accepted only when its first runway can hold the largest concentric turnout. Resolver spacing guarantees this; the short-runway rejection is covered by focused turnout tests.",
     "status": "defensive"
   },
-  "member_geometry.py::if any(::#3": {
+  "member_geometry.py::if any(::#2": {
     "note": "Incoming and vertical source runways must each hold their assigned turnout radius. Production eligibility satisfies this; focused tests exercise rejection of a shortened incoming member.",
     "status": "defensive"
   },
@@ -607,16 +607,8 @@
     "note": "The give-up arm in _clear_channel_x_in_band (neither the left nor the right cleared position lies within the caller's bound window). Both bounds are supplied together only by the cross-row bypass legs in _bypass_geometry (inter_section_handlers.py, the gap1/gap2 calls guarded by `if cross_row:`); every other caller passes at most one bound. The gate corpus renders without validation and none of its production renders takes the arm; under validate=True examples/riboseq_metro.mmd and examples/topologies/bypass_left_entry_colspan_intervener.mmd take it, and in production the generated map f8401441 (fuzz sample, diamond_style straight, fold_threshold 4) does. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
-  "normalize.py::if (::#1": {
-    "note": "The settled exit-turn radius mismatch raises only after construction or a later pass changes a recorded planned corner without updating its concentric inputs. Valid production derives both values together; test_gap_plan_validator_rejects_a_changed_corner_radius exercises both failure flanks.",
-    "status": "defensive"
-  },
   "normalize.py::if abs(ly - pts[1][1]) < COORD_TOLERANCE:::#1": {
     "note": "A re-stacked gap channel at points-index 1 always has a horizontal lead-in (L-shape and bypass routes open with a horizontal segment); routes opening non-horizontally are normalize_exempt and skipped by the materialization. The non-horizontal-lead return in _restack_channel is unreachable. Reclassified candidate-dead -> defensive (#762): corpus instrumentation across 128 fixtures confirms the un-exercised arm is never taken.",
-    "status": "defensive"
-  },
-  "normalize.py::if allocated_offsets is None or allocated_bases is None:::#1": {
-    "note": "A validation-eligible settled exit turn must publish both offset and base tuples before emission. Missing either is an engine-contract violation exercised by test_gap_plan_radius_validator_rejects_incomplete_ownership.",
     "status": "defensive"
   },
   "normalize.py::if anchor_section_id is not None and anchor_side is not None:::#1": {
@@ -633,10 +625,6 @@
   },
   "normalize.py::if not verticals:::#1": {
     "note": "Shape guard in _land_feeder_on_run: a merge branch feeder is built as a descent into a tail, so it always has a vertical leg. Reachable in principle only if a feeder's source Y coincides with the trunk channel level, collapsing the descent below COORD_TOLERANCE (#1597).",
-    "status": "defensive"
-  },
-  "normalize.py::if route.curve_radii is None or membership is None:::#1": {
-    "note": "A validation-eligible settled exit-turn route is emitted from its member plan with explicit radii and membership in the same exit-turn execution. Missing either reports incomplete engine ownership; both arms are exercised by test_gap_plan_radius_validator_rejects_incomplete_ownership.",
     "status": "defensive"
   },
   "normalize.py::if route.curve_radii is None:::#1": {
@@ -665,10 +653,6 @@
   },
   "perp.py::if needs_perp_approach_fan(graph, entry_port.id):::#1": {
     "note": "_aligned_horizontal_drop_entry exempts a distinct-line approach fan, whose feeders each cross where the lane plan puts them (_planned_entry_crossing) rather than at the entry's single per-line offset.  Reaching it needs a horizontal-flow perp exit dropping straight into a single approach-fan entry; corpus instrumentation finds none, so the arm is never taken and the riser keeps the perp reflection.",
-    "status": "defensive"
-  },
-  "planning.py::if station_offsets is not None:::#1": {
-    "note": "Production observed routing supplies a mutable station-offset map before replaying settled turns. The null arm supports the offsetless observation probe and requires no cache refresh.",
     "status": "defensive"
   },
   "postprocess.py::if abs(dx_diag) <= COORD_TOLERANCE_FINE:::#1": {
@@ -959,10 +943,6 @@
     "note": "Two lines on one lateral coordinate at an exit: the shared-lane case the lane plan creates for loop riders and for request loops sharing one source run's lane. No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234), which give its exit's sources distinct lateral coordinates, and that map raises in the lane plan on its loop riders before routing. The only ok-rendering generated maps are 8k `wf2/w2_00747.mmd` and `realistic/f8404791.mmd`; w2_00747's render is visibly broken (lines run through sections, odd Q4X2 to Q4X3 diagonal), so it is reachable only by a defective render until a clean map is found.",
     "status": "needs-review"
   },
-  "exit_turns.py::if not mismatched:::#1": {
-    "note": "The `mismatched` branch of _source_lane_ownership (source lane differs from the planned exit lane). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). The helper id order (#2238) is not the cause. 8 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: the 4 without a guard downgrade all cross avoidably; the smallest, 8k `wf2/w2_01015.mmd`, has L1 dive across L2 and L3 into Zone 1, L3 cross its own bypass, and L1 and L3 swap lanes at Zone 1's exit. The gates inside the branch (len(candidates), the DemandAxis.Y split, transition is None) are open for the same reason.",
-    "status": "needs-review"
-  },
   "exit_turns.py::if reason is not None:::#1": {
     "note": "_plan_lane_ownership returns the fail-closed reason from _source_lane_ownership (ambiguous-source-lane-boundary or source-lane-transition-has-no-runway). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). One generated map in 11.7k jobs reaches it, 8k `wf2/w2_00383.mmd`, which aborts with CurveInvariantError. No ok-rendering witness found; reachable only through a defective render so far.",
     "status": "needs-review"
@@ -1049,10 +1029,6 @@
   },
   "centrelines.py::if missing:::#1": {
     "note": "Owner B2: No corpus fixture takes ->L280 of this gate in run_seats. The arm belongs to an inherited routing decision (run_seats), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "centrelines.py::if place_at_source:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L104. The arm belongs to an inherited routing decision (route_lane_transition), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "centrelines.py::if plan is None or record is None or ctx.seats is None:::#1": {
@@ -1371,10 +1347,6 @@
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L937. The arm belongs to the exit-turn plan (_family_turn_requirement), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "exit_turns.py::if (::#2": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1436. The arm belongs to the exit-turn plan (_classify_assignment_seeds), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "exit_turns.py::if (::#7": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3122. The arm belongs to the exit-turn plan (consume_exit_turn_route), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -1457,14 +1429,6 @@
   },
   "exit_turns.py::if transition is None:::#2": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1312. The arm belongs to the exit-turn plan (_continuation_lane_ownership), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "exit_turns.py::or len(first_turns | second_turns) < 2::#1": {
-    "note": "Owner B2: No corpus fixture takes ->L2520 of this gate in _add_shared_axis_contention_fallbacks. The arm belongs to the exit-turn plan (_add_shared_axis_contention_fallbacks), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "exit_turns.py::or not _ranges_overlap(*first_range, *second_range)::#1": {
-    "note": "Owner B2: No corpus fixture takes ->L2522, ->L2523 of this gate in _add_shared_axis_contention_fallbacks. The arm belongs to the exit-turn plan (_add_shared_axis_contention_fallbacks), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::and base_y > sy + COORD_TOLERANCE::#1": {
@@ -1824,43 +1788,7 @@
     "status": "needs-review"
   },
   "member_geometry.py::for candidate in candidates:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1031. The arm belongs to _settled_turn_ladders, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for candidate in candidates:::#2": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1140, ->L1146. The arm belongs to _corridor_hold_shift, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for candidate in candidates:::#4": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1231. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for candidate in candidates:::#5": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1269. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for candidate in candidates:::#6": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1704. The arm belongs to _plan_source_turnouts, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for candidate in cohort_candidates:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1235, ->L1243. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for cohort_candidates in members.values():::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1236. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for group_id, lanes in lanes_by_group.items():::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L996, ->L998. The arm belongs to _lane_connected_entry_groups, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for ladder, cohort_candidates in members.items():::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1250. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::for lane in lanes:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L995, ->L997. The arm belongs to _lane_connected_entry_groups, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "member_geometry.py::for member, radius in zip(members, radii, strict=True):::#1": {
@@ -1875,76 +1803,32 @@
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L2301. The arm belongs to validate_member_geometry_emission, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "member_geometry.py::if (::#4": {
-    "note": "Runway re-check inside _restore_clear_planned_landing_radii: the restore is declined when resolve_curve_radius_at says the member's points cannot carry the full radius after all. Both arms are un-exercised because control never reaches the statement -- the radius operand two lines above always short-circuits, as its own entry records with the 2294-member measurement. Either arm needs the same missing shape: a shrunken landing corner on a settled multi-line exit turn.",
+  "member_geometry.py::if (::#3": {
+    "note": "Runway re-check inside _restore_clear_planned_landing_radii: the restore is declined when resolve_curve_radius_at says the member's points cannot carry the full radius after all. Both arms are un-exercised because control never reaches the statement -- the radius operand two lines above always short-circuits, as its own entry records with the 2294-member measurement. Either arm needs the same missing shape: a shrunken landing corner on a planned multi-line exit turn.",
     "status": "needs-review"
   },
   "member_geometry.py::if actual != (channel.start, channel.end):::#1": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L2297. The arm belongs to validate_member_geometry_emission, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "member_geometry.py::if any(::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1080, ->L1088. The arm belongs to _ladder_origin, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if band is None:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1143, ->L1144. The arm belongs to _corridor_hold_shift, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "member_geometry.py::if claim in channel_claims:::#1": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1482. The arm belongs to _located_gap_channels, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if drawn_on_record(ctx, candidate.edge_key):::#1": {
-    "note": "Owner 7go-3: No corpus fixture takes ->L1214 of this gate in _settled_exit_turns. The arm belongs to _settled_exit_turns, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if group_id in component:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1005, ->L1006. The arm belongs to _lane_connected_entry_groups, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if len(candidates) == 1:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1112, ->L1119. The arm belongs to _ladder_origin, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "member_geometry.py::if len(incoming) != 1:::#1": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1664. The arm belongs to _plan_source_turnouts, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "member_geometry.py::if len(route.points) < 3:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L919. The arm belongs to _allocated_turn, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "member_geometry.py::if located is None:::#1": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1471. The arm belongs to _located_gap_channels, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "member_geometry.py::if not candidate_ranks:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L936. The arm belongs to _allocated_turn, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "member_geometry.py::if requirement is None:::#1": {
-    "note": "Owner 7go-3: No corpus fixture takes ->L1881 of this gate in _settle_plannable_short_destination_cohorts. The arm belongs to _settle_plannable_short_destination_cohorts, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if run_direction is None or turn_direction is None:::#2": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L922. The arm belongs to _allocated_turn, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if shortfall > COORD_TOLERANCE:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1118, ->L1119. The arm belongs to _ladder_origin, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner 7go-3: No corpus fixture takes ->L1881 of this gate in _short_destination_row_demands. The arm belongs to _short_destination_row_demands, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "member_geometry.py::if tuple(route.points[rank : rank + 2]) != plan.points[rank : rank + 2]:::#1": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L2406. The arm belongs to _owned_segment_mismatches, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::while frontier:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1003, ->L1012. The arm belongs to _lane_connected_entry_groups, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::while unseated:::#1": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L-990, ->L1000. The arm belongs to _lane_connected_entry_groups, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::abs(route.curve_radii[radius_index] - reference) > COORD_TOLERANCE_FINE::#1": {
@@ -2021,10 +1905,6 @@
   },
   "normalize.py::for radius_idx in (k - 1, k):::#1": {
     "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L2208, ->L2216. The arm belongs to a post-routing pass (_restack_channel), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "normalize.py::for radius_index, dx, base_radius in corner_inputs:::#1": {
-    "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L265, ->L312. The arm belongs to a post-routing pass (assert_planned_exit_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::for rp in routes:::#2": {
@@ -2117,10 +1997,6 @@
   },
   "normalize.py::if channel is None:::#2": {
     "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1583, ->L1584. The arm belongs to a post-routing pass (_initial_fanout_descent), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "normalize.py::if claimed is not None:::#1": {
-    "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L165. The arm belongs to a post-routing pass (_segment_corridor_band), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if collapsed and not reclassify_collapsed:::#1": {
@@ -2219,10 +2095,6 @@
     "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L449, ->L450. The arm belongs to a post-routing pass (_collect_htrunks), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "normalize.py::if not settled.validate_corner_radii:::#1": {
-    "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L275. The arm belongs to a post-routing pass (assert_planned_exit_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "normalize.py::if ov and gap > 0:::#1": {
     "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1763, ->L1767. The arm belongs to a post-routing pass (_band_looseness), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -2233,10 +2105,6 @@
   },
   "normalize.py::if reach[i][port_id] & reach[j][port_id]:::#1": {
     "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1949, ->L1950. The arm belongs to a post-routing pass (_port_lane_order_pairs), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "normalize.py::if route.exit_turn_family_id in LANDING_POINT_SETTLED_LATER_FAMILY_VALUES:::#1": {
-    "note": "Owner A4: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L310, ->L311. The arm belongs to a post-routing pass (assert_planned_exit_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if row_local is not None:::#1": {
@@ -2303,10 +2171,6 @@
     "note": "Owner B2: No corpus fixture takes ->L260, ->L261 of this gate in same_row_bypass_entry. The arm belongs to an inherited routing decision (same_row_bypass_entry), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "planning.py::if unresolved:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L431. The arm belongs to an inherited routing decision (prepare_route_system_planning), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "reserved_bands.py::if allocation is not None:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L505. The arm belongs to an inherited routing decision (_claim_views), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -2337,6 +2201,34 @@
   },
   "reserved_bands.py::if seat is None:::#1": {
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L331. The arm belongs to an inherited routing decision (seat_bundle_in_corridor_clearance), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "exit_turns.py::requirement.turn_direction is None::#1": {
+    "note": "Owner 7go-3: No corpus fixture declines a member without stating its turn, so none takes the True arm of this operand, which leads to the missing-source-turn decline in _classify_assignment_seeds. The arm belongs to _classify_assignment_seeds, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "context.py::if not ctx.station_offsets:::#2": {
+    "note": "Owner 7rp-7a: No corpus fixture calls fan_turning_slots without station offsets: the offsetless probe routes no fan through either of its callers. 7rp-7a turns a fan's turns into the lane plan's gap slot. The arm belongs to fan_turning_slots, and 7rp-7a decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "exit_turns.py::if fixed_seed is not None:::#1": {
+    "note": "Owner 7go-3: No corpus fixture builds a turn axis none of whose claimants states a fixed column. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to _plan_turn_axes, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "exit_turns.py::if membership.axis.fixed_anchor_id is not None:::#1": {
+    "note": "Owner 7go-3: No corpus fixture consumes a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to consume_exit_turn_route, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "exit_turns.py::if axis.fixed_anchor_id is not None:::#1": {
+    "note": "Owner 7go-3: No corpus fixture validates a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to validate_exit_turn_plans, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "member_geometry.py::and route.exit_turn_segment_rank == len(route.points) - 3::#1": {
+    "note": "Owner 7rp-8: Every corpus member that reaches this operand turns on the third segment from its end, so none takes its False arm. The operand belongs to the row demand of short same-destination cohorts, which 7rp-8 owns. The arm belongs to _short_destination_row_demands, and 7rp-8 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "status": "needs-review"
+  },
+  "exit_turns.py::if (::#3": {
+    "note": "Owner B2: No corpus fixture passes this gate to its contention verdict: no two plans run one line down one column in opposite directions over overlapping ranges. The arm belongs to the exit-turn plan (_add_shared_axis_contention_fallbacks), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   }
 }
