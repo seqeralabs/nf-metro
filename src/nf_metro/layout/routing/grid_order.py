@@ -290,9 +290,10 @@ def _meets_axis(
 ) -> bool | None:
     """Whether coordinate *v* (placed as *placed* states) lies in *section*'s
     span along *axis*: ``False`` outside it, ``True`` in a gap or band the
-    section spans, ``None`` inside the section's one band when a station of
-    that band carries *v* (pixels inside that band decide).  A channel placed
-    in a gap or band (:class:`InGap`, :class:`InBand`) is carried by no band's
+    section spans, ``None`` inside the section's first or last band when a
+    station of that band carries *v* (pixels inside that band decide, since a
+    spanning box need not reach that band's far edge).  A channel placed in a
+    gap or band (:class:`InGap`, :class:`InBand`) is carried by no band's
     boxes, so it meets every box of the band it lies in."""
     k = placed_key(graph, axis, placed, v)
     if k is None:
@@ -300,7 +301,7 @@ def _meets_axis(
     c0, c1 = span(section, axis)
     if k[0] < 2 * c0 or k[0] > 2 * c1:
         return False
-    if c0 == c1 and isinstance(placed, (At, Off)):
+    if k[0] in (2 * c0, 2 * c1) and isinstance(placed, (At, Off)):
         return None
     return True
 
@@ -362,26 +363,6 @@ def past_far_edge(
     if k is not None and k[0] != last:
         return k[0] > last
     return v >= section_bbox_span(section, axis)[1] - COORD_TOLERANCE_FINE
-
-
-def placed_order(
-    graph: MetroGraph,
-    axis: str,
-    placed: Placed,
-    v: float,
-    station: Station,
-    tol: float = 0.0,
-) -> Order:
-    """Where *station* lies from coordinate *v* (placed as *placed* states)
-    along *axis*: by grid order, or in pixels (within *tol*) when one band
-    carries both."""
-    kv, ks = placed_key(graph, axis, placed, v), key(graph, axis, station)
-    if kv is not None and ks is not None and kv != ks:
-        return Order.AFTER if ks > kv else Order.BEFORE
-    d = coord(station, axis) - v
-    if abs(d) <= tol:
-        return Order.SAME
-    return Order.AFTER if d > 0 else Order.BEFORE
 
 
 def reaches(
