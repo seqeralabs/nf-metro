@@ -7874,6 +7874,7 @@ function setMapSettingsOpen(open, { layout = false } = {}) {
 }
 
 function showMobileView(view) {
+  if (EMBED) view = "preview";
   document.querySelectorAll(".mobile-view").forEach((button) => {
     const active = button.dataset.view === view;
     button.classList.toggle("active", active);

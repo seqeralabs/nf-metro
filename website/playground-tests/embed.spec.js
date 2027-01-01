@@ -133,6 +133,14 @@ test("only the map and its edit tools show", async () => {
   await expect(embed().locator("#welcome-modal")).toBeHidden();
 });
 
+test("the map shows in a narrow pane too", async () => {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 480, height: before.height });
+  await expect(embed().locator("#preview svg")).toBeInViewport();
+  await expect(embed().locator(".edit-toolbar")).toBeInViewport();
+  await page.setViewportSize(before);
+});
+
 test("nothing is stored in the browser and no service worker starts", async () => {
   const stored = await page.evaluate(() => Object.keys(localStorage));
   expect(stored).toEqual([]);
