@@ -1824,7 +1824,7 @@
     "status": "needs-review"
   },
   "member_geometry.py::if requirement is None:::#1": {
-    "note": "Owner 7go-3: No corpus fixture takes ->L1881 of this gate in _short_destination_row_demands. The arm belongs to _short_destination_row_demands, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner 7go-3: No corpus fixture takes the True arm of this gate in _short_destination_row_demands. The arm belongs to _short_destination_row_demands, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "member_geometry.py::if tuple(route.points[rank : rank + 2]) != plan.points[rank : rank + 2]:::#1": {
@@ -1956,7 +1956,7 @@
     "status": "needs-review"
   },
   "normalize.py::if abs(drawn - want) > COORD_TOLERANCE_FINE:::#1": {
-    "note": "Owner A4: No corpus fixture takes ->L407 of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner A4: No corpus fixture takes the True arm of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if abs(x3 - x2) > COORD_TOLERANCE or abs(y3 - y2) <= COORD_TOLERANCE:::#1": {
@@ -2012,7 +2012,7 @@
     "status": "needs-review"
   },
   "normalize.py::if frozen is None:::#1": {
-    "note": "Owner A4: No corpus fixture takes ->L389 of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner A4: No corpus fixture takes the True arm of this gate in assert_record_turn_radii. The arm belongs to a post-routing pass (assert_record_turn_radii), and A4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "normalize.py::if grp[0].dips_down != t.dips_down:::#1": {
@@ -2203,24 +2203,20 @@
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L331. The arm belongs to an inherited routing decision (seat_bundle_in_corridor_clearance), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "exit_turns.py::requirement.turn_direction is None::#1": {
-    "note": "Owner 7go-3: No corpus fixture declines a member without stating its turn, so none takes the True arm of this operand, which leads to the missing-source-turn decline in _classify_assignment_seeds. The arm belongs to _classify_assignment_seeds, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "context.py::if not ctx.station_offsets:::#2": {
-    "note": "Owner 7rp-7a: No corpus fixture calls fan_turning_slots without station offsets: the offsetless probe routes no fan through either of its callers. 7rp-7a turns a fan's turns into the lane plan's gap slot. The arm belongs to fan_turning_slots, and 7rp-7a decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B4: No corpus fixture calls fan_turning_slots without station offsets: the offsetless probe routes no fan through either of its callers. One caller is left_entry_lacks_descent, a family predicate the corridor choice reads, and the other is fan_corner_offsets, which sizes a fan's corners. The arm belongs to fan_turning_slots, and B4 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "exit_turns.py::if fixed_seed is not None:::#1": {
-    "note": "Owner 7go-3: No corpus fixture builds a turn axis none of whose claimants states a fixed column. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to _plan_turn_axes, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: No corpus fixture builds a turn axis none of whose claimants states a fixed column. Only a family drawn off the corridor record with no fixed axis of its own reaches it. The arm belongs to the exit-turn plan (_plan_turn_axes), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "exit_turns.py::if membership.axis.fixed_anchor_id is not None:::#1": {
-    "note": "Owner 7go-3: No corpus fixture consumes a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to consume_exit_turn_route, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: No corpus fixture consumes a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it. The arm belongs to the exit-turn plan (consume_exit_turn_route), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "exit_turns.py::if axis.fixed_anchor_id is not None:::#1": {
-    "note": "Owner 7go-3: No corpus fixture validates a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it; 7j step C, if it draws every turn from the record first, owns it instead. The arm belongs to validate_exit_turn_plans, and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: No corpus fixture validates a turn axis with no fixed anchor. Only a family drawn off the corridor record with no fixed axis of its own reaches it. The arm belongs to the exit-turn plan (validate_exit_turn_plans), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "member_geometry.py::and route.exit_turn_segment_rank == len(route.points) - 3::#1": {
