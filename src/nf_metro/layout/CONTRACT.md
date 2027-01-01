@@ -1931,11 +1931,10 @@ through the record's draw accessors (`planned_offsets` in
 - **Purpose**: Decide source-lane order and turn axes for every complete
   inter-section exit group before route emission.
 - **Helpers**: `compute_station_offsets` produces the planned offset map.
-  `_route_edges` prepares exit-turn execution immediately before emission. A
-  turn that shares a gap is drawn on its corridor-record seat, and the axis and
-  signed corner offsets read from where it is drawn (`_settled_exit_turns`)
-  are supplied to `build_exit_turn_execution`, which publishes the complete
-  group.
+  `_route_edges` prepares exit-turn execution immediately before emission, and
+  `build_exit_turn_execution` publishes each complete group. A turn that shares
+  a gap is drawn on its corridor-record seat, and `_record_turn_requirement`
+  reads its axis from that seat.
 - **Precondition**: Layout coordinates and topology resolution are settled and
   remain immutable. The offset map is the lane plan's.
 - **Postcondition**: Each supported exit group has one assignment per outbound
@@ -1948,10 +1947,10 @@ through the record's draw accessors (`planned_offsets` in
   and every station offset: the planner computes no lane.  Downstream
   passes may change unowned route geometry but cannot move, remove, or replace
   a planner-owned source-turn segment or lane transition.
-  `assert_planned_exit_turn_radii` checks a gap-seated plan's corners against
-  their standard inputs and derives the expected radius with
-  `concentric_corner_radius_at`; nothing allocates that axis after the record
-  seats it. A planned axis derives its opening corner from the source-lane
+  `assert_record_turn_radii` holds every corner of a route drawn on its
+  corridor record at the record's vertex and at the radius the member-geometry
+  freeze gave it; nothing allocates an axis after the record seats it. A planned
+  axis derives its opening corner from the source-lane
   displacement; the corner
   at the other end of that axis belongs to its destination or transition family
   and keeps that family's radius.
@@ -1959,15 +1958,15 @@ through the record's draw accessors (`planned_offsets` in
   `tests/test_route_plan.py`, and the topology fixtures
   `leftward_up_exit_turn_order.mmd` and
   `terminated_exit_lane_compaction.mmd`.
-- **Settlement replay**: `RoutePlan.exit_turn_dispositions` carries every plan's
-  verdict, including the plans of systems whose published record is narrowed to
-  the owners of shared settlement resources. A settlement re-route replans across
-  translated geometry, so a plan sitting near a tolerance boundary can reach a
-  different verdict on the second pass; `_adopt_prior_dispositions` replays the
-  frozen one from this record, and the diagnostic it emits survives that
-  narrowing because it is the only evidence the replay ran. A plan claiming no
-  reference, demand, or turn axis is published whatever its system's disposition:
-  it is inert, and the planning diagnostics retain its verdict.
+- **Settlement re-routes**: A settlement re-route plans across translated
+  geometry and decides every exit-turn verdict from it.
+  `_assert_settlement_decisions_frozen` compares its published plans and route
+  ownership with an earlier pass's, so a flipped verdict aborts the render.
+  Where the first pass owes boundary clearance, the first re-route is the
+  earlier pass the second is held to, and is itself compared with nothing. A
+  plan claiming no reference, demand, or turn axis is published whatever its
+  system's disposition: it is inert, and the planning diagnostics retain its
+  verdict.
 - **Lifecycle:** invariant - every planned lane, lane transition, route family,
   and turn axis matches the final routed paths, and every assignment is
   consumed exactly once at the render boundary.
@@ -2435,12 +2434,15 @@ They are design evidence, not part of this specification.
   no silent pair outside this live contract.
 - **Containment is closed on the drawn geometry, not in the handlers**:
   `ReservedCorridors` answers "what is clear at this boundary", which is the
-  intersection of every claim crossing it. A leg the ledger claims is read
-  through `ReservedCorridors.for_segment` by the claim's
-  `(source, target, line_id, segment_rank)` identity, which is the same band the
-  closing guard scores it against. Consuming the reservation rather than
-  re-deriving one is the whole point of having allocated it: settlement widened
-  that boundary for this corridor over the corridor's own declared span.
+  intersection of every claim crossing it. Handlers read that from its `rows`
+  and `columns`, and a bypass trunk reads its edge's one row band through
+  `claimed_row_band`. Each claim also has its own band, keyed by the claim's
+  `(source, target, line_id, segment_rank)` identity;
+  `seat_bundle_in_claimed_bands` alone reads it, through
+  `ReservedCorridors.for_segment`, to seat a bypass descent's bundle. Consuming
+  the reservation rather than re-deriving one is the whole point of having
+  allocated it: settlement widened that boundary for this corridor over the
+  corridor's own declared span.
   Every realised gap claim is drawn inside the band its own reservation
   realises. `tests/test_reserved_claim_consumption.py` holds the whole corpus to
   that invariant, with no claim accepted within tolerance

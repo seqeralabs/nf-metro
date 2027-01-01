@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, TypeVar
+from typing import TypeVar
 
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
@@ -20,8 +20,6 @@ from nf_metro.layout.route_plan import (
     ConvergenceDisposition,
     ConvergencePlan,
     EmissionMemberId,
-    EmissionRole,
-    ExitTurnAssignment,
     ExitTurnAxisId,
     ExitTurnPlanId,
     FanPlanId,
@@ -39,12 +37,10 @@ from nf_metro.layout.routing.common import (
     _points_coincide,
     feasible_same_destination_approach_proposals,
     iter_plannable_short_same_destination_bundles,
-    right_normal_axis_sign,
     same_destination_approach_slots,
     segment_direction,
 )
 from nf_metro.layout.routing.context import (
-    SettledExitTurn,
     _RoutingCtx,
 )
 from nf_metro.layout.routing.corners import (
@@ -58,15 +54,8 @@ from nf_metro.layout.routing.inter_section_handlers import (
 from nf_metro.layout.routing.normalize import (
     _locate_slot_channel_with_slot,
     _reanchor_concentric_corner_fans,
-    _reseat_concentric_flanking,
-    _segment_corridor_band,
     _size_concentric_cohorts,
     _unify_coincident_corner_radii,
-)
-from nf_metro.layout.routing.orientation import direction_axis
-from nf_metro.layout.routing.reserved_bands import (
-    ReservedBand,
-    resolved_band,
 )
 from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
@@ -75,15 +64,11 @@ from nf_metro.layout.settlement_demand import (
 from nf_metro.parser.model import Edge, MetroGraph, PortSide
 from nf_metro.parser.route_topology import (
     ConnectorId,
-    EndpointGroupId,
     ResolvedEdge,
     resolved_edge_of,
     route_resolved_edge,
     semantic_route_id,
 )
-
-if TYPE_CHECKING:
-    from nf_metro.layout.route_reservations import GapCorridorBand
 
 
 class MemberGeometryDeclinedError(RuntimeError):
@@ -115,9 +100,6 @@ class MemberGeometryExecution:
     plans: tuple[RouteMemberGeometryPlan, ...]
     failure_reasons: Mapping[RouteSystemId, str]
     _by_edge: Mapping[ResolvedEdge, RouteMemberGeometryPlan]
-    settled_exit_turns: Mapping[tuple[str, str, str], SettledExitTurn] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
     _semantic_corner_templates: Mapping[
         ResolvedEdge,
         tuple[
@@ -180,450 +162,6 @@ def _member_geometry_plan_id(
             candidate.family_id.value,
         )
     )
-
-
-def _allocated_turn(
-    route: RoutedPath,
-    run_direction: Direction | None,
-    turn_direction: Direction | None,
-) -> tuple[Direction, Direction, int] | None:
-    if run_direction is None or turn_direction is None:
-        if len(route.points) < 3:
-            return None
-        run_direction = segment_direction(route.points[0], route.points[1])
-        turn_direction = segment_direction(route.points[1], route.points[2])
-    if run_direction is None or turn_direction is None:
-        return None
-    if (run_direction in {Direction.R, Direction.L}) == (
-        turn_direction in {Direction.R, Direction.L}
-    ):
-        return None
-    candidate_ranks = tuple(
-        index
-        for index in range(1, len(route.points) - 1)
-        if segment_direction(route.points[index - 1], route.points[index])
-        is run_direction
-        and segment_direction(route.points[index], route.points[index + 1])
-        is turn_direction
-    )
-    if not candidate_ranks:
-        return None
-    preferred_rank = route.exit_turn_segment_rank
-    rank = (
-        candidate_ranks[0]
-        if preferred_rank is None
-        else min(candidate_ranks, key=lambda item: abs(item - preferred_rank))
-    )
-    return run_direction, turn_direction, rank
-
-
-@dataclass(frozen=True, slots=True)
-class _SettledTurnHeading:
-    """The source bundle one deferred turn leaves on."""
-
-    plan_id: ExitTurnPlanId
-    source_id: str
-    run_direction: Direction
-    turn_direction: Direction
-    pinning_group_id: EndpointGroupId | None
-
-
-@dataclass(frozen=True, slots=True)
-class _SettledTurnLadder:
-    """One heading's arms that a single origin holds laterally apart."""
-
-    heading: _SettledTurnHeading
-    id: EndpointGroupId
-
-
-@dataclass(frozen=True, slots=True)
-class _SettledTurnCandidate:
-    """One deferred source turn as the jointly seated population draws it."""
-
-    route: RoutedPath
-    edge_key: tuple[str, str, str]
-    heading: _SettledTurnHeading
-    entry_group_id: EndpointGroupId
-    rank: int
-    lane_rank: int
-    launch_coordinate: float
-    required_runway: float
-    axis_coordinate: float
-    corner_offsets: tuple[float | None, float | None]
-    validate_corner_radii: bool
-
-    @property
-    def run_direction(self) -> Direction:
-        return self.heading.run_direction
-
-    @property
-    def turn_direction(self) -> Direction:
-        return self.heading.turn_direction
-
-
-def _lane_connected_entry_groups(
-    lanes_by_group: Mapping[EndpointGroupId, set[int]],
-) -> Iterator[set[EndpointGroupId]]:
-    """Yield the entry groups a lane joins, directly or transitively."""
-    groups_by_lane: defaultdict[int, set[EndpointGroupId]] = defaultdict(set)
-    for group_id, lanes in lanes_by_group.items():
-        for lane in lanes:
-            groups_by_lane[lane].add(group_id)
-    unseated = set(lanes_by_group)
-    while unseated:
-        component: set[EndpointGroupId] = set()
-        frontier = [min(unseated)]
-        while frontier:
-            group_id = frontier.pop()
-            if group_id in component:
-                continue
-            component.add(group_id)
-            frontier.extend(
-                other
-                for lane in lanes_by_group[group_id]
-                for other in groups_by_lane[lane]
-            )
-        unseated -= component
-        yield component
-
-
-def _settled_turn_ladders(
-    candidates: Iterable[_SettledTurnCandidate],
-) -> Mapping[tuple[_SettledTurnHeading, EndpointGroupId], _SettledTurnLadder]:
-    """Name the ladder each of a heading's entry groups is seated on.
-
-    A ladder states one axis per lane, so entry groups that put members on a
-    common lane are held to one origin.  Entry groups sharing no lane state
-    nothing about each other's axes: they stand at their own destinations'
-    depths, and holding them to one origin drags the nearer one out to the
-    furthest one's lane.
-    """
-    lanes_by_group: defaultdict[
-        _SettledTurnHeading, defaultdict[EndpointGroupId, set[int]]
-    ] = defaultdict(lambda: defaultdict(set))
-    for candidate in candidates:
-        lanes_by_group[candidate.heading][candidate.entry_group_id].add(
-            candidate.lane_rank
-        )
-    return {
-        (heading, group_id): _SettledTurnLadder(heading, min(component))
-        for heading, lanes_by_group_id in lanes_by_group.items()
-        for component in _lane_connected_entry_groups(lanes_by_group_id)
-        for group_id in sorted(component)
-    }
-
-
-def _turn_corridor_band(
-    candidate: _SettledTurnCandidate, coordinate: float, ctx: _RoutingCtx
-) -> ReservedBand | GapCorridorBand | None:
-    """The clearance band the run leaving *candidate*'s turn owes its corridor.
-
-    The run leaving the turn travels along the turn direction, so the
-    coordinate it holds is the one the *run into* the turn advances along --
-    hence the band's axis is the run's, and its extent the perpendicular.
-    """
-    axis = direction_axis(candidate.run_direction).point_index
-    return _segment_corridor_band(
-        ctx, candidate.route, candidate.rank, axis, coordinate
-    )
-
-
-def _ladder_origin(
-    ladder: _SettledTurnLadder,
-    candidates: Sequence[_SettledTurnCandidate],
-    lane_offsets: Mapping[tuple[str, str, str], float],
-    ctx: _RoutingCtx,
-) -> float:
-    """The coordinate a ladder's lane offsets are measured out from.
-
-    Members whose seated axes already read as one ladder state the origin
-    between them, and it travels only far enough to give the deepest corner its
-    radius -- or, on a lone member, the runway that member declares.  Members
-    whose axes disagree describe no single ladder, so the origin is the furthest
-    of what any of them holds or requires.
-    """
-    run_sign = ladder.heading.run_direction.sign
-    actual_origins = [
-        candidate.axis_coordinate - lane_offsets[candidate.edge_key]
-        for candidate in candidates
-    ]
-    if any(
-        abs(origin - actual_origins[0]) > COORD_TOLERANCE
-        for origin in actual_origins[1:]
-    ):
-        required_origins = [
-            candidate.launch_coordinate
-            + run_sign * candidate.required_runway
-            - lane_offsets[candidate.edge_key]
-            for candidate in candidates
-        ]
-        origins = (*actual_origins, *required_origins)
-        return max(origins) if run_sign > 0 else min(origins)
-    reference_axis = min(
-        (candidate.axis_coordinate for candidate in candidates),
-        key=lambda coordinate: coordinate * run_sign,
-    )
-    radius_deficit = max(
-        (
-            concentric_corner_radius_at(
-                candidate.route.points[candidate.rank - 1],
-                candidate.route.points[candidate.rank],
-                candidate.route.points[candidate.rank + 1],
-                candidate.axis_coordinate - reference_axis,
-                ctx.curve_radius,
-            )
-            - (candidate.axis_coordinate - candidate.launch_coordinate) * run_sign
-            for candidate in candidates
-        ),
-        default=0.0,
-    )
-    # A member declares its own minimum runway, but one origin serves the whole
-    # ladder: raising it to one member's minimum carries every mate past theirs.
-    # The concentric radius their mutual displacement implies is the demand the
-    # ladder states jointly, so a declared minimum joins it only on a lone
-    # member, and only when short by a coordinate this frame can express.
-    if len(candidates) == 1:
-        (solo,) = candidates
-        shortfall = (
-            solo.required_runway
-            - (solo.axis_coordinate - solo.launch_coordinate) * run_sign
-        )
-        if shortfall > COORD_TOLERANCE:
-            radius_deficit = max(radius_deficit, shortfall)
-    return actual_origins[0] + run_sign * max(0.0, radius_deficit)
-
-
-def _corridor_hold_shift(
-    candidates: Sequence[_SettledTurnCandidate],
-    origin: float,
-    lane_offsets: Mapping[tuple[str, str, str], float],
-    ctx: _RoutingCtx,
-) -> float:
-    """How far a ladder must travel to stand inside its members' corridors.
-
-    A planned turn stands where its ladder's origin puts it, so the origin is
-    the only point at which the clearance can be applied.
-
-    The ladder travels rigidly, so one shift has to satisfy every member.
-    Where none does, the corridors it crosses are sized for fewer lanes than
-    they carry, and the origin stands as the ladder's own geometry states it.
-    """
-    lo_shift = -math.inf
-    hi_shift = math.inf
-    for candidate in candidates:
-        seated = origin + lane_offsets[candidate.edge_key]
-        band = _turn_corridor_band(candidate, seated, ctx)
-        if band is None:
-            continue
-        lo_shift = max(lo_shift, band.lo - seated)
-        hi_shift = min(hi_shift, band.hi - seated)
-    allowed = resolved_band(lo_shift, hi_shift)
-    return 0.0 if allowed is None else allowed.hold(0.0)
-
-
-def _settled_exit_turns(
-    routes: Iterable[RoutedPath],
-    ctx: _RoutingCtx,
-    pending_plan_ids: frozenset[ExitTurnPlanId],
-) -> Mapping[tuple[str, str, str], SettledExitTurn]:
-    """Read deferred source turns from the jointly seated route population.
-
-    A route drawn on its corridor record holds its seat: its turn settles
-    where it was drawn, and no ladder moves it."""
-    if ctx.exit_turns is None or not pending_plan_ids:
-        return MappingProxyType({})
-    candidates: list[_SettledTurnCandidate] = []
-
-    for route in routes:
-        membership = ctx.exit_turns.membership_for_edge(route.edge)
-        if membership is None or membership.plan.id not in pending_plan_ids:
-            continue
-        assignment = membership.assignment
-        if assignment is None:
-            continue
-        allocated_turn = _allocated_turn(
-            route, assignment.run_direction, assignment.turn_direction
-        )
-        if allocated_turn is None:
-            continue
-        run_direction, turn_direction, rank = allocated_turn
-        axis = direction_axis(run_direction).point_index
-        launch_coordinate = route.points[rank - 1][axis]
-        axis_coordinate = route.points[rank][axis]
-        runway = abs(axis_coordinate - launch_coordinate)
-        candidates.append(
-            _SettledTurnCandidate(
-                route=route,
-                edge_key=(route.edge.source, route.edge.target, route.line_id),
-                heading=_SettledTurnHeading(
-                    membership.plan.id,
-                    route.edge.source,
-                    run_direction,
-                    turn_direction,
-                    (
-                        membership.axis.pinning_group_id
-                        if membership.axis is not None
-                        else None
-                    ),
-                ),
-                entry_group_id=assignment.entry_group_id,
-                rank=rank,
-                lane_rank=assignment.source_lane_rank,
-                launch_coordinate=launch_coordinate,
-                required_runway=(
-                    assignment.minimum_runway
-                    if assignment.minimum_runway is not None
-                    else runway
-                ),
-                axis_coordinate=axis_coordinate,
-                corner_offsets=route.concentric_corner_offsets_by_segment.get(
-                    rank, (None, None)
-                ),
-                validate_corner_radii=EmissionRole.TERMINAL in assignment.roles,
-            )
-        )
-    from nf_metro.layout.routing.centrelines import drawn_on_record
-
-    settled: dict[tuple[str, str, str], SettledExitTurn] = {}
-    for candidate in candidates:
-        if drawn_on_record(ctx, candidate.edge_key):
-            settled[candidate.edge_key] = SettledExitTurn(
-                candidate.run_direction,
-                candidate.turn_direction,
-                candidate.launch_coordinate,
-                abs(candidate.axis_coordinate - candidate.launch_coordinate),
-                candidate.axis_coordinate,
-                candidate.corner_offsets,
-                candidate.validate_corner_radii,
-            )
-    candidates = [c for c in candidates if c.edge_key not in settled]
-    ladders = _settled_turn_ladders(candidates)
-    members: defaultdict[_SettledTurnLadder, list[_SettledTurnCandidate]] = defaultdict(
-        list
-    )
-    for candidate in candidates:
-        members[ladders[(candidate.heading, candidate.entry_group_id)]].append(
-            candidate
-        )
-    lane_offsets: dict[tuple[str, str, str], float] = {}
-    for cohort_candidates in members.values():
-        lane_index = {
-            lane_rank: index
-            for index, lane_rank in enumerate(
-                sorted({candidate.lane_rank for candidate in cohort_candidates})
-            )
-        }
-        for candidate in cohort_candidates:
-            lane_offsets[candidate.edge_key] = (
-                right_normal_axis_sign(candidate.turn_direction)
-                * lane_index[candidate.lane_rank]
-                * ctx.offset_step
-            )
-    origin_by_ladder: dict[_SettledTurnLadder, float] = {}
-    for ladder, cohort_candidates in members.items():
-        origin = _ladder_origin(ladder, cohort_candidates, lane_offsets, ctx)
-        origin_by_ladder[ladder] = origin + _corridor_hold_shift(
-            cohort_candidates, origin, lane_offsets, ctx
-        )
-    translated_axes = {
-        candidate.edge_key: (
-            origin_by_ladder[ladders[(candidate.heading, candidate.entry_group_id)]]
-            + lane_offsets[candidate.edge_key]
-        )
-        for candidate in candidates
-    }
-    reference_axes = {
-        ladder: min(
-            (translated_axes[candidate.edge_key] for candidate in cohort_candidates),
-            key=lambda coordinate: coordinate * ladder.heading.run_direction.sign,
-        )
-        for ladder, cohort_candidates in members.items()
-    }
-    for candidate in candidates:
-        route = candidate.route
-        rank = candidate.rank
-        translated_axis = translated_axes[candidate.edge_key]
-        existing_bases = route.concentric_corner_bases_by_segment.get(
-            rank, (None, None)
-        )
-        offset_out = (
-            candidate.corner_offsets[1]
-            if candidate.corner_offsets[1] is not None
-            else 0.0
-        )
-        base_radius_out = (
-            existing_bases[1]
-            if existing_bases[1] is not None
-            else (
-                route.curve_radii[rank]
-                if route.curve_radii is not None and rank < len(route.curve_radii)
-                else ctx.curve_radius
-            )
-        )
-        ladder = ladders[(candidate.heading, candidate.entry_group_id)]
-        _reseat_concentric_flanking(
-            route,
-            rank,
-            translated_axis,
-            axis=direction_axis(candidate.run_direction).point_index,
-            offset_in=translated_axis - reference_axes[ladder],
-            offset_out=offset_out,
-            base_radius=ctx.curve_radius,
-            base_radius_out=base_radius_out,
-        )
-        settled[candidate.edge_key] = SettledExitTurn(
-            candidate.run_direction,
-            candidate.turn_direction,
-            candidate.launch_coordinate,
-            abs(translated_axis - candidate.launch_coordinate),
-            translated_axis,
-            route.concentric_corner_offsets_by_segment.get(
-                rank, candidate.corner_offsets
-            ),
-            candidate.validate_corner_radii,
-        )
-    return MappingProxyType(settled)
-
-
-def _adopt_allocated_pending_paths(
-    candidates: Iterable[RoutedPath],
-    population: Iterable[RoutedPath],
-    ctx: _RoutingCtx,
-    pending_plan_ids: frozenset[ExitTurnPlanId],
-) -> None:
-    """Copy the gap population's final representative onto each pending member."""
-    assert ctx.exit_turns is not None
-    allocated: dict[tuple[str, str, str], RoutedPath] = {}
-    for route in population:
-        membership = ctx.exit_turns.membership_for_edge(route.edge)
-        if membership is None or membership.plan.id not in pending_plan_ids:
-            continue
-        assignment = membership.assignment
-        if (
-            assignment is None
-            or _allocated_turn(
-                route, assignment.run_direction, assignment.turn_direction
-            )
-            is None
-        ):
-            continue
-        allocated[(route.edge.source, route.edge.target, route.line_id)] = route
-    for route in candidates:
-        source = allocated.get((route.edge.source, route.edge.target, route.line_id))
-        if source is None or source is route:
-            continue
-        route.points[:] = source.points
-        route.curve_radii = (
-            None if source.curve_radii is None else list(source.curve_radii)
-        )
-        route.gap_slots[:] = source.gap_slots
-        route.trunk_slot = source.trunk_slot
-        route.concentric_corner_offsets_by_segment = dict(
-            source.concentric_corner_offsets_by_segment
-        )
-        route.concentric_corner_bases_by_segment = dict(
-            source.concentric_corner_bases_by_segment
-        )
 
 
 def _route_template(
@@ -1056,41 +594,18 @@ def _plan_source_turnouts(
             )
 
 
-def _settle_plannable_short_destination_cohorts(
+def _short_destination_row_demands(
     routes: list[RoutedPath],
     graph: MetroGraph,
     ctx: _RoutingCtx,
     scaffold: RouteSemanticScaffold,
     *,
     allow_clearance_requirements: bool,
-) -> tuple[
-    Mapping[tuple[str, str, str], SettledExitTurn],
-    tuple[BoundaryClearanceRequirement, ...],
-]:
-    """Publish the row demand of complete short-run cohorts too short for
-    their corners, with the exit turns their members draw."""
-    settled_turns: dict[tuple[str, str, str], SettledExitTurn] = {}
+) -> tuple[BoundaryClearanceRequirement, ...]:
+    """The row demand of complete short-run cohorts too short for their
+    corners."""
     if not allow_clearance_requirements:
-        return MappingProxyType(settled_turns), ()
-
-    def settled_turn(
-        route: RoutedPath,
-        assignment: ExitTurnAssignment,
-        points: Sequence[tuple[float, float]],
-    ) -> SettledExitTurn:
-        assert assignment.run_direction is not None
-        assert assignment.turn_direction is not None
-        assert assignment.minimum_runway is not None
-        rank = len(points) - 3
-        return SettledExitTurn(
-            assignment.run_direction,
-            assignment.turn_direction,
-            points[rank - 1][0],
-            assignment.minimum_runway,
-            points[rank][0],
-            route.concentric_corner_offsets_by_segment.get(rank, (None, None)),
-            False,
-        )
+        return ()
 
     requirements: dict[_BoundaryRequirementKey, BoundaryClearanceRequirement] = {}
     for bundle in iter_plannable_short_same_destination_bundles(
@@ -1108,7 +623,6 @@ def _settle_plannable_short_destination_cohorts(
         slots = same_destination_approach_slots(bundle, graph, ctx.offset_step)
         cohort_member_ids = {scaffold.member_id_by_edge[edge] for edge in resolved}
         replannable_plan_ids: set[str] = set()
-        memberships = {}
         if ctx.exit_turns is not None:
             for route, _tail in bundle.entries:
                 membership = ctx.exit_turns.membership_for_edge(route.edge)
@@ -1124,7 +638,6 @@ def _settle_plannable_short_destination_cohorts(
                     and route.exit_turn_segment_rank == len(route.points) - 3
                 ):
                     replannable_plan_ids.add(str(membership.plan.id))
-                    memberships[id(route)] = membership
         proposals = feasible_same_destination_approach_proposals(
             graph,
             routes,
@@ -1151,17 +664,7 @@ def _settle_plannable_short_destination_cohorts(
         if requirement is None:
             continue
         _record_boundary_clearance_requirement(requirements, requirement)
-        for proposal in proposals:
-            route = proposal.route
-            membership = memberships.get(id(route))
-            if membership is None or membership.assignment is None:
-                continue
-            settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
-                settled_turn(route, membership.assignment, route.points)
-            )
-    return MappingProxyType(settled_turns), tuple(
-        requirements[key] for key in sorted(requirements)
-    )
+    return tuple(requirements[key] for key in sorted(requirements))
 
 
 def build_member_geometry_execution(
@@ -1173,15 +676,9 @@ def build_member_geometry_execution(
     convergence_plans: tuple[ConvergencePlan, ...] = (),
     complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
     reservation_ids_by_member: Mapping[EmissionMemberId, tuple[str, ...]] | None = None,
-    pending_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
-    settled_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     allow_clearance_requirements: bool = False,
 ) -> MemberGeometryExecution:
     """Freeze each eligible non-convergence member's sole production template."""
-    cohort_settled_turns: Mapping[tuple[str, str, str], SettledExitTurn] = (
-        MappingProxyType({})
-    )
-    clearance_requirements: tuple[BoundaryClearanceRequirement, ...] = ()
     convergence_edges = frozenset(
         edge
         for plan in convergence_plans
@@ -1238,56 +735,20 @@ def build_member_geometry_execution(
 
             del ctx.built_routes[system_start:]
 
-        candidate_routes = [candidate.route for candidate in candidates]
         # Each channel pass ranks a gap over its whole population, and the freeze
         # makes that rank permanent, so the immutable convergence strokes travel
         # with the candidates rather than being discovered after the fact.
-        member_population = [*candidate_routes, *context_routes]
-        deferred_exit_turn_ownership: list[
-            tuple[RoutedPath, str | None, int | None]
-        ] = []
-        if settled_exit_turn_plan_ids:
-            for route in candidate_routes:
-                if route.exit_turn_plan_id not in settled_exit_turn_plan_ids:
-                    continue
-                deferred_exit_turn_ownership.append(
-                    (route, route.exit_turn_axis_id, route.exit_turn_segment_rank)
-                )
-                route.exit_turn_axis_id = None
-                route.exit_turn_segment_rank = None
-        cohort_settled_turns, clearance_requirements = (
-            _settle_plannable_short_destination_cohorts(
-                member_population,
-                graph,
-                ctx,
-                scaffold,
-                allow_clearance_requirements=allow_clearance_requirements,
-            )
+        member_population = [
+            *(candidate.route for candidate in candidates),
+            *context_routes,
+        ]
+        clearance_requirements = _short_destination_row_demands(
+            member_population,
+            graph,
+            ctx,
+            scaffold,
+            allow_clearance_requirements=allow_clearance_requirements,
         )
-        if pending_exit_turn_plan_ids:
-            allocation_population = [
-                *ctx.built_routes[built_start:],
-                *context_routes,
-            ]
-            allocated_turns = _settled_exit_turns(
-                allocation_population,
-                ctx,
-                pending_exit_turn_plan_ids,
-            )
-            _adopt_allocated_pending_paths(
-                candidate_routes,
-                allocation_population,
-                ctx,
-                pending_exit_turn_plan_ids,
-            )
-        else:
-            allocated_turns = MappingProxyType({})
-        settled_exit_turns = MappingProxyType(
-            {**allocated_turns, **cohort_settled_turns}
-        )
-        for route, axis_id, segment_rank in deferred_exit_turn_ownership:
-            route.exit_turn_axis_id = axis_id
-            route.exit_turn_segment_rank = segment_rank
         _size_concentric_cohorts(
             member_population,
             ctx.curve_radius,
@@ -1336,7 +797,6 @@ def build_member_geometry_execution(
         plans,
         MappingProxyType(failures),
         MappingProxyType({plan.edge: plan for plan in plans}),
-        settled_exit_turns,
         MappingProxyType(semantic_corner_templates),
         clearance_requirements,
     )
@@ -1420,7 +880,6 @@ def settle_member_geometry_corner_cohorts(
         plans,
         execution.failure_reasons,
         MappingProxyType({plan.edge: plan for plan in plans}),
-        execution.settled_exit_turns,
         MappingProxyType(templates),
         execution.clearance_requirements,
     )

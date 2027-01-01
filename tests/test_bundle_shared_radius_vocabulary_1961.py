@@ -110,7 +110,7 @@ def test_exit_turn_corner_is_anchored_apart_while_its_neighbour_re_anchors() -> 
 
     On ``secC__exit_right -> secE__entry_left`` lines ``a`` and ``b`` each own
     an exit turn at their first corner (``exit_turn_segment_rank == 1``), seated by
-    ``_settled_exit_turns``.  That corner is excluded from every concentric fan and
+    its exit-turn plan.  That corner is excluded from every concentric fan and
     keeps its plan radius (``a`` 10, ``b`` 14).  The neighbouring corner owns no
     exit turn, so it is a fan member and re-anchors to seat the fan's innermost lane
     at ``CURVE_RADIUS`` (``a`` 14, ``b`` 10).  An exclusion wide enough to also drop

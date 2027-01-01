@@ -44,7 +44,7 @@ from nf_metro.layout.routing.intra_handlers import (
 from nf_metro.layout.routing.normalize import (
     _size_concentric_cohorts,
     _unify_coincident_corner_radii,
-    assert_planned_exit_turn_radii,
+    assert_record_turn_radii,
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
@@ -360,9 +360,6 @@ def _route_edges_in_context(  # noqa: C901
             if reservations is None
             else build_reserved_corridors(graph, reservations, reservation_translations)
         ),
-        prior_exit_turn_dispositions=(
-            None if reservations is None else dict(reservations.exit_turn_dispositions)
-        ),
     )
     from nf_metro.layout.route_plan import build_route_plan_observer
     from nf_metro.layout.routing.member_geometry import (
@@ -448,7 +445,6 @@ def _route_edges_in_context(  # noqa: C901
             ),
             boundary_clearance_owner_ids=published_owner_ids,
             member_geometry_plans=published_member_geometry,
-            exit_turn_dispositions=planning.exit_turn_dispositions,
         )
     # Route into the context's own list so handlers can read the routes settled
     # so far (a wrap clearing an already-placed sibling channel); it grows as
@@ -556,7 +552,7 @@ def _route_edges_in_context(  # noqa: C901
     planned_segments = snapshot_exit_turn_segments(routes, emitted_exit_turn_plans)
     _spread_diagonal_bundles(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "diagonal spreading")
-    assert_planned_exit_turn_radii(routes, ctx, member_geometry)
+    assert_record_turn_radii(routes, ctx, member_geometry)
     _clear_bypass_v_label_strikes(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "bypass label clearance")
     off_record = [

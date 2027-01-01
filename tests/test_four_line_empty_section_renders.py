@@ -1,5 +1,4 @@
-"""A settled re-route that rebuilds exit turns from the prior disposition
-renders."""
+"""Two four-line maps with an empty section render."""
 
 from __future__ import annotations
 
@@ -9,10 +8,7 @@ import pytest
 
 from nf_metro.api import render_string
 
-# The prior-disposition exit-turn rebuild must start from the offsets the
-# observation was handed; from offsets the provisional build already moved, the
-# re-route differs from the pass it settles.
-OFFSET_REBUILD_REPROS = {
+FOUR_LINE_MAPS = {
     "four_line_bypass": """\
 %%metro line: l0 | Assemble | #e6194b
 %%metro line: l1 | Polish | #3cb44b
@@ -70,6 +66,6 @@ def _render(text: str) -> str:
         return render_string(text)
 
 
-@pytest.mark.parametrize("name", sorted(OFFSET_REBUILD_REPROS))
-def test_a_prior_disposition_rebuild_renders(name: str) -> None:
-    assert _render(OFFSET_REBUILD_REPROS[name]).lstrip().startswith("<")
+@pytest.mark.parametrize("name", sorted(FOUR_LINE_MAPS))
+def test_a_four_line_map_with_an_empty_section_renders(name: str) -> None:
+    assert _render(FOUR_LINE_MAPS[name]).lstrip().startswith("<")

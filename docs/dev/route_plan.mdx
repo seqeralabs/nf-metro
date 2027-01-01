@@ -109,13 +109,13 @@ An unsupported group produces a deterministic diagnostic and makes the route sys
 Supported handlers consume the committed assignment during planning.
 They may build the rest of the path with their established family logic, but the source-side turn is seated on the planned axis.
 When a turn shares a row or column gap with other routes, it is drawn on its corridor-record seat.
-The axis and signed corner offset read from where it is drawn return to the exit-turn planner before it publishes the complete plan.
+The exit-turn planner reads the turn's axis from that seat.
 The planner owns axes and transition requirements, and templates only realize those decisions as points and radii.
 Lanes are the lane plan's: the planner reads each source lane from the record at the exit port and never writes a station offset.
 Its published nest order (`ExitTurnPlan.nest_order`) is the order the two start legs of one planned plan nest in where they share a trunk slot; every other pair at a trunk anchor's corner nests by its lanes in the lane plan, on a horizontal run, a line whose run carries on level through the node meeting a leaving leg beyond, and a joining leg before, every line whose run ends there.
 
 Every downstream route-mutating pass is ratcheted against a snapshot of the owned segments and transitions.
-`assert_planned_exit_turn_radii` checks a settled planned turn's declared seat and derives the expected radius with `concentric_corner_radius_at`.
+`assert_record_turn_radii` checks every corner of a route drawn on its corridor record against the record's vertices and the radii the member-geometry freeze gave it.
 Moving, dropping or replacing one raises an invariant error naming its route system and connectors.
 A lane transition must preserve every pairwise source-lane order at its target, and planning fails if it cannot.
 The final runtime check uses the geometry the renderer draws, verifies structural anchors and runway, and confirms that each assignment was consumed once.
