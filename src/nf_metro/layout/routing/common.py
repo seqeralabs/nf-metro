@@ -49,7 +49,6 @@ from nf_metro.layout.routing.grid_order import (
     Placed,
     PlacedCoord,
     Run,
-    choosing,
     require,
     run_meets,
 )
@@ -3408,12 +3407,8 @@ def _inter_row_band_fits(upper_bottom: float, lower_top: float) -> bool:
 
     True when the band keeps ``inter_row_edge_clearance()`` below the upper
     row's bottom edge and ``inter_row_header_clearance()`` above the lower
-    row's header badge.  When it does not, a centred run grazes one edge, so a
-    route prefers a different channel (the around-below loop / canvas-bottom
-    dive) over this band.
+    row's header badge.  When it does not, a centred run grazes one edge.
     """
-    if choosing():
-        return True
     return (
         upper_bottom + inter_row_edge_clearance()
         <= lower_top - inter_row_header_clearance()

@@ -73,3 +73,15 @@ def test_a_crossing_test_without_a_run_raises_while_choosing() -> None:
     assert _h_segment_crosses_other_section(graph, 0.0, 10.0, 0.0, set()) is False
     with deciding(graph), pytest.raises(MissingProvenance):
         _h_segment_crosses_other_section(graph, 0.0, 10.0, 0.0, set())
+
+
+def test_only_the_counter_flow_guard_reads_a_row_gaps_width() -> None:
+    """Placement widens a row gap to hold the runs through it, so no routing
+    decision asks whether a gap fits a run: the width test is read only by the
+    guard that checks a finished render."""
+    readers = {
+        path.relative_to(SRC).as_posix()
+        for path in SRC.rglob("*.py")
+        if "_inter_row_band_fits" in path.read_text()
+    }
+    assert readers == {"layout/routing/common.py", "layout/phases/guards.py"}

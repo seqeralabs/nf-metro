@@ -28,7 +28,6 @@ from nf_metro.layout.route_reservations import (
     RowGapRegion,
     drawn_corridor_containment,
 )
-from nf_metro.layout.routing import common
 from nf_metro.layout.routing.common import (
     _center_inter_row_channel,
     centre_inter_column_channel,
@@ -152,17 +151,9 @@ def test_reserved_row_corridor_keeps_both_of_its_declared_clearances() -> None:
         assert drawn.positive_side_slack >= -0.01
 
 
-def test_a_reserved_band_is_used_without_consulting_the_raw_gap(monkeypatch) -> None:
-    """The narrow-gap fallback is unreachable for a corridor that owns a band.
-
-    The fallback is guarded by ``_inter_row_band_fits`` on the raw edges, so a
-    reserved channel that never asks that question can never take it.
-    """
-
-    def _refuse(*_args: float) -> bool:
-        raise AssertionError("a reserved corridor consulted the raw gap")
-
-    monkeypatch.setattr(common, "_inter_row_band_fits", _refuse)
+def test_a_reserved_band_is_used_without_consulting_the_raw_gap() -> None:
+    """The narrow-gap fallback is unreachable for a corridor that owns a band:
+    its channel sits in the band whatever the raw row edges."""
     # Raw edges far too close together for either clearance: without the
     # reservation this is exactly the case that biases the run to the header.
     placed = _center_inter_row_channel(

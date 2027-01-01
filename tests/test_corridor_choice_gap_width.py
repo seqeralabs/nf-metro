@@ -253,7 +253,6 @@ def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
         mp.setattr(handlers, "decide_corridor_paths", decided)
         mp.setattr(envelope_settlement, "apply_translation", translated)
         mp.setattr(routing_common, "_inter_row_band_fits", fits)
-        mp.setattr(handlers, "_inter_row_band_fits", fits)
         yield
 
 

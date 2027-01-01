@@ -1154,7 +1154,12 @@ def is_near_vertical_drop(dx: float, dy: float) -> bool:
     The hop is within ``JUNCTION_MARGIN`` horizontally and far steeper than it is
     wide.
     """
-    return abs(dx) <= JUNCTION_MARGIN + COORD_TOLERANCE and abs(dy) > abs(dx) * 3
+    return within_junction_column(dx) and abs(dy) > abs(dx) * 3
+
+
+def within_junction_column(dx: float) -> bool:
+    """Whether a hop *dx* wide stays within ``JUNCTION_MARGIN`` of its column."""
+    return abs(dx) <= JUNCTION_MARGIN + COORD_TOLERANCE
 
 
 def _compute_bypass_gap_indices(

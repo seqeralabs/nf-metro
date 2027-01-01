@@ -9,7 +9,6 @@ The claim space is documented in ``docs/dev/inter_section_dispatch.mdx``.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -90,7 +89,6 @@ from nf_metro.layout.routing.common import (
     Direction,
     RoutedPath,
     _center_inter_row_channel,
-    _inter_row_band_fits,
     _sections_in_col,
     _v_segment_crosses_other_section,
     bundle_width,
@@ -144,6 +142,7 @@ from nf_metro.layout.routing.context import (
     fan_turning_slots,
     is_near_vertical_drop,
     packed_cell_same_row_bypass,
+    within_junction_column,
 )
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
@@ -159,11 +158,9 @@ from nf_metro.layout.routing.grid_order import (
     PlacedCoord,
     Run,
     deciding,
-    key,
     one_band,
     order,
     past_far_edge,
-    placed_key,
     placed_order,
     reaches,
 )
@@ -647,7 +644,7 @@ class _InterFacts:
             and (
                 is_near_vertical_drop(self.dx, self.dy)
                 if one_band(self.graph, "y", self.src, self.tgt)
-                else is_near_vertical_drop(self.dx, math.inf)
+                else within_junction_column(self.dx)
             )
             and self.same_col
         )
@@ -1274,14 +1271,12 @@ def _left_entry_source_gap_fits(f: _InterFacts, gap_row: int) -> bool:
     Every branch leaving the source's row for an entry to its west and below
     passes that gap, so a feed that traverses it stays with the bundle it
     leaves in, and with its own line's other branches, down to the row each
-    one peels off at.  The gap must hold the run, and none of the three
-    moving legs may cross another section: the turn beside the source, the
+    one peels off at.  Placement widens the gap to hold the run, so none of
+    the three moving legs may cross another section: the turn beside the source, the
     traverse, and the descent down the target column's outward side past
     every row between.
     """
-    graph, src, tgt, ctx = f.graph, f.src, f.tgt, f.ctx
-    if not _gap_above_holds_run(graph, gap_row):
-        return False
+    src, tgt, ctx = f.src, f.tgt, f.ctx
     gy = _gap_above_channel_y(ctx, gap_row)
     _fan, pos_n, _delta, corner_x = _wrap_fan_geometry(
         ctx, f.edge, src, f.i, f.n, Direction.D
@@ -2289,11 +2284,8 @@ def _merge_branch_level(f: _InterFacts) -> CorridorLevel | None:
     if trunk_by is None:
         return CorridorLevel.RISE
     placed = merge.trunk_placed[f.edge.target]
-    if placed_key(f.graph, "y", placed, trunk_by) == key(f.graph, "y", f.src):
-        rises = vertical_direction(trunk_by - f.src.y) is Direction.U
-    else:
-        rises = placed_order(f.graph, "y", placed, trunk_by, f.src) is Order.AFTER
-    return CorridorLevel.RISE if rises else None
+    below = placed_order(f.graph, "y", placed, trunk_by, f.src)
+    return CorridorLevel.RISE if below is not Order.BEFORE else None
 
 
 _LevelChooser = Callable[[_InterFacts, CorridorPath], CorridorLevel | None]
@@ -3293,12 +3285,10 @@ def _bypass_level(
     ):
         return None
     trunk = _bypass_trunk_y(f, shape, own_track=False)
-    placed = trunk.placed
-    if placed_key(f.graph, "y", placed, trunk.base_y) == key(f.graph, "y", f.src):
-        rises = trunk.base_y < f.src.y - COORD_TOLERANCE
-    else:
-        rises = placed_order(f.graph, "y", placed, trunk.base_y, f.src) is Order.AFTER
-    return CorridorLevel.RISE if rises else None
+    below = placed_order(
+        f.graph, "y", trunk.placed, trunk.base_y, f.src, COORD_TOLERANCE
+    )
+    return CorridorLevel.RISE if below is Order.AFTER else None
 
 
 def _bypass_geometry_at(
@@ -6758,28 +6748,6 @@ def gap_above_channel_y(
     return _center_inter_row_channel(gap_top, gap_bottom, reserved=reserved)
 
 
-def _gap_above_band_fits(graph: MetroGraph, tgt_row: int) -> bool:
-    """Whether the band above *tgt_row* is an inter-row gap a route may traverse.
-
-    The gap holds a run only when it clears both the upper row's bottom edge and
-    the target row's header badge (:func:`_inter_row_band_fits`); otherwise a
-    centred run grazes one of them.  Above the topmost row there is no gap, only
-    canvas headroom over the whole map, so this is False there.
-    """
-    return section_lies_before(graph, "y", tgt_row) and _inter_row_band_fits(
-        *gap_above_row(graph, tgt_row)
-    )
-
-
-def _gap_above_holds_run(graph: MetroGraph, tgt_row: int) -> bool:
-    """Whether a run may take the band above *tgt_row* by its width: an
-    inter-row gap that fits it (:func:`_gap_above_band_fits`), or the canvas
-    headroom above the topmost row, which grows to fit."""
-    return not section_lies_before(graph, "y", tgt_row) or _gap_above_band_fits(
-        graph, tgt_row
-    )
-
-
 def _takes_gap_above(f: _InterFacts, fits: Callable[[_InterFacts], bool]) -> bool:
     """Whether a wrap into *f*'s entry traverses the band above the target row:
     as the approach record says, else where the leaf *fits* it.  Above the
@@ -6820,14 +6788,12 @@ def _right_entry_gap_above_fits(f: _InterFacts) -> bool:
     """Whether a RIGHT-entry feed fits the band above the target row.
 
     The route runs its long horizontal in that band, then drops straight down
-    the RIGHT side of the target column into the port.  The band must hold the
-    run (:func:`_gap_above_holds_run`), and the horizontal must cross no
-    section interior between the source and the target's right edge.
+    the RIGHT side of the target column into the port.  Placement widens the
+    band to hold the run, so the horizontal need only cross no section interior
+    between the source and the target's right edge.
     """
     graph, src, entry_port, tgt_row = f.graph, f.src, f.tgt, f.tgt_row
     assert tgt_row is not None
-    if not _gap_above_holds_run(graph, tgt_row):
-        return False
     gy = _gap_above_channel_y(f.ctx, tgt_row)
 
     ep_section = (
@@ -6858,16 +6824,13 @@ def _left_entry_gap_above_fits(f: _InterFacts) -> bool:
     The mirror of :func:`_right_entry_gap_above_fits`.  The route leads out
     right of the source, drops into the band just above the target row, runs
     LEFTWARD along it, then drops down the LEFT (outward) side of the target
-    column into the port.  The band must hold the run
-    (:func:`_gap_above_holds_run`), and none of the three moving legs may cross
-    another section interior: the source-side descent (a source stacked above a
-    *wider* neighbour would drop into it), the band traverse, and the
-    target-side descent.
+    column into the port.  Placement widens the band to hold the run, so none
+    of the three moving legs may cross another section interior: the
+    source-side descent (a source stacked above a *wider* neighbour would drop
+    into it), the band traverse, and the target-side descent.
     """
-    graph, src, tgt, ctx = f.graph, f.src, f.tgt, f.ctx
+    src, tgt, ctx = f.src, f.tgt, f.ctx
     assert f.tgt_row is not None
-    if not _gap_above_holds_run(graph, f.tgt_row):
-        return False
     gy = _gap_above_channel_y(ctx, f.tgt_row)
     _fan, pos_n, _delta, corner_x = _wrap_fan_geometry(
         ctx, f.edge, src, f.i, f.n, Direction.D
@@ -6953,7 +6916,7 @@ class _BandHopGeometry(NamedTuple):
 def _band_hop_geometry(f: _InterFacts) -> _BandHopGeometry | None:
     """Resolve a LEFT-entry band-hop's channels, columns, and fan.
 
-    Returns ``None`` when either band is missing/too narrow, the two bands are
+    Returns ``None`` when either band is missing, the two bands are
     not separated by an intervening row, or no clear descent column exists left
     of the source within the trap.
     """
@@ -6961,12 +6924,7 @@ def _band_hop_geometry(f: _InterFacts) -> _BandHopGeometry | None:
     assert f.src_row is not None and f.tgt_row is not None
     band0_top, band0_bottom = gap_above_row(graph, f.src_row + 1)
     band1_top, band1_bottom = gap_above_row(graph, f.tgt_row)
-    # Both bands must clear the edge above and the next row's header badge below:
-    # the band0 traverse runs above the intervening row, whose header can protrude
-    # up into the gap, and band1 is where the branch descends past the target.
-    if band0_bottom <= band0_top or not _inter_row_band_fits(band0_top, band0_bottom):
-        return None
-    if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):
+    if band0_bottom <= band0_top or band1_bottom <= band1_top:
         return None
     if band1_top <= band0_bottom + COORD_TOLERANCE:
         return None  # the hop needs a row between the two bands

@@ -215,25 +215,28 @@ def carrier(graph: MetroGraph, station: Station, axis: str) -> Section | None:
     return graph.sections.get(station.section_id or "")
 
 
-def key(graph: MetroGraph, axis: str, station: Station) -> tuple[int, int] | None:
-    """*station*'s grid order along *axis*: its slot, then, inside a gap, 0
-    when the band before the gap carries it and 1 when the band after does."""
-    section = carrier(graph, station, axis)
+def _key_in(
+    graph: MetroGraph, axis: str, section: Section | None, v: float
+) -> tuple[int, int] | None:
+    """The grid order of *v* carried by *section*: its slot, then, inside a
+    gap, 0 when the band before the gap carries it and 1 when the band after
+    does."""
     if section is None:
         return None
-    s = _slot_in(graph, axis, section, coord(station, axis))
+    s = _slot_in(graph, axis, section, v)
     return s, (1 if s % 2 and 2 * span(section, axis)[0] > s else 0)
+
+
+def key(graph: MetroGraph, axis: str, station: Station) -> tuple[int, int] | None:
+    """*station*'s grid order along *axis* (:func:`_key_in`)."""
+    return key_at(graph, axis, station, coord(station, axis))
 
 
 def key_at(
     graph: MetroGraph, axis: str, station: Station, v: float
 ) -> tuple[int, int] | None:
     """:func:`key` of *station* standing at *v* along *axis*."""
-    section = carrier(graph, station, axis)
-    if section is None:
-        return None
-    s = _slot_in(graph, axis, section, v)
-    return s, (1 if s % 2 and 2 * span(section, axis)[0] > s else 0)
+    return _key_in(graph, axis, carrier(graph, station, axis), v)
 
 
 def placed_key(
@@ -247,24 +250,18 @@ def placed_key(
     if isinstance(placed, At):
         return key(graph, axis, placed.station)
     origin = placed.station
-    section: Section | None
     if isinstance(origin, Section):
-        section = origin
-    elif origin.id in graph.junctions:
+        return _key_in(graph, axis, origin, v)
+    if origin.id in graph.junctions:
         return key(graph, axis, origin)
-    else:
-        section = carrier(graph, origin, axis)
-    if section is None:
-        return None
-    s = _slot_in(graph, axis, section, v)
-    return s, (1 if s % 2 and 2 * span(section, axis)[0] > s else 0)
+    return key_at(graph, axis, origin, v)
 
 
 def levelled(graph: MetroGraph, axis: str, a: Station, b: Station) -> bool:
     """Whether placement set *a* and *b*, carried by different bands, on one y:
     a fold's side exit it levelled with the side entry it feeds
     (:attr:`~nf_metro.parser.model.Port.levelled_with`).  A widening after the
-    choice may part them; the choice still reads what placement decided."""
+    choice may part them; the choice reads what placement decided."""
     if axis != "y":
         return False
     for exit_, entry in ((a, b), (b, a)):
@@ -383,15 +380,21 @@ def past_far_edge(
 
 
 def placed_order(
-    graph: MetroGraph, axis: str, placed: Placed, v: float, station: Station
+    graph: MetroGraph,
+    axis: str,
+    placed: Placed,
+    v: float,
+    station: Station,
+    tol: float = 0.0,
 ) -> Order:
     """Where *station* lies from coordinate *v* (placed as *placed* states)
-    along *axis*: by grid order, or in pixels when one band carries both."""
+    along *axis*: by grid order, or in pixels (within *tol*) when one band
+    carries both."""
     kv, ks = placed_key(graph, axis, placed, v), key(graph, axis, station)
     if kv is not None and ks is not None and kv != ks:
         return Order.AFTER if ks > kv else Order.BEFORE
     d = coord(station, axis) - v
-    if d == 0:
+    if abs(d) <= tol:
         return Order.SAME
     return Order.AFTER if d > 0 else Order.BEFORE
 
