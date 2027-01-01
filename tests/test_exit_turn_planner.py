@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -1047,9 +1047,27 @@ def test_record_turn_validator_rejects_a_changed_corner_radius(
         _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
 
 
-def test_record_turn_validator_skips_without_exit_turn_planning() -> None:
+def test_record_turn_validator_skips_without_exit_turn_planning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        routing_core, "assert_record_turn_radii", lambda *args: calls.append(args)
+    )
+    _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
+    routes, ctx, member_geometry = calls[-1]
+    route = next(
+        item
+        for item in routes
+        if item.curve_radii
+        and drawn_on_record(ctx, (item.edge.source, item.edge.target, item.line_id))
+    )
+    route.curve_radii[0] += 1.0
+
+    with pytest.raises(ExitTurnInvariantError, match="corner radius"):
+        normalize.assert_record_turn_radii([route], ctx, member_geometry)
     normalize.assert_record_turn_radii(
-        [], SimpleNamespace(exit_turns=None), SimpleNamespace()
+        [route], replace(ctx, exit_turns=None), member_geometry
     )
 
 

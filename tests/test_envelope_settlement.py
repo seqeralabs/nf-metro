@@ -53,6 +53,7 @@ from nf_metro.layout.phases.guards import (
 from nf_metro.layout.phases.junctions import reanchor_junctions
 from nf_metro.layout.route_plan import (
     EmissionMemberId,
+    ExitTurnDisposition,
     GridSpan,
     build_route_plan_query,
 )
@@ -1370,6 +1371,36 @@ def test_settlement_freezes_semantic_ownership_but_adopts_reservation_ids() -> N
             realised_routes,
             realised_plan,
         )
+
+    planned, *other_exit_turns = observation.plan.exit_turn_plans
+    assert planned.disposition is ExitTurnDisposition.PLANNED
+    declined = replace(
+        planned,
+        disposition=ExitTurnDisposition.LEGACY,
+        legacy_reason="settlement-declined",
+        reference_id=None,
+    )
+    redeclined = replace(declined, legacy_reason="settlement-redeclined")
+    for frozen_verdict, realised_verdict in (
+        (planned, declined),
+        (declined, redeclined),
+    ):
+        with pytest.raises(
+            LayoutInvariantError,
+            match="changed route-system planning decisions",
+        ):
+            _assert_settlement_decisions_frozen(
+                frozen_routes,
+                replace(
+                    observation.plan,
+                    exit_turn_plans=(frozen_verdict, *other_exit_turns),
+                ),
+                observation.routes,
+                replace(
+                    observation.plan,
+                    exit_turn_plans=(realised_verdict, *other_exit_turns),
+                ),
+            )
 
     for route in realised_routes:
         if route.route_system_id is not None:
