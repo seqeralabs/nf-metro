@@ -282,6 +282,27 @@ test("a move still being drawn reaches the host before an undo, or leaving the m
   expect(await order("blur", none)).toEqual(["busy", "busy"]);
 });
 
+test("turning a section is one change, and loading another direction is none", async () => {
+  const turned = MAP.replace(
+    "subgraph prep [Preparation]\n",
+    (line) => `${line}        %%metro direction: TB\n`,
+  );
+  await open(MAP);
+  for (const source of [turned, MAP]) {
+    await open(source);
+    await page.waitForTimeout(1500);
+    expect(await messages("change")).toEqual([]);
+  }
+  await clear();
+  await page.frames()[1].evaluate(() => setSectionDirection("prep", "TB"));
+  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await page.waitForTimeout(1500);
+  const changes = await messages("change");
+  expect(changes).toHaveLength(1);
+  expect(changes[0].source).toContain("%%metro direction: TB");
+  expect((await messages("drawing"))[0].source).toBe(changes[0].source);
+});
+
 test("the drawing does not depend on the host's theme", async () => {
   await say({ type: "theme", theme: "dark" });
   const dark = await open(MAP);

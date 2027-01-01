@@ -32,7 +32,10 @@
 //            after any change made before them
 //   failed  {error}                     the renderer couldn't start
 (() => {
-  const PUBLISH_DELAY = 100;
+  // A change is sent with its drawing, so that what the drawing adds to it (a
+  // turned section's hand edit) is part of the same change; without one by
+  // then, it is sent alone.
+  const PUBLISH_DELAY = 3000;
   const send = (message) => parent.postMessage(message, location.origin);
 
   // The file's text as the host last sent or was sent it.
@@ -155,6 +158,8 @@
       discardFreeEdits();
       freeEdits = edits;
       editsAnchor = edits;
+      // Another file is not a change to the map shown, whatever differs.
+      settledLayout = null;
       if (files) setLogoFiles(acceptedLogoFiles(files));
       editor.setValue(body);
       editor.clearHistory();
