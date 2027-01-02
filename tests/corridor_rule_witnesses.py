@@ -773,6 +773,18 @@ _row(
 
 # ---- item orders
 
+_CROSSLINE_LOW = _says(
+    "low x:b|d",
+    "D LOW_WEIGHED read(main, report, side) over(FIRST_SECTION_TIE) "
+    "by[MAJORITY votes(TURN_ALONG_COUNTER+ b__exit_right>c__entry_top(side) 0 "
+    "start, TURN_ALONG_COUNTER+ c__exit_right>d__entry_left(report) 1 end, "
+    "TURN_INSIDE+ b__exit_right>c__entry_top(side) 0 end)]",
+)
+_CROSSLINE_SIDE_BELOW_REPORT = _below(
+    "x:b|d:D b__exit_right>c__entry_top(side)",
+    "x:b|d:U c__exit_right>d__entry_left(report)",
+)
+
 _row(
     CorridorRule.WEIGHED,
     TOPOLOGIES / "merge_feeders_three_columns.mmd",
@@ -789,18 +801,9 @@ _row(
     also=(
         Shown(
             TOPOLOGIES / "stacked_top_entry_flanked_riser_crossline.mmd",
-            records=_says(
-                "low x:b|d",
-                "D LOW_WEIGHED read(main, report, side) over(FIRST_SECTION_TIE) "
-                "by[MAJORITY votes(TURN_ALONG_COUNTER+ "
-                "b__exit_right>c__entry_top(side) 0 start, TURN_ALONG_COUNTER+ "
-                "c__exit_right>d__entry_left(report) 3 end)]",
-            ),
-            draws=_below(
-                "x:b|d:D b__exit_right>c__entry_top(side)",
-                "x:b|d:U c__exit_right>d__entry_left(report)",
-            ),
-            plant=_gut(co, "_TIED_MARGIN", 2.0),
+            records=_CROSSLINE_LOW,
+            draws=_CROSSLINE_SIDE_BELOW_REPORT,
+            plant=_gut(co, "_TIED_MARGIN", 3.0),
         ),
         Shown(
             TOPOLOGIES / "convergent_offrow_exit_climb.mmd",
@@ -1109,25 +1112,16 @@ _row(
 
 _row(
     CorridorRule.CHANNEL_ORDER,
-    TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
+    TOPOLOGIES / "inter_row_exempt_band_order.mmd",
     records=_says(
-        "order a<a+b",
-        "APART read([320, 376], [502, inf])",
-        "CHANNEL_ORDER read(a, a) by[MAJORITY votes(TURN_TOGETHER+ "
-        "source__exit_right>target__entry_left(a) 0 start, TURN_TOGETHER+ "
-        "source__exit_right>target__entry_left(a) 5 end); MAJORITY "
-        "votes(TURN_INSIDE+ tall__exit_right>target__entry_left(a) 0 end, "
-        "TURN_INSIDE+ tall__exit_right>target__entry_left(a) 0 start)]",
+        "order rnaseq<riboseq",
+        "CHANNEL_ORDER read(riboseq, rnaseq) by[MAJORITY votes(TURN_INSIDE+ "
+        "lvl__exit_right>report__entry_left(riboseq) 2 end, TURN_INSIDE+ "
+        "src__exit_right>model__entry_left(rnaseq) 2 start)]",
     ),
-    draws=_each(
-        _below(
-            "x:tall|margin:D tall__exit_right>target__entry_left(a)",
-            "x:tall|margin:D source__exit_right>target__entry_left(b)",
-        ),
-        _below(
-            "x:tall|margin:D tall__exit_right>target__entry_left(a)",
-            "x:tall|margin:D source__exit_right>target__entry_left(a)",
-        ),
+    draws=_below(
+        "y:src+lvl|model+report:L src__exit_right>model__entry_left(rnaseq)",
+        "y:src+lvl|model+report:L lvl__exit_right>report__entry_left(riboseq)",
     ),
     plant=_seat_order_reversed(CorridorRule.CHANNEL_ORDER),
 )
@@ -1689,15 +1683,8 @@ _row(
 _row(
     VoteKind.TURN_ALONG_COUNTER,
     TOPOLOGIES / "stacked_top_entry_flanked_riser_crossline.mmd",
-    records=_says(
-        "item y:b|c:L side<report",
-        "MAJORITY votes(TURN_ALONG_COUNTER+ b__exit_right>c__entry_top(side) 0 start, "
-        "TURN_ALONG_COUNTER+ c__exit_right>d__entry_left(report) 3 end)",
-    ),
-    draws=_travel_left(
-        "y:b|c:L b__exit_right>c__entry_top(side)",
-        "y:b|c:L c__exit_right>d__entry_left(report)",
-    ),
+    records=_CROSSLINE_LOW,
+    draws=_CROSSLINE_SIDE_BELOW_REPORT,
     plant=_turned_round(VoteKind.TURN_ALONG_COUNTER),
     also=(
         Shown(
