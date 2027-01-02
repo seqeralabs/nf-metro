@@ -401,3 +401,59 @@ def test_data_uri_logo_with_quote_is_rejected_before_rendering():
 
     with pytest.raises(ValueError, match="base64"):
         render_string(text, config=RenderConfig(chrome_css=False))
+
+
+_SAMPLE_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" '
+    'viewBox="0 0 120 60"><rect width="120" height="60" fill="#0570b0"/></svg>'
+)
+
+
+def _svg_data_uri(svg_text: str = _SAMPLE_SVG) -> str:
+    return (
+        "data:image/svg+xml;base64,"
+        + base64.b64encode(svg_text.encode("utf-8")).decode()
+    )
+
+
+def test_open_logo_image_reads_svg_file(tmp_path):
+    svg_file = tmp_path / "logo.svg"
+    svg_file.write_text(_SAMPLE_SVG, encoding="utf-8")
+
+    img = open_logo_image(str(svg_file))
+    assert (img.width, img.height) == (120, 60)
+
+    text = (
+        f"%%metro logo: {svg_file}\n"
+        "%%metro line: main | Main | #0570b0\n"
+        "graph LR\n"
+        "    a[A] -->|main| b[B]\n"
+    )
+    rendered = render_string(text, config=RenderConfig(chrome_css=False))
+    assert 'href="data:image/svg+xml;base64,' in rendered
+
+
+def test_open_logo_image_decodes_svg_data_uri():
+    uri = _svg_data_uri()
+    img = open_logo_image(uri)
+    assert (img.width, img.height) == (120, 60)
+
+    text = (
+        f"%%metro logo: {uri}\n"
+        "%%metro line: main | Main | #0570b0\n"
+        "graph LR\n"
+        "    a[A] -->|main| b[B]\n"
+    )
+    rendered = render_string(text, config=RenderConfig(chrome_css=False))
+    assert 'href="data:image/svg+xml;base64,' in rendered
+
+
+def test_open_logo_image_rejects_invalid_svg(tmp_path):
+    bad_svg = tmp_path / "broken.svg"
+    bad_svg.write_text("<svg><unclosed>", encoding="utf-8")
+    with pytest.raises(ValueError, match="SVG"):
+        open_logo_image(str(bad_svg))
+
+    bad_uri = _svg_data_uri("<svg><unclosed>")
+    with pytest.raises(ValueError, match="SVG"):
+        open_logo_image(bad_uri)
