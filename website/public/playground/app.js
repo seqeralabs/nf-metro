@@ -4879,10 +4879,8 @@ function cancelDrag() {
 function onOverlayPointerUp(e) {
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   const drag = dragState;
-  dragState = null;
-  if (drag.frame) cancelAnimationFrame(drag.frame);
+  cancelDrag();
   const svg = previewSvg();
-  svg?.querySelector("#nfm-ghost")?.remove();
   if (!drag.moved) return;
   suppressNextClick = true;
   drag.free = e.altKey;
@@ -7619,7 +7617,6 @@ async function submitConvert() {
   }
   discardFreeEdits();
   editor.setValue(res.mmd);
-  closeConvert();
 }
 
 /* ----------------------------- logo upload ------------------------------ */
