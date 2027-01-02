@@ -3008,7 +3008,7 @@ def bypass_bottom(
         for s in graph.sections.values()
         if s.bbox_w > 0 and lo < s.grid_col < hi and _in_row(s)
     ]
-    deepest = max(intervening, key=lambda s: s.bbox_y + s.bbox_h, default=None)
+    deepest = max(intervening, key=lambda s: section_bbox_span(s, "y")[1], default=None)
 
     if deepest is not None and deepest.bbox_y + deepest.bbox_h > 0:
         candidate = deepest.bbox_y + deepest.bbox_h + clearance
@@ -3022,7 +3022,7 @@ def bypass_bottom(
         ]
         if not endpoints:
             return _claimed(clearance, InGap(0), claim)
-        deepest = max(endpoints, key=lambda s: s.bbox_y + s.bbox_h)
+        deepest = max(endpoints, key=lambda s: section_bbox_span(s, "y")[1])
         candidate = deepest.bbox_y + deepest.bbox_h + clearance
 
     # Keep the bypass at least HEADER_CLEARANCE above any LOWER-row
