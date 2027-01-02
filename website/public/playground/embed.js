@@ -6,7 +6,7 @@
 // the page scripts/build-embed.mjs writes.
 //
 // Messages are plain objects with a `type`, exchanged only with a parent on
-// this page's own origin.
+// this page's own origin. They take effect in the order sent.
 //
 // From the host:
 //   load   {source, files?, readOnly?}  show this map, in place of the last;
@@ -54,16 +54,23 @@
   let busy = false;
   let timer = null;
   let publishing = Promise.resolve();
+  // Edits waiting their turn, which are changes being made.
+  let queuedEdits = 0;
 
   function setBusy(next) {
-    if (busy === next) return;
-    busy = next;
+    const state = next || queuedEdits > 0;
+    if (busy === state) return;
+    busy = state;
     send({ type: "busy", busy });
+  }
+
+  function settleBusy() {
+    if (!edited && !pendingGestures.length) setBusy(false);
   }
 
   async function publishChange() {
     await sendChange();
-    if (!edited && !pendingGestures.length) setBusy(false);
+    settleBusy();
   }
 
   async function sendChange() {
@@ -150,7 +157,7 @@
 
   async function load({ source, files, readOnly: locked = false }) {
     if (typeof source !== "string") return;
-    const mine = ++generation;
+    generation += 1;
     edited = false;
     setBusy(false);
     clearTimeout(timer);
@@ -171,7 +178,6 @@
         toast("This map's hand edits couldn't be read");
       }
     }
-    if (mine !== generation) return;
     readOnly = locked;
     document.documentElement.toggleAttribute("data-nfm-readonly", readOnly);
     if (readOnly) setMode("select");
@@ -303,9 +309,12 @@
     editor.operation(() => {
       for (const edit of edits) added = OPS[edit.op](edit) ?? added;
     });
-    publishNow();
+    const published = publishNow();
     doRender();
     if (added) setSelection({ kind: "station", id: added });
+    // A load behind this edit waits for its change. It discards a move being
+    // drawn, whose render may never come, so does not wait for one.
+    return pendingGestures.length ? undefined : published;
   }
 
   const HANDLERS = {
@@ -323,10 +332,29 @@
     },
   };
 
+  // Each message is handled once those before it are done.
+  let handled = Promise.resolve();
+  let unhandled = 0;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.origin !== location.origin) return;
     const type = event.data?.type;
-    if (Object.hasOwn(HANDLERS, type)) HANDLERS[type](event.data);
+    if (!Object.hasOwn(HANDLERS, type)) return;
+    const queued = type === "edit" && unhandled > 0;
+    unhandled += 1;
+    if (queued) {
+      queuedEdits += 1;
+      setBusy(true);
+    }
+    handled = handled
+      .then(() => {
+        if (queued) queuedEdits -= 1;
+        return HANDLERS[type](event.data);
+      })
+      .catch((error) => console.error(error))
+      .finally(() => {
+        unhandled -= 1;
+        if (queued) settleBusy();
+      });
   });
 
   // A file dragged onto a read-only map is refused, rather than opened in its

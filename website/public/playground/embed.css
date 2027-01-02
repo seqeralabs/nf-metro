@@ -22,6 +22,7 @@ html[data-nfm-embed]
     #btn-free-redo,
     #btn-full-window,
     #btn-screen,
+    #btn-edit-help,
     #hand-edit-settings
   ) {
   display: none;

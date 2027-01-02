@@ -1030,8 +1030,11 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineColors();
   syncDirectiveControls();
   refreshLineOrder();
-  reapplySelection();
-  if (!renderReplaced()) onFreeEditRender(id, res);
+  // A replaced document's drawing says nothing of what this one holds.
+  if (!renderReplaced()) {
+    reapplySelection();
+    onFreeEditRender(id, res);
+  }
   refreshEditsLine();
   settleRenderQueue();
   host.drawn(res);
@@ -3767,7 +3770,6 @@ function noteRenderGestures(id) {
   renderGeneration = documentGeneration;
 }
 
-// A render of a replaced document says nothing about this one's hand edits.
 function renderReplaced() {
   return renderGeneration !== documentGeneration;
 }

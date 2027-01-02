@@ -51,6 +51,10 @@ The header of `website/public/playground/embed.js` lists every field.
 | `undo`, `redo` | The user pressed the keys in the editor. Any change made before comes first             |
 | `failed`       | The renderer could not start, and why                                                   |
 
+Messages take effect in the order they are sent.
+One sent after a `load` waits for that map to load, so an `edit` applies to it, and `busy` is `true` while the `edit` waits.
+A `load` sent after an `edit` waits for the edit's `change`, unless a move made by hand is being drawn, which the `load` discards along with the change.
+
 Opening a map never sends a `change`.
 Removing the iframe while it is busy loses the change being made, so wait for `busy` to be `false` first.
 `busy` can end with no `change`, for example when a `load` discards the change being made.

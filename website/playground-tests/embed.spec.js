@@ -480,6 +480,189 @@ test("a move being drawn does not follow the host to another map", async () => {
   }
 });
 
+// MAP saved with a hand move, as the editor writes it.
+async function handEdited() {
+  await open(MAP);
+  await clear();
+  await inEditor(() =>
+    window.__nfMetro.gesture({
+      op: "move_section",
+      section: "map",
+      after: [0, 40],
+    }),
+  );
+  await drawn();
+  return (await messages("change"))[0].source;
+}
+
+// Makes a map's hand edits slow to read, so that what is sent straight after a
+// load arrives while it is loading.
+const readSlowly = () =>
+  inEditor(() => {
+    const read = window.decodeEmbeddedEdits;
+    window.readNormally = () => (window.decodeEmbeddedEdits = read);
+    window.decodeEmbeddedEdits = async (payload) => {
+      await new Promise((done) => setTimeout(done, 300));
+      return read(payload);
+    };
+  });
+const readNormally = () => inEditor(() => window.readNormally());
+
+// Sends messages without waiting between them, and waits for the drawing.
+async function sendAtOnce(...queued) {
+  await clear();
+  await page.evaluate((all) => all.forEach((m) => window.say(m)), queued);
+  await drawn();
+  await page.waitForTimeout(1000);
+}
+const load = (source, options = {}) => ({ type: "load", source, ...options });
+const ignoreLate = {
+  type: "edit",
+  edits: [{ op: "ignore", pattern: "^LATE$" }],
+};
+const busyStates = async () => (await messages("busy")).map((m) => m.busy);
+
+// The one change and drawing an edit sent behind a load leads to.
+async function onlyChange() {
+  const changes = await messages("change");
+  expect(changes).toHaveLength(1);
+  expect(changes[0].source).toContain("%%metro process_ignore: ^LATE$");
+  expect((await messages("drawing"))[0].source).toBe(changes[0].source);
+  return changes[0].source;
+}
+
+test("an edit sent with a load applies to that load's map", async () => {
+  const edited = await handEdited();
+  const handEdits = edited.match(/^%%metro edits:.*$/m)[0];
+  const old = "%%metro line: a | A | #ff0000\ngraph LR\n    x[X] -->|a| y[Y]\n";
+  await readSlowly();
+  await open(old);
+  await sendAtOnce(load(edited), ignoreLate);
+  let source = await onlyChange();
+  expect(source).toContain("title: Small");
+  expect(source).toContain(handEdits);
+  expect(await busyStates()).toEqual([true, false]);
+
+  // The same, while a move on the map it replaces is being drawn.
+  await open(old);
+  await clear();
+  await page.evaluate(
+    (queued) => {
+      const editorWindow = document.querySelector("iframe").contentWindow;
+      editorWindow.sendGesture(
+        editorWindow.moveGestures([{ kind: "station", id: "x" }], 0, 40)
+          .gestures,
+      );
+      queued.forEach((m) => window.say(m));
+    },
+    [load(edited), ignoreLate],
+  );
+  await drawn();
+  await page.waitForTimeout(1000);
+  source = await onlyChange();
+  expect(source).toContain("title: Small");
+  expect(source).toContain(handEdits);
+  expect((await busyStates()).at(-1)).toBe(false);
+  await readNormally();
+});
+
+test("an edit waits for every load ahead of it", async () => {
+  const edited = await handEdited();
+  const second = edited.replace("title: Small", "title: Second");
+  await open(MAP.replace("title: Small", "title: Old"));
+  await readSlowly();
+  await sendAtOnce(load(edited), load(second), ignoreLate);
+  expect(await onlyChange()).toContain("title: Second");
+  expect(await busyStates()).toEqual([true, false]);
+  await readNormally();
+});
+
+test("a load that fails holds nothing up", async () => {
+  const unreadable = "%%metro edits: v2.x";
+  await open(MAP);
+  await readSlowly();
+  await sendAtOnce(load(`${MAP}\n${unreadable}\n`), ignoreLate);
+  expect(await onlyChange()).toContain(unreadable);
+  await readNormally();
+
+  await inEditor(() => {
+    const set = window.setLogoFiles;
+    window.setLogoFiles = () => {
+      window.setLogoFiles = set;
+      throw new Error("injected");
+    };
+  });
+  const next = MAP.replace("title: Small", "title: Next");
+  await sendAtOnce(load(MAP), load(next), ignoreLate);
+  expect(await onlyChange()).toContain("title: Next");
+});
+
+test("whether a map is read-only is settled before the edit behind it", async () => {
+  const edited = await handEdited();
+  await open(MAP);
+  await readSlowly();
+  await sendAtOnce(load(edited, { readOnly: true }), {
+    type: "edit",
+    edits: [{ op: "delete-station", station: "trim" }],
+  });
+  expect(await messages("change")).toEqual([]);
+  expect(await inEditor(() => editor.getValue())).toContain("trim[TRIM]");
+  expect(await busyStates()).toEqual([true, false]);
+
+  await sendAtOnce(load(edited), ignoreLate);
+  await onlyChange();
+  await readNormally();
+});
+
+test("an edit's change is sent before a load behind it", async () => {
+  const edited = await handEdited();
+  await open(edited);
+  const next = MAP.replace("title: Small", "title: Next");
+  await clear();
+  await page.evaluate(
+    (queued) => queued.forEach((m) => window.say(m)),
+    [ignoreLate, load(next)],
+  );
+  await expect
+    .poll(async () => (await messages("drawing")).at(-1)?.source)
+    .toBe(next);
+  await page.waitForTimeout(1000);
+  const types = await page.evaluate(() => messages.map((m) => m.type));
+  expect(types.indexOf("change")).toBeLessThan(types.indexOf("drawing"));
+  const changes = await messages("change");
+  expect(changes).toHaveLength(1);
+  expect(changes[0].source).toContain("title: Small");
+  expect(changes[0].source).toContain("%%metro process_ignore: ^LATE$");
+  expect((await busyStates()).at(-1)).toBe(false);
+});
+
+test("a selection sent with a load is of that load's map", async () => {
+  const next = MAP.replace(
+    "        align[ALIGN]\n",
+    "$&        sort[SORT]\n",
+  ).replace("trim -->|main| align\n", "$&    align -->|main| sort\n");
+  await open(MAP);
+  await clear();
+  // A move on the map being replaced is drawn after the load arrives.
+  await page.evaluate(
+    (queued) => {
+      const editorWindow = document.querySelector("iframe").contentWindow;
+      editorWindow.sendGesture(
+        editorWindow.moveGestures([{ kind: "station", id: "align" }], 0, 40)
+          .gestures,
+      );
+      queued.forEach((m) => window.say(m));
+    },
+    [load(next), { type: "select", station: "sort" }],
+  );
+  await drawn();
+  expect(await inEditor(() => selection)).toEqual({
+    kind: "station",
+    id: "sort",
+  });
+  await expect(embed().locator("#prop-panel")).toBeVisible();
+});
+
 test("hand edits that can't be read stay in the file until new ones are made", async () => {
   const editsLines = (source) => source.match(/^%%metro edits:.*$/gm);
   for (const payload of ["v2.H4sIAAAA", "v1.@@@"]) {
@@ -616,8 +799,9 @@ test("a process is linked or ignored once, however it is spaced", async () => {
   expect(unlinked.source).not.toContain("process: fastqc");
 });
 
-test("the help key does nothing here", async () => {
+test("there is no help here, by button or by key", async () => {
   await open(MAP);
+  await expect(embed().locator("#btn-edit-help")).toBeHidden();
   await embed().locator("#btn-map-settings").focus();
   await page.keyboard.press("?");
   await expect(embed().locator("#help-modal")).toBeHidden();
