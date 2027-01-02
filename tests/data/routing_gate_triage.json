@@ -92,8 +92,8 @@
     "status": "defensive"
   },
   "common.py::if held == y:::#1": {
-    "note": "In _claimed: the moved arm is taken when the trunk's own row claim holds it elsewhere than the section edges place it. Main makes the same held_in_reserved_band call with the same claim. No committed map passes a claim here (the sibling arm of the claim lookup is never taken), so the arm is reachable in principle but has no witness; when taken, the trunk is stated in the row gap the claim was reserved in.",
-    "status": "defensive"
+    "note": "Owner #2094 7rp-8. In _claimed: the moved arm is taken when the trunk's own row claim holds it elsewhere than the section edges place it, and the trunk is then stated in the row gap the claim was reserved in. Main makes the same held_in_reserved_band call with the same claim. No committed map passes a claim here (the sibling arm of the claim lookup is never taken), so the arm is reachable in principle but has no witness, and its statement has not been checked against a render.",
+    "status": "needs-review"
   },
   "common.py::if not endpoints:::#1": {
     "note": "Non-cross_row bypass guard: the endpoints list always includes the source and target sections (both in src_row), so it is never empty; the default-clearance arm only guards a degenerate empty endpoint set.",
@@ -1132,7 +1132,7 @@
     "status": "needs-review"
   },
   "common.py::if any(::#5": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3638. The arm belongs to an inherited routing decision (corridor_runs), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3643. The arm belongs to an inherited routing decision (corridor_runs), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if any(abs(adjusted - px) <= port_tol for px in port_xs):::#1": {
@@ -1140,7 +1140,7 @@
     "status": "needs-review"
   },
   "common.py::if band is not None:::#2": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3508. The arm belongs to an inherited routing decision (centre_inter_column_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3513. The arm belongs to an inherited routing decision (centre_inter_column_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if clear:::#1": {
@@ -1160,7 +1160,7 @@
     "status": "needs-review"
   },
   "common.py::if len(junction_xs) < 2 or max(junction_xs) - min(junction_xs) <= tol:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3428. The arm belongs to an inherited routing decision (merge_fanout_pivot_reference), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3433. The arm belongs to an inherited routing decision (merge_fanout_pivot_reference), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if len(predecessors) != 1:::#1": {
@@ -1188,7 +1188,7 @@
     "status": "needs-review"
   },
   "common.py::if reserved is not None:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3469. The arm belongs to an inherited routing decision (_center_inter_row_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3474. The arm belongs to an inherited routing decision (_center_inter_row_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if src_sec and tgt_sec and src_sec.grid_col != tgt_sec.grid_col:::#2": {
