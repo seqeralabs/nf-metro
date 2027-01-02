@@ -1046,7 +1046,8 @@ def _levelled_run_meets_a_box(graph: MetroGraph, src: Station, tgt: Station) -> 
     crossing.  The target's own box is the dispatch's: an entry approached
     from its far side already cedes the straight run to the far-side wraps
     (``right_entry_from_left`` / ``left_entry_from_right``), which loop into
-    the port from outside, and a bypass would take the connection from them.
+    the port from outside.  Where the exit faces its target, counting that
+    box would send the connection to a bypass in their place.
     """
     from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
 
