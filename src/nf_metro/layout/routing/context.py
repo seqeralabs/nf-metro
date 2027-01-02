@@ -1247,15 +1247,16 @@ def _compute_bypass_gap_indices(
 
         src_col, src_row = _resolve_section_colrow(graph, src)
         tgt_col = _resolve_section_col(graph, tgt)
-        if src_col is None or tgt_col is None:
-            continue
-        if levelled(graph, "y", src, tgt):
-            blocked = _levelled_run_meets_a_box(graph, src, tgt)
-        else:
-            blocked = abs(tgt_col - src_col) > 1 and _has_intervening_sections(
-                graph, src_col, tgt_col, src_row
+        if (
+            src_col is None
+            or tgt_col is None
+            or not (
+                _levelled_run_meets_a_box(graph, src, tgt)
+                if levelled(graph, "y", src, tgt)
+                else abs(tgt_col - src_col) > 1
+                and _has_intervening_sections(graph, src_col, tgt_col, src_row)
             )
-        if not blocked:
+        ):
             continue
 
         dx = tgt.x - src.x
