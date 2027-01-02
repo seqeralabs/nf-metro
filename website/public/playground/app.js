@@ -3755,16 +3755,19 @@ function discardFreeEdits() {
   releaseGestureWaiters();
   editUndo = [];
   editRedo = [];
+  freeSelected = [];
   settledLayout = null;
   lastPlanKey = null;
 }
 
 // Drops what is half done on the document being replaced, so that none of it
 // reaches the next one. It runs while the editor holds the replaced source:
-// typing that commits as it loses focus lands there.
+// typing that commits as it loses focus lands there. A station or section
+// stays selected, for the next document to keep or drop.
 function cancelInteractions() {
   const field = document.activeElement;
-  if (isTypingTarget(field) && !field.closest(".CodeMirror")) field.blur();
+  const editing = "#prop-panel, #drop-target, .inline-text-edit";
+  if (isTypingTarget(field) && field.closest(editing)) field.blur();
   cancelDrag();
   closeLinePicker();
   document
@@ -3773,8 +3776,9 @@ function cancelInteractions() {
   inlineTextPending = null;
   // A line list's rows remember which of them is being dragged.
   el("line-order-list").replaceChildren();
-  freeSelected = [];
-  clearSelection();
+  // Text box ids repeat from map to map, and a selected one takes keys.
+  selectedText = null;
+  pendingSource = null;
 }
 
 // A different document, arriving with hand edits of its own.

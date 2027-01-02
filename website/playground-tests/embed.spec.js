@@ -522,6 +522,13 @@ const ignoreLate = {
   edits: [{ op: "ignore", pattern: "^LATE$" }],
 };
 const busyStates = async () => (await messages("busy")).map((m) => m.busy);
+// Busy states and changes, in the order the host got them.
+const busyAndChanges = () =>
+  page.evaluate(() =>
+    window.messages
+      .filter((m) => m.type === "busy" || m.type === "change")
+      .map((m) => (m.type === "busy" ? m.busy : m.type)),
+  );
 
 // The one change and drawing an edit sent behind a load leads to.
 async function onlyChange() {
@@ -531,6 +538,21 @@ async function onlyChange() {
   expect((await messages("drawing"))[0].source).toBe(changes[0].source);
   return changes[0].source;
 }
+
+test("every load is answered with a busy under its number", async () => {
+  const { load: first } = await open(MAP);
+  await clear();
+  await page.evaluate(
+    (queued) => queued.forEach((m) => window.say(m)),
+    [load(MAP), load(MAP)],
+  );
+  await drawn();
+  const busy = await messages("busy");
+  expect(busy.map((m) => [m.busy, m.load - first])).toEqual([
+    [false, 1],
+    [false, 2],
+  ]);
+});
 
 test("an edit sent with a load applies to that load's map", async () => {
   const edited = await handEdited();
@@ -542,7 +564,7 @@ test("an edit sent with a load applies to that load's map", async () => {
   let source = await onlyChange();
   expect(source).toContain("title: Small");
   expect(source).toContain(handEdits);
-  expect(await busyStates()).toEqual([true, false]);
+  expect(await busyAndChanges()).toEqual([false, true, "change", false]);
 
   // The same, while a move on the map it replaces is being drawn.
   await open(old);
@@ -563,7 +585,20 @@ test("an edit sent with a load applies to that load's map", async () => {
   source = await onlyChange();
   expect(source).toContain("title: Small");
   expect(source).toContain(handEdits);
-  expect((await busyStates()).at(-1)).toBe(false);
+  expect((await busyAndChanges()).slice(-2)).toEqual(["change", false]);
+  await readNormally();
+});
+
+test("a queued edit that comes to nothing leaves the editor idle", async () => {
+  const edited = await handEdited();
+  await readSlowly();
+  for (const queued of [
+    { type: "edit", edits: [{ op: "unknown" }] },
+    { type: "edit", edits: [{ op: "unlink", station: "fastqc" }] },
+  ]) {
+    await sendAtOnce(load(edited), queued);
+    expect(await busyAndChanges()).toEqual([false, true, false]);
+  }
   await readNormally();
 });
 
@@ -574,10 +609,11 @@ test("an edit waits for every load ahead of it", async () => {
   await readSlowly();
   await sendAtOnce(load(edited), load(second), ignoreLate);
   expect(await onlyChange()).toContain("title: Second");
-  expect(await busyStates()).toEqual([true, false]);
-  const numbers = (await page.evaluate(() => window.messages)).map(
-    (m) => m.load,
-  );
+  expect(await busyStates()).toEqual([false, false, true, false]);
+  const numbers = [
+    ...(await messages("change")),
+    ...(await messages("drawing")),
+  ].map((m) => m.load);
   expect(new Set(numbers)).toEqual(new Set([old.load + 2]));
 
   // A change already being made when a later load arrives is numbered again
@@ -585,6 +621,7 @@ test("an edit waits for every load ahead of it", async () => {
   await sendAtOnce(load(edited), ignoreLate, load(second), ignoreLate);
   const busy = await messages("busy");
   expect(busy.map((m) => [m.busy, m.load - old.load])).toEqual([
+    [false, 3],
     [true, 3],
     [true, 4],
     [false, 4],
@@ -626,7 +663,7 @@ test("whether a map is read-only is settled before the edit behind it", async ()
   });
   expect(await messages("change")).toEqual([]);
   expect(await inEditor(() => editor.getValue())).toContain("trim[TRIM]");
-  expect(await busyStates()).toEqual([true, false]);
+  expect(await busyStates()).toEqual([false, true, false]);
 
   await sendAtOnce(load(edited), ignoreLate);
   await onlyChange();
@@ -738,27 +775,38 @@ for (const [what, mode, grab] of [
   });
 }
 
-test("the old picture takes no edits while the next map is drawn", async () => {
-  await open(MAP);
-  await inEditor(() => setMode("free-edit"));
-  await inEditor(() => {
+// Holds the next renders back from the renderer.
+const delayRenders = (times) =>
+  inEditor((left) => {
     const worker = renderWorker;
     const post = worker.postMessage.bind(worker);
     worker.postMessage = (message) => {
       if (message.type !== "render") return post(message);
-      worker.postMessage = post;
+      if (--left === 0) worker.postMessage = post;
       setTimeout(() => post(message), 2000);
     };
+  }, times);
+
+for (const behind of [false, true]) {
+  const when = behind ? ", behind one of its own" : "";
+  test(`the old picture takes no edits while the next map is drawn${when}`, async () => {
+    await open(MAP);
+    await inEditor(() => setMode("free-edit"));
+    await delayRenders(behind ? 2 : 1);
+    if (behind) await inEditor(() => doRender());
+    const before = await inEditor(() => renderInFlight);
+    await clear();
+    await say(load(NEXT));
+    await expect
+      .poll(() => inEditor((id) => renderInFlight > id, before))
+      .toBe(true);
+    await startDragging(node("align"));
+    await page.mouse.up();
+    await expect.poll(drawnSource).toBe(NEXT);
+    await expectUntouched();
+    await inEditor(() => setMode("select"));
   });
-  await clear();
-  await say(load(NEXT));
-  await page.waitForTimeout(200);
-  await startDragging(node("align"));
-  await page.mouse.up();
-  await expect.poll(drawnSource).toBe(NEXT);
-  await expectUntouched();
-  await inEditor(() => setMode("select"));
-});
+}
 
 test("a rename under way when another map loads is dropped", async () => {
   await open(MAP);
@@ -831,10 +879,30 @@ test("a half-typed property when another map loads is dropped", async () => {
   const label = embed().locator("#prop-body input[type=text]").first();
   await label.focus();
   await page.keyboard.type("XYZ");
-  await loadOver();
+  const next = NEXT.replace("align[ALIGN]", "align[SORTED]");
+  await loadOver(next);
   await page.keyboard.press("Enter");
-  await expectUntouched();
-  await expect(embed().locator("#prop-panel")).toBeHidden();
+  await expectUntouched(next);
+  await expect(label).toHaveValue("SORTED");
+});
+
+test("a host's undo keeps the selection and shows the earlier values", async () => {
+  const earlier = MAP.replace("align[ALIGN]", "align[EARLIER]").replace(
+    "[Mapping]",
+    "[Before]",
+  );
+  for (const [kind, id, value] of [
+    ["station", "align", "EARLIER"],
+    ["section", "map", "Before"],
+  ]) {
+    await open(MAP);
+    await inEditor((target) => setSelection(target), { kind, id });
+    await loadOver(earlier);
+    expect(await inEditor(() => selection)).toEqual({ kind, id });
+    await expect(
+      embed().locator("#prop-body input[type=text]").first(),
+    ).toHaveValue(value);
+  }
 });
 
 test("a colour being picked when another map loads stays off it", async () => {
@@ -1103,7 +1171,12 @@ test("an edit list is applied whole or not at all", async () => {
   ])
     await say(message);
   await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => window.messages)).toEqual([]);
+  // A `load` with no map still takes its number, and is answered.
+  const answers = await page.evaluate(() => window.messages);
+  expect(answers.map((m) => [m.type, m.busy])).toEqual([
+    ["busy", false],
+    ["busy", false],
+  ]);
   expect(await inEditor(() => editor.getValue())).toBe(MAP);
   expect(pageErrors).toEqual([]);
 });

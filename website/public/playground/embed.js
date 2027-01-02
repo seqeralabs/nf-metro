@@ -8,6 +8,9 @@
 // Messages are plain objects with a `type`, exchanged only with a parent on
 // this page's own origin. They take effect in the order sent.
 //
+// `load` in a message to the host is the number of the `load` it belongs to,
+// counting from 1. Every `load` is answered by a `busy` carrying its number.
+//
 // From the host:
 //   load   {source, files?, readOnly?}  show this map, in place of the last;
 //            `files` holds logo images as data URIs by the path the map names
@@ -23,13 +26,11 @@
 //
 // To the host:
 //   ready                               messages can be sent
-// `change`, `drawing` and `busy` carry `load`, the number of the load they
-// belong to, counting from 1.
-//   busy    {busy}                      true from a change being made here until
+//   busy    {busy, load}                true from a change being made here until
 //            its `change` is sent, or there turns out to be none; removing the
 //            iframe before then loses it
-//   change  {source}                    the map as a file, hand edits included
-//   drawing {source, svg, error, missingLogos}
+//   change  {source, load}              the map as a file, hand edits included
+//   drawing {source, svg, error, missingLogos, load}
 //            what that source draws, or why it can't be drawn; a logo with no
 //            image is drawn as a placeholder and named in missingLogos
 //   undo, redo                          the keys were pressed in here; sent
@@ -64,8 +65,7 @@
 
   function setBusy(next) {
     const state = next || queuedEdits > 0;
-    // A busy editor says so again when a later load arrives.
-    if (busy === state && (!state || busyLoad === loads)) return;
+    if (busy === state && busyLoad === loads) return;
     busy = state;
     busyLoad = loads;
     send({ type: "busy", busy, load: loads });
@@ -116,9 +116,10 @@
   };
 
   host.drawn = (result) => {
-    if (result.svg && !renderReplaced()) el("preview").inert = false;
     // A newer render is on its way, and it reports instead.
     if (renderInFlight || hostText === null) return;
+    // The map on show is the one loaded last.
+    if (result.svg) el("preview").inert = false;
     const drawn = inFlightSource;
     const mine = generation;
     const mode = declaredMode();
@@ -344,7 +345,10 @@
     if (event.source !== parent || event.origin !== location.origin) return;
     const type = event.data?.type;
     if (!Object.hasOwn(HANDLERS, type)) return;
-    if (type === "load") loads += 1;
+    if (type === "load") {
+      loads += 1;
+      setBusy(busy);
+    }
     // An edit arriving while a map loads waits for it.
     const queued = type === "edit" && loads > 0 && hostText === null;
     if (queued) {
@@ -358,7 +362,8 @@
       })
       .catch((error) => console.error(error))
       .finally(() => {
-        if (queued) settleBusy();
+        // The edit's change is published first.
+        if (queued) publish(settleBusy);
       });
   });
 

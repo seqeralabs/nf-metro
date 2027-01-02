@@ -52,9 +52,14 @@ The header of `website/public/playground/embed.js` lists every field.
 | `failed`       | The renderer could not start, and why                                                   |
 
 Messages take effect in the order they are sent: one sent after a `load` waits for that map, so an `edit` applies to it.
-A `load` drops whatever is unfinished on the map it replaces: a drag, typing, an open panel, and any change not yet sent, an `edit`'s included.
+A `load` drops whatever is unfinished on the map it replaces: a drag, typing, an open dialog, and any change not yet sent, an `edit`'s included.
+A selected station or section stays selected if the new map has it.
 `change`, `drawing` and `busy` carry `load`, the number of the `load` they belong to, counting from 1.
 A message numbered lower than the latest `load` sent crossed it on the way: ignore it, or file it under the earlier map.
+Every `load` is answered by a `busy` carrying its number.
+
+Send `load` only when the file differs from what the editor last sent, rather than echoing each `change` back: a `load` drops what the user is doing.
+To keep a change that is being made, wait for `busy` to be `false` before sending `load`.
 
 A `drawing` follows a `load`, a `change`, and an `edit` that changes nothing; messages in quick succession can share one.
 Opening a map never sends a `change`.

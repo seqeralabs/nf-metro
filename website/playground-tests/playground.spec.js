@@ -691,10 +691,12 @@ test("example dropdown loads a chosen example and renders it", async () => {
   // Entries are grouped into multiple <optgroup>s.
   expect(await select.locator("optgroup").count()).toBeGreaterThan(1);
 
+  await select.focus();
   await select.selectOption("rnaseq_auto");
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
     .toContain("graph");
+  await expect(select).toBeFocused();
   await expect
     .poll(async () => page.locator("#preview [data-line-id]").count())
     .toBeGreaterThan(0);
