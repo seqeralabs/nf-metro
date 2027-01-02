@@ -61,6 +61,7 @@ from nf_metro.layout.routing import grid_order
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.context import build_active_routing_context
+from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph
@@ -496,6 +497,176 @@ def test_a_levelled_pair_stays_level_in_the_finished_layout(source: Source) -> N
         > SAME_COORD_TOLERANCE
     }
     assert parted == {}
+
+
+# Each map sets a TB fold in row 1 feeding, from its side exit, a section in
+# row 2 a column beyond a bystander, so placement levels the exit with the
+# entry it feeds.
+_RIGHT_EXIT_PAST_BYSTANDER = """\
+%%metro line: a | A | #e41a1c
+%%metro line: b | B | #377eb8
+%%metro grid: s | 0,1
+%%metro grid: t | 2,2
+%%metro grid: m | 1,1
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: TB
+        %%metro exit: right | a,b
+        s1 -->|a,b| s2
+    end
+    subgraph t [Target]
+        %%metro direction: LR
+        %%metro entry: left | a,b
+        t1 -->|a,b| t2
+    end
+    subgraph m [Bystander]
+        m1[M1]
+    end
+    s2 -->|a,b| t1
+"""
+
+_LEFT_EXIT_PAST_A_TARGET_ROW_BOX = """\
+%%metro line: a | A | #e41a1c
+%%metro line: b | B | #377eb8
+%%metro grid: s | 2,1
+%%metro grid: t | 0,2
+%%metro grid: m | 1,1
+%%metro grid: n | 1,2
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: TB
+        %%metro exit: left | a,b
+        s1 -->|a,b| s2
+    end
+    subgraph t [Target]
+        %%metro direction: RL
+        %%metro entry: right | a,b
+        t1 -->|a,b| t2
+    end
+    subgraph m [Bystander]
+        m1[M1]
+    end
+    subgraph n [Lower]
+        n1[N1]
+    end
+    s2 -->|a,b| t1
+"""
+
+_LEFT_EXIT_PAST_A_FOLD = """\
+%%metro line: a | A | #e41a1c
+%%metro line: b | B | #377eb8
+%%metro line: c | C | #4daf4a
+%%metro grid: s | 2,1
+%%metro grid: t | 0,2
+%%metro grid: m | 1,1
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: TB
+        %%metro exit: left | a,b
+        s1 -->|a,b| s2
+    end
+    subgraph t [Target]
+        %%metro direction: RL
+        %%metro entry: right | a,b,c
+        t1 -->|a,b,c| t2
+    end
+    subgraph m [Bystander]
+        %%metro direction: TB
+        %%metro exit: left | c
+        m1 -->|c| m2
+    end
+    s2 -->|a,b| t1
+    m2 -->|c| t1
+"""
+
+
+def _laid_out(text: str) -> _Stage:
+    """*text* laid out and rendered, raising on any abort, its corridor
+    stage watched."""
+    stage = _Stage()
+    with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(text)
+        stage.final = copy.deepcopy(graph)
+        build_render_plan(graph, resolve_theme(graph))
+    return stage
+
+
+def _levelled_families(stage: _Stage) -> dict[str, set[RouteFamilyId]]:
+    """Per levelled exit at the choice, the families of its connections
+    into the entry it was levelled with."""
+    assert stage.graph is not None
+    return {
+        port_id: {
+            path.family
+            for key, path in stage.paths.items()
+            if key[:2] == (port_id, port.levelled_with)
+        }
+        for port_id, port in stage.graph.ports.items()
+        if port.levelled_with is not None
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            (
+                FIXTURES / "run_patterns" / "left_exit_to_right_entry_below_left.mmd"
+            ).read_text(),
+            id="left-exit",
+        ),
+        pytest.param(_RIGHT_EXIT_PAST_BYSTANDER, id="right-exit"),
+    ],
+)
+def test_a_levelled_run_passing_under_a_bystander_goes_straight(text: str) -> None:
+    """The bystander stands between the two ends on the fold's grid row, but
+    its box ends above the levelled run, so the pair joins straight and no
+    gap widens for it."""
+    stage = _laid_out(text)
+    families = _levelled_families(stage)
+    (exit_id,) = families
+    assert stage.graph is not None
+    bystander = stage.graph.sections["m"]
+    assert bystander.bbox_y + bystander.bbox_h < stage.graph.stations[exit_id].y
+    assert families[exit_id] == {RouteFamilyId.SAME_Y_STRAIGHT}
+    assert stage.translations == []
+
+
+def test_a_box_of_the_target_row_on_the_levelled_run_keeps_the_bypass() -> None:
+    """A box in the target's row meets the run in pixels: the pair takes a
+    bypass, and its levelled record survives to the finished layout."""
+    stage = _laid_out(_LEFT_EXIT_PAST_A_TARGET_ROW_BOX)
+    graph = stage.graph
+    assert graph is not None
+    target, lower = graph.sections["t"], graph.sections["n"]
+    assert lower.grid_row == target.grid_row
+    run_y = graph.stations["s__exit_left"].y
+    assert lower.bbox_y < run_y < lower.bbox_y + lower.bbox_h
+    assert _levelled_families(stage) == {"s__exit_left": {RouteFamilyId.BYPASS_FAMILY}}
+    assert stage.final is not None
+    assert stage.final.ports["s__exit_left"].levelled_with == "t__entry_right"
+
+
+def test_a_box_of_the_source_row_reaching_the_levelled_run_keeps_the_bypass() -> None:
+    """A fold beside the source, in the source's row only, reaches down to the
+    levelled run.  Grid order cannot see it from the target's row, so only
+    the source's own band, read in pixels, finds it in the way."""
+    stage = _laid_out(_LEFT_EXIT_PAST_A_FOLD)
+    graph = stage.graph
+    assert graph is not None
+    source, target, fold = (graph.sections[k] for k in ("s", "t", "m"))
+    assert (fold.grid_row, fold.grid_row_span) == (source.grid_row, 1)
+    assert target.grid_row > source.grid_row
+    run_y = graph.stations["s__exit_left"].y
+    assert fold.bbox_y < run_y < fold.bbox_y + fold.bbox_h
+    assert _levelled_families(stage) == {
+        "s__exit_left": {RouteFamilyId.BYPASS_FAMILY},
+        "m__exit_left": {RouteFamilyId.SAME_Y_STRAIGHT},
+    }
 
 
 def test_only_stage_6_15a_writes_a_levelled_record() -> None:
