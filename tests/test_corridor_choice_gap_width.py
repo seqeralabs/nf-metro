@@ -68,13 +68,14 @@ from nf_metro.layout.routing.context import (
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.parser.model import MetroGraph, Port
+from nf_metro.parser.model import MetroGraph, Port, PortSide
 from nf_metro.render.plan import RenderPlan
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 TOPOLOGIES = ROOT / "examples" / "topologies"
+FAR_SIDE_ENTRY = ROOT / "tests" / "data" / "landing_deal" / "multi_source.mmd"
 
 WIDENINGS = (40.0, 200.0)
 AXIS_WIDENING = 100.0
@@ -801,12 +802,26 @@ def test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_i
     text: str,
 ) -> None:
     """A straight run out of an exit facing away from the target would
-    cross the fold's own box, so the pair's own boxes meet the run: it
+    cross the fold's own box, so that box meets the run: it
     goes round, and every drawn run keeps out of every box but its own."""
     stage, plan = _laid_out(text)
     families = _levelled_families(stage)
     assert len(families) == 1
     assert RouteFamilyId.SAME_Y_STRAIGHT not in next(iter(families.values()))
+    assert _drawn_faults(plan) == []
+
+
+def test_a_levelled_exit_feeding_a_far_side_entry_keeps_the_far_side_wrap() -> None:
+    """The exit faces its target, but the RIGHT entry it is levelled with is
+    on the target's far side, so a straight run would cross the target's box.
+    The far-side wrap owns that connection: the levelled read asks no bypass
+    for it, and the lines loop into the port from outside."""
+    stage, plan = _laid_out(FAR_SIDE_ENTRY.read_text())
+    assert stage.graph is not None
+    exit_id, entry_id = next(iter(_levelled_pairs(stage.graph).items()))
+    assert stage.graph.ports[entry_id].side is PortSide.RIGHT
+    assert stage.graph.stations[exit_id].x < stage.graph.stations[entry_id].x
+    assert _levelled_families(stage) == {exit_id: {RouteFamilyId.RIGHT_ENTRY_WRAP}}
     assert _drawn_faults(plan) == []
 
 
@@ -825,6 +840,7 @@ def test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_i
             True,
             id="run-through-own-box",
         ),
+        pytest.param(FAR_SIDE_ENTRY.read_text(), False, id="far-side-entry"),
     ],
 )
 def test_a_levelled_pair_takes_bypass_gap_slots_only_when_its_run_meets_a_box(
