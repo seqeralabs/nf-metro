@@ -7,6 +7,8 @@ on:
       - "website/src/pages/playground.astro"
       - "website/playground-tests/**"
       - "website/src/lib/playground-assets.mjs"
+      - "website/src/lib/playground-page.mjs"
+      - "website/scripts/build-embed.mjs"
       - "scripts/build_playground_lock.py"
       - "src/nf_metro/**"
       - ".github/workflows/playground-e2e.yml"

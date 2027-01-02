@@ -1,11 +1,12 @@
 const { test, expect } = require("@playwright/test");
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
 
-// The embeddable page inside a host page on the same origin. The runtime is
-// the one a host would serve, loaded from Pyodide's CDN to keep this small.
+// The embeddable page inside a host page on the same origin, which also
+// serves the runtime: Pyodide's files are passed through from its CDN.
 test.describe.configure({ mode: "serial" });
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -15,7 +16,26 @@ const PYODIDE_WHEELS = [
   "pyyaml-6.0.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
 ];
 const PLAYGROUND = path.join(__dirname, "..", "public", "playground");
-const TYPES = { ".html": "text/html", ".js": "text/javascript" };
+const TYPES = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+};
+const upstream = new Map();
+function fromPyodide(file) {
+  if (!upstream.has(file))
+    upstream.set(
+      file,
+      fetch(PYODIDE + file).then(async (response) => ({
+        status: response.status,
+        body: Buffer.from(await response.arrayBuffer()),
+      })),
+    );
+  return upstream.get(file);
+}
 const HOST_PAGE = `<!doctype html><title>Host</title>
 <iframe src="embed/index.html" style="width:100%;height:800px"></iframe>
 <script>
@@ -61,25 +81,38 @@ test.beforeAll(async ({ browser }) => {
   fs.writeFileSync(
     path.join(folder, "embed", "runtime.json"),
     JSON.stringify({
-      pyodide: PYODIDE,
+      pyodide: "../pyodide/",
       wheels: [
         ...[wheel, ...pinned].map((name) => `wheels/${name}`),
-        ...PYODIDE_WHEELS.map((name) => PYODIDE + name),
+        ...PYODIDE_WHEELS.map((name) => `../pyodide/${name}`),
       ],
     }),
   );
   fs.writeFileSync(path.join(folder, "embed", "host.css"), "");
-  server = http.createServer((req, res) => {
-    const name = req.url === "/" ? "index.html" : req.url.slice(1);
-    const file = path.join(folder, decodeURIComponent(name.split("?")[0]));
+  server = http.createServer(async (req, res) => {
+    const name = decodeURIComponent(
+      req.url === "/" ? "index.html" : req.url.slice(1).split("?")[0],
+    );
+    const type = TYPES[path.extname(name)] || "application/octet-stream";
+    if (name.startsWith("pyodide/")) {
+      const { status, body } = await fromPyodide(name.slice(8));
+      return res.writeHead(status, { "content-type": type }).end(body);
+    }
+    const file = path.join(folder, name);
     if (!fs.existsSync(file)) return res.writeHead(404).end();
-    const type = { ...TYPES, ".css": "text/css" }[path.extname(file)];
-    res.writeHead(200, { "content-type": type || "application/octet-stream" });
+    res.writeHead(200, { "content-type": type });
     fs.createReadStream(file).pipe(res);
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   page = await browser.newPage();
   page.on("request", (r) => requests.push(r.url()));
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  await page.addInitScript(() => {
+    window.violations = [];
+    addEventListener("securitypolicyviolation", (event) =>
+      window.violations.push(event.violatedDirective),
+    );
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
 });
 
@@ -90,6 +123,7 @@ test.afterAll(async () => {
 });
 
 const requests = [];
+const pageErrors = [];
 const embed = () => page.frameLocator("iframe");
 const messages = (type) =>
   page.evaluate((t) => window.messages.filter((m) => m.type === t), type);
@@ -122,6 +156,26 @@ test("it waits for a map, draws it, and changes nothing by opening it", async ()
   expect(drawing.source).toBe(MAP);
   expect(drawing.svg).toContain('data-station-id="align"');
   expect(await messages("change")).toEqual([]);
+});
+
+test("the page's own policy allows nothing from elsewhere", async () => {
+  const frame = page.frames()[1];
+  const meta = await frame.evaluate(
+    () =>
+      document.querySelector('meta[http-equiv="Content-Security-Policy"]')
+        ?.content,
+  );
+  expect(meta).toContain("default-src 'self'");
+  expect(meta).not.toMatch(/https?:|unsafe-eval/);
+  expect(await frame.evaluate(() => window.violations)).toEqual([]);
+  const origin = new URL(page.url()).origin;
+  expect(
+    requests.filter((url) => /^https?:/.test(url) && !url.startsWith(origin)),
+  ).toEqual([]);
+  await frame.evaluate(() => fetch("https://example.invalid/").catch(() => {}));
+  await expect
+    .poll(() => frame.evaluate(() => window.violations))
+    .toEqual(["connect-src"]);
 });
 
 test("only the map and its edit tools show", async () => {
@@ -324,6 +378,8 @@ test("a logo with no image is named, and one the host sends is used", async () =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const drawing = await open(withLogo, { files: { "logo.png": png } });
   expect(drawing.missingLogos).toEqual([]);
+  // The next map brings its own images, or none.
+  expect((await open(withLogo)).missingLogos).toEqual(["logo.png"]);
 });
 
 test("a read-only map cannot be changed", async () => {
@@ -341,6 +397,269 @@ test("a read-only map cannot be changed", async () => {
   await expect(embed().locator("#prop-panel")).toBeHidden();
   await page.waitForTimeout(500);
   expect(await messages("change")).toEqual([]);
+});
+
+// Drags a file over the map and lets go; true where the browser would be left
+// to open it itself.
+const dropFile = (text) =>
+  page.frames()[1].evaluate((content) => {
+    const data = new DataTransfer();
+    data.items.add(new File([content], "other.mmd"));
+    return ["dragenter", "dragover", "drop"]
+      .map((type) =>
+        document.getElementById("drop-target").dispatchEvent(
+          new DragEvent(type, {
+            dataTransfer: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      )
+      .some(Boolean);
+  }, text);
+
+test("a file dropped on a read-only map is refused", async () => {
+  await open(MAP, { readOnly: true });
+  await clear();
+  expect(await dropFile(MAP.replace("title: Small", "title: Dropped"))).toBe(
+    false,
+  );
+  await expect(embed().locator("#drop-invitation")).toBeHidden();
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.messages)).toEqual([]);
+  expect(await page.frames()[1].evaluate(() => editor.getValue())).toBe(MAP);
+});
+
+test("a read-only map asks for no undo or redo", async () => {
+  await open(MAP, { readOnly: true });
+  await clear();
+  await embed()
+    .locator("#preview")
+    .click({ position: { x: 5, y: 5 } });
+  expect(await page.frames()[1].evaluate(() => document.hasFocus())).toBe(true);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+Shift+z");
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.messages)).toEqual([]);
+});
+
+test("a move being drawn does not follow the host to another map", async () => {
+  const other = MAP.replace("title: Small", "title: Other");
+  const clean = await open(other);
+  // The second time round, the next map's hand edits take longer to read than
+  // the move takes to draw.
+  for (const slow of [false, true]) {
+    await open(MAP);
+    await clear();
+    await page.evaluate(
+      ([next, delayed]) => {
+        const editorWindow = document.querySelector("iframe").contentWindow;
+        if (delayed) {
+          const read = editorWindow.decodeEmbeddedEdits;
+          editorWindow.decodeEmbeddedEdits = async () => {
+            editorWindow.decodeEmbeddedEdits = read;
+            await new Promise((done) => setTimeout(done, 2000));
+            return [];
+          };
+        }
+        editorWindow.sendGesture(
+          editorWindow.moveGestures([{ kind: "station", id: "align" }], 0, 40)
+            .gestures,
+        );
+        window.say({ type: "load", source: next });
+      },
+      [slow ? `${other}\n%%metro edits: v1.delayed\n` : other, slow],
+    );
+    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    await page.waitForTimeout(1500);
+    expect(await messages("change")).toEqual([]);
+    expect((await messages("drawing"))[0].svg).toBe(clean.svg);
+    expect(await page.frames()[1].evaluate(() => freeEdits)).toEqual([]);
+  }
+});
+
+test("hand edits that can't be read stay in the file until new ones are made", async () => {
+  const editsLines = (source) => source.match(/^%%metro edits:.*$/gm);
+  for (const payload of ["v2.H4sIAAAA", "v1.@@@"]) {
+    const line = `%%metro edits: ${payload}`;
+    await open(`${MAP}\n${line}\n`);
+    const { source } = await edit({ op: "ignore", pattern: "^X$" });
+    expect(editsLines(source)).toEqual([line]);
+  }
+  await clear();
+  await page.frames()[1].evaluate(() =>
+    window.__nfMetro.gesture({
+      op: "move_section",
+      section: "map",
+      after: [0, 40],
+    }),
+  );
+  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  const [{ source }] = await messages("change");
+  expect(editsLines(source)).toEqual([expect.stringMatching(/: v1\.H4sI/)]);
+
+  // A dropped file keeps its own, and no other map's.
+  const dropped = async (text) => {
+    await open(`${MAP}\n%%metro edits: v2.earlier\n`);
+    await clear();
+    await dropFile(text);
+    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    return editsLines((await messages("change"))[0].source);
+  };
+  const other = MAP.replace("title: Small", "title: Dropped");
+  expect(await dropped(`${other}\n%%metro edits: v2.dropped\n`)).toEqual([
+    "%%metro edits: v2.dropped",
+  ]);
+  expect(await dropped(other)).toBeNull();
+});
+
+test("a render the worker throws on answers with why", async () => {
+  for (const fatal of [false, true]) {
+    await open(MAP);
+    await clear();
+    await page.frames()[1].evaluate((dead) => {
+      const worker = renderWorker;
+      const post = worker.postMessage.bind(worker);
+      worker.postMessage = (message) => {
+        if (message.type !== "render") return post(message);
+        worker.postMessage = post;
+        setTimeout(() =>
+          worker.onmessage({
+            data: {
+              type: "worker-error",
+              id: message.id,
+              operation: "render",
+              error: "Error: injected",
+              fatal: dead,
+            },
+          }),
+        );
+      };
+    }, fatal);
+    const other = MAP.replace("title: Small", "title: Other");
+    await say({ type: "load", source: other });
+    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    const [drawing] = await messages("drawing");
+    expect(drawing).toMatchObject({
+      source: other,
+      svg: null,
+      error: "Error: injected",
+    });
+  }
+});
+
+test("an edit list is applied whole or not at all", async () => {
+  await open(MAP);
+  await clear();
+  pageErrors.length = 0;
+  const unusable = [
+    null,
+    { op: "constructor" },
+    { op: "rename", station: "trim" },
+    { op: "add-station" },
+    { op: "add-station", label: "X", section: "nosuch" },
+    { op: "add-station", label: "a\nb" },
+    { op: "add-station", label: "X", from: "align" },
+    { op: "add-station", label: "X", to: ["a\rb"] },
+    { op: "delete-station", station: 5 },
+    { op: "link", station: "fastqc" },
+    {
+      op: "link",
+      station: "fastqc",
+      pattern: "^F$\n%%metro style: london-tube",
+    },
+    { op: "unlink", station: "a\nb" },
+    { op: "ignore", pattern: "  " },
+  ];
+  for (const op of unusable)
+    await say({
+      type: "edit",
+      edits: [{ op: "ignore", pattern: "^HALF$" }, op],
+    });
+  for (const message of [
+    null,
+    "load",
+    { type: "__proto__" },
+    { type: "constructor" },
+    { type: "load" },
+    { type: "load", source: 42 },
+    { type: "edit" },
+    { type: "edit", edits: "x" },
+    { type: "select", station: 5 },
+  ])
+    await say(message);
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.messages)).toEqual([]);
+  expect(await page.frames()[1].evaluate(() => editor.getValue())).toBe(MAP);
+  expect(pageErrors).toEqual([]);
+});
+
+test("a process is linked or ignored once, however it is spaced", async () => {
+  await open(MAP);
+  const { source } = await edit(
+    { op: "ignore", pattern: "^X$" },
+    { op: "ignore", pattern: " ^X$ " },
+    { op: "link", station: "fastqc", pattern: "^FASTQC$ " },
+    { op: "link", station: "fastqc", pattern: "^FASTQC$" },
+  );
+  expect(source.match(/process_ignore:.*/g)).toEqual(["process_ignore: ^X$"]);
+  expect(source.match(/process: fastqc.*/g)).toEqual([
+    "process: fastqc | ^FASTQC$",
+  ]);
+  const unlinked = await edit({
+    op: "unlink",
+    station: "fastqc",
+    pattern: "^FASTQC$ ",
+  });
+  expect(unlinked.source).not.toContain("process: fastqc");
+});
+
+test("the help key does nothing here", async () => {
+  await open(MAP);
+  await embed().locator("#btn-map-settings").focus();
+  await page.keyboard.press("?");
+  await expect(embed().locator("#help-modal")).toBeHidden();
+});
+
+test("the folder is built through a symlink or an awkward path", async () => {
+  const website = path.join(__dirname, "..");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nfm-")));
+  const copy = path.join(root, "a #1 100%");
+  for (const part of ["scripts", "src/lib", "src/pages/playground.astro"])
+    fs.cpSync(path.join(website, part), path.join(copy, part), {
+      recursive: true,
+    });
+  fs.cpSync(PLAYGROUND, path.join(copy, "public", "playground"), {
+    recursive: true,
+    filter: (source) => path.basename(source) !== "wheels",
+  });
+  fs.symlinkSync(path.join(website, "scripts"), path.join(root, "linked"));
+  for (const [name, script] of [
+    ["awkward", path.join(copy, "scripts", "build-embed.mjs")],
+    ["linked", path.join(root, "linked", "build-embed.mjs")],
+  ]) {
+    const out = path.join(root, `${name}-out`);
+    execFileSync(process.execPath, [script, out]);
+    expect(fs.existsSync(path.join(out, "index.html")), name).toBe(true);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the runtime folder may be named without its slash", async () => {
+  const runtime = path.join(folder, "embed", "runtime.json");
+  const good = fs.readFileSync(runtime, "utf8");
+  fs.writeFileSync(runtime, good.replace('"../pyodide/"', '"../pyodide"'));
+  await page.reload();
+  await expect.poll(async () => (await messages("ready")).length).toBe(1);
+  await say({ type: "load", source: MAP });
+  await expect
+    .poll(
+      async () =>
+        (await messages("drawing")).length + (await messages("failed")).length,
+    )
+    .toBe(1);
+  expect(await messages("failed")).toEqual([]);
+  fs.writeFileSync(runtime, good);
 });
 
 test("a renderer that cannot start is reported", async () => {

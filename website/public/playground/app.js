@@ -10,6 +10,7 @@ const host = {
   edited() {},
   gesture() {},
   drawn() {},
+  unreadableEdits() {},
   undo() {},
   redo() {},
   failed() {},
@@ -936,7 +937,8 @@ function settleRenderQueue() {
 function handleRenderFailure({ id, error, fatal }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
-  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  const sent =
+    id === gestureRenderId && !renderReplaced() ? gesturesInFlight : 0;
   if (sent) {
     pendingGestures.splice(0, sent);
     if (!pendingGestures.length) releaseGestureWaiters();
@@ -950,6 +952,7 @@ function handleRenderFailure({ id, error, fatal }) {
       title: "Renderer error",
       action: retry,
     });
+    host.drawn({ ok: false, error });
     boot();
     return;
   }
@@ -959,6 +962,7 @@ function handleRenderFailure({ id, error, fatal }) {
   showStalePreview(true, error);
   setRenderStatus("Render failed", "error");
   showError(error, "error", { title: "Renderer error", action: retry });
+  host.drawn({ ok: false, error });
 }
 
 // The source whose render crashed the runtime, held back from the automatic
@@ -1031,7 +1035,7 @@ function handleRenderResult({ id, result: res, duration }) {
   syncDirectiveControls();
   refreshLineOrder();
   reapplySelection();
-  onFreeEditRender(id, res);
+  if (!renderReplaced()) onFreeEditRender(id, res);
   refreshEditsLine();
   settleRenderQueue();
   host.drawn(res);
@@ -3623,6 +3627,7 @@ function splitEmbeddedEdits(source) {
   return {
     source: source.replace(embeddedEditsLine(), "").trimEnd() + "\n",
     payload: last.slice(last.indexOf(":") + 1).trim(),
+    line: last.replace(/\n$/, ""),
   };
 }
 
@@ -3720,7 +3725,7 @@ function placeEditsLine() {
 // Text entering the editor with an edits line (an opened file, a paste)
 // lands without it, and its changeset replaces the current hand edits.
 function takeEmbeddedEdits(change) {
-  const { source, payload } = splitEmbeddedEdits(change.text.join("\n"));
+  const { source, payload, line } = splitEmbeddedEdits(change.text.join("\n"));
   if (payload === null) return;
   change.update(undefined, undefined, source.replace(/\n$/, "").split("\n"));
   const generation = documentGeneration;
@@ -3729,7 +3734,10 @@ function takeEmbeddedEdits(change) {
       if (generation === documentGeneration)
         setFreeEdits(edits, { record: false });
     },
-    () => toast("This map's hand edits couldn't be read"),
+    () => {
+      if (generation === documentGeneration) host.unreadableEdits(line);
+      toast("This map's hand edits couldn't be read");
+    },
   );
 }
 
@@ -3747,9 +3755,18 @@ function discardFreeEdits() {
   lastPlanKey = null;
 }
 
+// The documentGeneration the render in flight was asked for.
+let renderGeneration = 0;
+
 function noteRenderGestures(id) {
   gestureRenderId = id;
   gesturesInFlight = pendingGestures.length;
+  renderGeneration = documentGeneration;
+}
+
+// A render of a replaced document says nothing about this one's hand edits.
+function renderReplaced() {
+  return renderGeneration !== documentGeneration;
 }
 
 function onFreeEditRender(id, res) {
@@ -8216,7 +8233,7 @@ function wireControls() {
         editEscape();
       return;
     }
-    if (e.key === "?" && !isTypingTarget(e.target)) {
+    if (e.key === "?" && !EMBED && !isTypingTarget(e.target)) {
       e.preventDefault();
       openHelp();
       return;

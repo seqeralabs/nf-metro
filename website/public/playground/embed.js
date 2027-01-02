@@ -19,11 +19,13 @@
 //     {op: "link", station, pattern}    add a %%metro process: line
 //     {op: "unlink", station, pattern?} remove one, or all of the station's
 //     {op: "ignore", pattern}           add a %%metro process_ignore: line
+//            a list with any op that can't be applied is ignored
 //
 // To the host:
 //   ready                               messages can be sent
 //   busy    {busy}                      true from a change being made here until
-//            its `change` is sent; removing the iframe before then loses it
+//            its `change` is sent, or there turns out to be none; removing the
+//            iframe before then loses it
 //   change  {source}                    the map as a file, hand edits included
 //   drawing {source, svg, error, missingLogos}
 //            what that source draws, or why it can't be drawn; a logo with no
@@ -45,6 +47,9 @@
   let loading = false;
   // Which load the state belongs to; async work of an earlier one is dropped.
   let generation = 0;
+  // An edits line this renderer can't read, and the documentGeneration of the
+  // map it came in.
+  let unreadable = null;
   let edited = false;
   let busy = false;
   let timer = null;
@@ -66,8 +71,14 @@
     if (!edited) return;
     const mine = generation;
     edited = false;
-    const text = await sourceWithEdits(editor.getValue());
+    let text = await sourceWithEdits(editor.getValue());
     if (mine !== generation) return;
+    // A file holds one edits line, so hand edits made here take its place.
+    if (
+      unreadable?.generation === documentGeneration &&
+      splitEmbeddedEdits(text).payload === null
+    )
+      text = `${text.trimEnd()}\n\n${unreadable.line}\n`;
     const source = eol === "\n" ? text : text.replace(/\n/g, eol);
     if (source === hostText) return;
     hostText = source;
@@ -124,26 +135,39 @@
     setBusy(true);
     publishNow();
   };
-  host.undo = () => publishNow().then(() => send({ type: "undo" }));
-  host.redo = () => publishNow().then(() => send({ type: "redo" }));
+  const askHost = (type) => () => {
+    if (!readOnly) publishNow().then(() => send({ type }));
+  };
+  host.undo = askHost("undo");
+  host.redo = askHost("redo");
+  host.unreadableEdits = (line) => {
+    unreadable = { line, generation: documentGeneration };
+  };
   host.failed = (error) => send({ type: "failed", error });
 
   // The user is going to the page around the iframe, which may take it away.
   window.addEventListener("blur", publishNow);
 
   async function load({ source, files, readOnly: locked = false }) {
+    if (typeof source !== "string") return;
     const mine = ++generation;
     edited = false;
     setBusy(false);
     clearTimeout(timer);
+    // Nothing of the map shown is a change from here on, including what is
+    // drawn while the next one's hand edits are read.
+    hostText = null;
+    discardFreeEdits();
     const first = !hasDocument;
     const text = source.replace(/\r\n?/g, "\n");
-    const { source: body, payload } = splitEmbeddedEdits(text);
+    const { source: body, payload, line } = splitEmbeddedEdits(text);
     let edits = [];
+    let unread = null;
     if (payload !== null) {
       try {
         edits = await decodeEmbeddedEdits(payload);
       } catch (_) {
+        unread = line;
         toast("This map's hand edits couldn't be read");
       }
     }
@@ -158,9 +182,10 @@
       discardFreeEdits();
       freeEdits = edits;
       editsAnchor = edits;
+      if (unread) host.unreadableEdits(unread);
       // Another file is not a change to the map shown, whatever differs.
       settledLayout = null;
-      if (files) setLogoFiles(acceptedLogoFiles(files));
+      setLogoFiles(acceptedLogoFiles(files));
       editor.setValue(body);
       editor.clearHistory();
       hasDocument = true;
@@ -199,11 +224,41 @@
   const lineThrough = (station) =>
     parseEdges().find((e) => e.src === station || e.tgt === station)?.lines[0];
 
+  // A value that fills part of one line of a map file.
+  const isText = (value) =>
+    typeof value === "string" && !/[\r\n]/.test(value) && value.trim() !== "";
+  const isTexts = (value) => Array.isArray(value) && value.every(isText);
+  const isSection = (id) => isText(id) && Boolean(findSectionBlock(id));
+  const optional = (test) => (value) => value == null || test(value);
+  const FIELDS = {
+    "add-station": {
+      label: isText,
+      section: optional(isSection),
+      pattern: optional(isText),
+      from: optional(isTexts),
+      to: optional(isTexts),
+      line: optional(isText),
+    },
+    "delete-station": { station: isText },
+    link: { station: isText, pattern: isText },
+    unlink: { station: isText, pattern: optional(isText) },
+    ignore: { pattern: isText },
+  };
+  const canApply = (edit) =>
+    Object.hasOwn(FIELDS, edit?.op) &&
+    Object.entries(FIELDS[edit.op]).every(([name, test]) => test(edit[name]));
+
+  const isIgnored = (pattern) =>
+    docLines().some(
+      (l) =>
+        l.match(/^\s*%%metro\s+process_ignore:\s*(.*?)\s*$/)?.[1] === pattern,
+    );
+
   const OPS = {
-    "add-station"({ label, section, pattern, from = [], to = [], line }) {
+    "add-station"({ label, section, pattern, from, to, line }) {
       const id = stationId(label);
       const block = section ? findSectionBlock(section) : null;
-      const declaration = `${id}[${label.replace(/[[\]\n]/g, " ")}]`;
+      const declaration = `${id}[${label.replace(/[[\]]/g, " ")}]`;
       if (block) insertLineAt(block.end, `        ${declaration}`);
       else {
         const last = editor.lastLine();
@@ -213,10 +268,10 @@
       }
       const fallback = line || parseLineDefs()[0]?.id;
       const taken = existingIds();
-      for (const other of from)
+      for (const other of from ?? [])
         if (taken.has(other))
           connect(other, id, lineThrough(other) || fallback);
-      for (const other of to)
+      for (const other of to ?? [])
         if (taken.has(other))
           connect(id, other, lineThrough(other) || fallback);
       if (pattern) OPS.link({ station: id, pattern });
@@ -238,22 +293,28 @@
         }
     },
     link({ station, pattern }) {
-      if (!processLinkLines(station, pattern).length)
-        addDirective(`%%metro process: ${station} | ${pattern}`);
+      const wanted = pattern.trim();
+      if (!processLinkLines(station, wanted).length)
+        addDirective(`%%metro process: ${station} | ${wanted}`);
     },
-    unlink({ station, pattern = null }) {
-      removeLines(processLinkLines(station, pattern));
+    unlink({ station, pattern }) {
+      removeLines(processLinkLines(station, pattern?.trim() ?? null));
     },
     ignore({ pattern }) {
-      addDirective(`%%metro process_ignore: ${pattern}`);
+      const wanted = pattern.trim();
+      if (!isIgnored(wanted)) addDirective(`%%metro process_ignore: ${wanted}`);
     },
   };
 
   function applyEdits({ edits }) {
     if (readOnly || !hasDocument) return;
+    if (!Array.isArray(edits) || !edits.every(canApply)) {
+      console.warn("Ignored edits that can't all be applied", edits);
+      return;
+    }
     let added = null;
     editor.operation(() => {
-      for (const edit of edits) added = OPS[edit.op]?.(edit) ?? added;
+      for (const edit of edits) added = OPS[edit.op](edit) ?? added;
     });
     publishNow();
     doRender();
@@ -268,6 +329,7 @@
         theme === "light" ? "light" : "dark";
     },
     select({ station }) {
+      if (!optional(isText)(station)) return;
       if (editMode !== "select") setMode("select");
       if (station) setSelection({ kind: "station", id: station });
       else clearSelection();
@@ -276,8 +338,20 @@
 
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.origin !== location.origin) return;
-    HANDLERS[event.data?.type]?.(event.data);
+    const type = event.data?.type;
+    if (Object.hasOwn(HANDLERS, type)) HANDLERS[type](event.data);
   });
+
+  // A file dragged onto a read-only map is refused, rather than opened in its
+  // place or by the browser.
+  const refuseFile = (event) => {
+    if (!readOnly) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+  };
+  for (const type of ["dragenter", "dragover", "drop"])
+    window.addEventListener(type, refuseFile, true);
 
   // A map shown read-only can be zoomed and scrolled, and nothing else.
   const blockWhenLocked = (event) => {

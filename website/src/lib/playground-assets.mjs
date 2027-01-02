@@ -41,15 +41,23 @@ export const scripts = [
 // scripts, which the docs build hashes once the page is written. Workers are
 // governed by their own (absent) policy, so Pyodide's WebAssembly and CDN
 // loads in worker.js are unaffected; 'wasm-unsafe-eval' is for Pagefind's
-// search, which runs WebAssembly on the page.
-export function contentSecurityPolicy(scriptHashes = []) {
+// search, which runs WebAssembly on the page. A `selfContained` page (the
+// embeddable one) loads nothing from another origin and has no such search.
+export function contentSecurityPolicy(
+  scriptHashes = [],
+  { selfContained = false } = {},
+) {
+  const cdn = selfContained ? [] : ["https://cdnjs.cloudflare.com"];
+  const wasm = selfContained ? [] : ["'wasm-unsafe-eval'"];
   return [
     "default-src 'self'",
     [
-      "script-src 'self' https://cdnjs.cloudflare.com 'wasm-unsafe-eval'",
+      "script-src 'self'",
+      ...cdn,
+      ...wasm,
       ...scriptHashes.map((hash) => `'${hash}'`),
     ].join(" "),
-    "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com",
+    ["style-src 'self' 'unsafe-inline'", ...cdn].join(" "),
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",

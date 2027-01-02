@@ -28,6 +28,7 @@ Use the builds of `pillow` and `pyyaml` that belong to the Pyodide version.
 
 Serve the folder from the same origin as the page around it.
 The editor ignores messages from any other origin.
+Its page carries a Content Security Policy that allows only that origin, so `host.css` can't load fonts or images from elsewhere.
 
 ## Messages
 
@@ -41,15 +42,28 @@ The header of `website/public/playground/embed.js` lists every field.
 | `select`      | Select a station                                                                                   |
 | `theme`       | `light` or `dark`                                                                                  |
 
-| To the host    | Meaning                                                                                |
-| -------------- | -------------------------------------------------------------------------------------- |
-| `ready`        | The editor can take messages                                                           |
-| `busy`         | `true` from a change being made until its `change` is sent, then `false`               |
-| `change`       | The user or an `edit` changed the map. `source` is the whole file, hand edits included |
-| `drawing`      | What a source draws as SVG, or the error. It follows each `load` and each `change`     |
-| `undo`, `redo` | The user pressed the keys in the editor. Any change made before comes first            |
-| `failed`       | The renderer could not start, and why                                                  |
+| To the host    | Meaning                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------- |
+| `ready`        | The editor can take messages                                                            |
+| `busy`         | `true` while a change is being made, `false` once its `change` is sent or there is none |
+| `change`       | The user or an `edit` changed the map. `source` is the whole file, hand edits included  |
+| `drawing`      | What a source draws as SVG, or the error. It follows each `load` and each `change`      |
+| `undo`, `redo` | The user pressed the keys in the editor. Any change made before comes first             |
+| `failed`       | The renderer could not start, and why                                                   |
 
 Opening a map never sends a `change`.
 Removing the iframe while it is busy loses the change being made, so wait for `busy` to be `false` first.
-When the host undoes a change, it sends the earlier file with `load`.
+`busy` can end with no `change`, for example when a `load` discards the change being made.
+When the host undoes a change, it sends the earlier file with `load`, along with the `files` it needs.
+
+## What changes a map
+
+An `edit` is applied whole or not at all.
+A list holding an unknown operation, a missing or multi-line value, or an unknown section is ignored, and nothing is sent back.
+
+Dropping a file on a map that can be edited replaces the whole file, as one `change`.
+A read-only map takes no file, and sends no `undo` or `redo`.
+
+A file holds one line of hand edits.
+If that line can't be read, each `change` carries it as it came for as long as there are no new hand edits.
+A hand edit made in the editor takes its place, and the host's history keeps the earlier file.

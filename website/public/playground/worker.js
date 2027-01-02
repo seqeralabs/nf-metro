@@ -315,7 +315,7 @@ async function resolveRequirements() {
 // Nothing is resolved or fetched from elsewhere.
 async function loadHostedRuntime({ pyodide: folder, wheels }) {
   const here = (path) => new URL(path, self.location.href).href;
-  const indexURL = here(folder);
+  const indexURL = here(folder).replace(/\/?$/, "/");
   const { loadPyodide: load } = await import(`${indexURL}pyodide.mjs`);
   pyodide = await load({ indexURL });
   progress("Installing nf-metro", "package");

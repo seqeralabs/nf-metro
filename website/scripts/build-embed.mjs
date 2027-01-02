@@ -6,10 +6,21 @@
 //
 //   node website/scripts/build-embed.mjs <folder>
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scripts, stylesheets } from "../src/lib/playground-assets.mjs";
+import {
+  contentSecurityPolicy,
+  scripts,
+  stylesheets,
+} from "../src/lib/playground-assets.mjs";
 import { playgroundMarkup } from "../src/lib/playground-page.mjs";
 
 const SITE = "https://seqeralabs.github.io/nf-metro/latest/";
@@ -41,6 +52,7 @@ export default async function buildEmbed(folder) {
   );
   for (const name of OWN) cpSync(join(PLAYGROUND, name), join(folder, name));
   const markup = playgroundMarkup((path) => `${SITE}${path}`);
+  const policy = contentSecurityPolicy([], { selfContained: true });
   const link = (href) => `    <link rel="stylesheet" href="${href}" />`;
   const script = (src) => `    <script src="${src}"></script>`;
   // host.css comes last: it is the embedding site's own, for its colours.
@@ -50,6 +62,7 @@ export default async function buildEmbed(folder) {
 <html lang="en" data-nfm-embed>
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="${policy}" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Metro map editor</title>
 ${[...css, "style.css", "embed.css", "host.css"].map(link).join("\n")}
@@ -63,10 +76,14 @@ ${[...js, "app.js", "embed.js"].map(script).join("\n")}
   );
 }
 
-if (
+// Compared as real paths: Node follows symlinks to a module, not in argv.
+const isRun =
   process.argv[1] &&
-  import.meta.url === new URL(`file://${resolve(process.argv[1])}`).href
-) {
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) ===
+    realpathSync(fileURLToPath(import.meta.url));
+
+if (isRun) {
   const folder = process.argv[2];
   if (!folder) {
     console.error("usage: build-embed.mjs <folder>");
