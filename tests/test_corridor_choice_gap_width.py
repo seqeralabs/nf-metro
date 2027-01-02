@@ -29,6 +29,7 @@ import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,7 @@ from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph
+from nf_metro.render.plan import RenderPlan
 from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -246,22 +248,31 @@ def _watching_the_corridor_stage(stage: _Stage) -> Iterator[None]:
         yield
 
 
-@per_map_cache(copy_result=False)
-def corridor_stage(source: Source) -> _Stage:
-    """*source* laid out and rendered as the public API does, watched."""
-    stage = _Stage()
+def _render_watched(
+    stage: _Stage, text: str, input_format: str | None = None, source_dir: str = ""
+) -> RenderPlan:
+    """*text* laid out and rendered as the public API does, into *stage*."""
     with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
         warnings.simplefilter("ignore")
-        try:
-            graph = prepare_graph(
-                source.text(),
-                input_format=source.input_format,  # type: ignore[arg-type]
-                source_dir=str(source.path.parent),
-            )
-            stage.final = copy.deepcopy(graph)
-            build_render_plan(graph, resolve_theme(graph))
-        except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
-            pass
+        graph = prepare_graph(
+            text,
+            input_format=input_format,  # type: ignore[arg-type]
+            source_dir=source_dir,
+        )
+        stage.final = copy.deepcopy(graph)
+        return build_render_plan(graph, resolve_theme(graph))
+
+
+@per_map_cache(copy_result=False)
+def corridor_stage(source: Source) -> _Stage:
+    """*source* laid out and rendered, watched."""
+    stage = _Stage()
+    try:
+        _render_watched(
+            stage, source.text(), source.input_format, str(source.path.parent)
+        )
+    except Exception:  # noqa: BLE001 - an abort after the corridor stage leaves the stage to check
+        pass
     return stage
 
 
@@ -457,6 +468,15 @@ def test_stated_provenance_holds_at_the_finished_layout(source: Source) -> None:
     assert faults == []
 
 
+def _levelled_pairs(graph: MetroGraph) -> dict[str, str]:
+    """Each port placement levelled, and the entry it was levelled with."""
+    return {
+        port_id: port.levelled_with
+        for port_id, port in graph.ports.items()
+        if port.levelled_with is not None
+    }
+
+
 @corpus_check(SOURCES, path_of=lambda source: source.path)
 def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
     source: Source,
@@ -467,11 +487,7 @@ def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
     if stage.graph is None:
         pytest.skip("no corridor stage")
     graph = stage.graph
-    recorded = {
-        port_id: port.levelled_with
-        for port_id, port in graph.ports.items()
-        if port.levelled_with is not None
-    }
+    recorded = _levelled_pairs(graph)
     straight = {
         port_id: tgt.id
         for port_id, tgt in iter_fold_lr_exit_straight_runs(graph, SAME_COORD_TOLERANCE)
@@ -482,21 +498,18 @@ def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
 @corpus_check(SOURCES, path_of=lambda source: source.path)
 def test_a_levelled_pair_stays_level_in_the_finished_layout(source: Source) -> None:
     """The choice reads a pair placement levelled as one straight run, so
-    the finished layout keeps it level.  A levelled pair whose run meets a
+    the finished layout must keep it level.  A levelled pair whose run meets a
     box takes a bypass, and the widening that bypass asks for parts it; no
     committed map holds one.  Owner: #2094 7rp-8."""
     stage = corridor_stage(source)
     if stage.final is None:
         pytest.skip("the layout does not finish")
     graph = stage.final
-    parted = {
-        port_id: graph.stations[port.levelled_with].y - graph.stations[port_id].y
-        for port_id, port in graph.ports.items()
-        if port.levelled_with is not None
-        and abs(graph.stations[port.levelled_with].y - graph.stations[port_id].y)
-        > SAME_COORD_TOLERANCE
+    steps = {
+        port_id: graph.stations[entry].y - graph.stations[port_id].y
+        for port_id, entry in _levelled_pairs(graph).items()
     }
-    assert parted == {}
+    assert {k: dy for k, dy in steps.items() if abs(dy) > SAME_COORD_TOLERANCE} == {}
 
 
 # Each map sets a TB fold in row 1 feeding, from its side exit, a section in
@@ -583,16 +596,65 @@ graph LR
 """
 
 
-def _laid_out(text: str) -> _Stage:
-    """*text* laid out and rendered, raising on any abort, its corridor
-    stage watched."""
+def _laid_out(text: str) -> tuple[_Stage, RenderPlan]:
+    """*text* laid out and rendered, raising on any abort, watched."""
     stage = _Stage()
-    with warnings.catch_warnings(), _watching_the_corridor_stage(stage):
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(text)
-        stage.final = copy.deepcopy(graph)
-        build_render_plan(graph, resolve_theme(graph))
-    return stage
+    plan = _render_watched(stage, text)
+    return stage, plan
+
+
+def _record(record: object) -> dict[str, object]:
+    return dict(record.values.entries)  # type: ignore[attr-defined]
+
+
+def _clips(
+    a: tuple[float, float], b: tuple[float, float], box: tuple[float, ...]
+) -> bool:
+    """Whether the segment *a*-*b* passes through the open box
+    ``(x0, y0, x1, y1)`` (Liang-Barsky)."""
+    t0, t1 = 0.0, 1.0
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    for p, q in (
+        (-dx, a[0] - box[0]),
+        (dx, box[2] - a[0]),
+        (-dy, a[1] - box[1]),
+        (dy, box[3] - a[1]),
+    ):
+        if p == 0:
+            if q <= 0:
+                return False
+        elif p < 0:
+            t0 = max(t0, q / p)
+        else:
+            t1 = min(t1, q / p)
+    return t1 - t0 > 1e-9
+
+
+def _drawn_faults(plan: RenderPlan) -> list[str]:
+    """Each drawn run that enters a box not holding both its ends, and each
+    line whose drawn runs step apart at a port."""
+    graph = _record(plan.graph)
+    sections = {k: _record(v) for k, v in graph["sections"].entries}  # type: ignore[attr-defined]
+    stations = {k: _record(v) for k, v in graph["stations"].entries}  # type: ignore[attr-defined]
+    runs = {}
+    for route, polyline in zip(plan.routes, plan.route_polylines, strict=True):
+        edge = _record(_record(route)["edge"])
+        runs[(edge["source"], edge["target"], edge["line_id"])] = polyline
+    faults = []
+    margin = SAME_COORD_TOLERANCE
+    for (src, tgt, line), polyline in runs.items():
+        ends = {stations[src]["section_id"], stations[tgt]["section_id"]}
+        for sid, s in sections.items():
+            x, y, w, h = (float(s[k]) for k in ("bbox_x", "bbox_y", "bbox_w", "bbox_h"))  # type: ignore[arg-type]
+            if w <= 0 or ends == {sid}:
+                continue
+            box = (x + margin, y + margin, x + w - margin, y + h - margin)
+            if any(_clips(a, b, box) for a, b in pairwise(polyline)):
+                faults.append(f"{src}->{tgt} {line} enters {sid}")
+        for (_, into, other), before in runs.items():
+            if into == src and other == line and before[-1] != polyline[0]:
+                faults.append(f"{line} steps at {src}: {before[-1]} to {polyline[0]}")
+    return faults
 
 
 def _levelled_families(stage: _Stage) -> dict[str, set[RouteFamilyId]]:
@@ -600,13 +662,12 @@ def _levelled_families(stage: _Stage) -> dict[str, set[RouteFamilyId]]:
     into the entry it was levelled with."""
     assert stage.graph is not None
     return {
-        port_id: {
+        exit_id: {
             path.family
             for key, path in stage.paths.items()
-            if key[:2] == (port_id, port.levelled_with)
+            if key[:2] == (exit_id, entry_id)
         }
-        for port_id, port in stage.graph.ports.items()
-        if port.levelled_with is not None
+        for exit_id, entry_id in _levelled_pairs(stage.graph).items()
     }
 
 
@@ -626,7 +687,7 @@ def test_a_levelled_run_passing_under_a_bystander_goes_straight(text: str) -> No
     """The bystander stands between the two ends on the fold's grid row, but
     its box ends above the levelled run, so the pair joins straight and no
     gap widens for it."""
-    stage = _laid_out(text)
+    stage, plan = _laid_out(text)
     families = _levelled_families(stage)
     (exit_id,) = families
     assert stage.graph is not None
@@ -634,12 +695,13 @@ def test_a_levelled_run_passing_under_a_bystander_goes_straight(text: str) -> No
     assert bystander.bbox_y + bystander.bbox_h < stage.graph.stations[exit_id].y
     assert families[exit_id] == {RouteFamilyId.SAME_Y_STRAIGHT}
     assert stage.translations == []
+    assert _drawn_faults(plan) == []
 
 
 def test_a_box_of_the_target_row_on_the_levelled_run_keeps_the_bypass() -> None:
     """A box in the target's row meets the run in pixels: the pair takes a
     bypass, and its levelled record survives to the finished layout."""
-    stage = _laid_out(_LEFT_EXIT_PAST_A_TARGET_ROW_BOX)
+    stage, _ = _laid_out(_LEFT_EXIT_PAST_A_TARGET_ROW_BOX)
     graph = stage.graph
     assert graph is not None
     target, lower = graph.sections["t"], graph.sections["n"]
@@ -655,7 +717,7 @@ def test_a_box_of_the_source_row_reaching_the_levelled_run_keeps_the_bypass() ->
     """A fold beside the source, in the source's row only, reaches down to the
     levelled run.  Grid order cannot see it from the target's row, so only
     the source's own band, read in pixels, finds it in the way."""
-    stage = _laid_out(_LEFT_EXIT_PAST_A_FOLD)
+    stage, _ = _laid_out(_LEFT_EXIT_PAST_A_FOLD)
     graph = stage.graph
     assert graph is not None
     source, target, fold = (graph.sections[k] for k in ("s", "t", "m"))
@@ -667,6 +729,61 @@ def test_a_box_of_the_source_row_reaching_the_levelled_run_keeps_the_bypass() ->
         "s__exit_left": {RouteFamilyId.BYPASS_FAMILY},
         "m__exit_left": {RouteFamilyId.SAME_Y_STRAIGHT},
     }
+
+
+def _fold_facing_away(
+    source: str, target: str, exit_side: str, flow: str, *, bystander: bool
+) -> str:
+    """A TB fold at *source* whose *exit_side* exit faces away from the
+    target below at *target*, which takes the lines in on the side facing
+    the fold; with *bystander*, a box stands in the column between them."""
+    entry_side = "left" if flow == "LR" else "right"
+    grid = "%%metro grid: m | 1,1\n" if bystander else ""
+    box = "    subgraph m [Bystander]\n        m1[M1]\n    end\n" if bystander else ""
+    return (
+        "%%metro line: a | A | #e41a1c\n"
+        "%%metro line: b | B | #377eb8\n"
+        f"%%metro grid: s | {source}\n"
+        f"%%metro grid: t | {target}\n"
+        f"{grid}\n"
+        "graph LR\n"
+        "    subgraph s [Source]\n"
+        "        %%metro direction: TB\n"
+        f"        %%metro exit: {exit_side} | a,b\n"
+        "        s1 -->|a,b| s2\n"
+        "    end\n"
+        "    subgraph t [Target]\n"
+        f"        %%metro direction: {flow}\n"
+        f"        %%metro entry: {entry_side} | a,b\n"
+        "        t1 -->|a,b| t2\n"
+        "    end\n"
+        f"{box}"
+        "    s2 -->|a,b| t1\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "exit_side", "flow", "bystander"),
+    [
+        pytest.param("0,1", "2,2", "left", "LR", True, id="left-exit-past-bystander"),
+        pytest.param("2,1", "0,2", "right", "RL", True, id="right-exit-past-bystander"),
+        pytest.param("0,1", "1,2", "left", "LR", False, id="left-exit-adjacent"),
+        pytest.param("1,1", "0,2", "right", "RL", False, id="right-exit-adjacent"),
+    ],
+)
+def test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_its_box(
+    source: str, target: str, exit_side: str, flow: str, *, bystander: bool
+) -> None:
+    """A straight run out of an exit facing away from the target would
+    cross the fold's own box, so the pair's own boxes meet the run: it
+    goes round, and every drawn run keeps out of every box but its own."""
+    stage, plan = _laid_out(
+        _fold_facing_away(source, target, exit_side, flow, bystander=bystander)
+    )
+    families = _levelled_families(stage)
+    assert len(families) == 1
+    assert RouteFamilyId.SAME_Y_STRAIGHT not in next(iter(families.values()))
+    assert _drawn_faults(plan) == []
 
 
 def test_only_stage_6_15a_writes_a_levelled_record() -> None:

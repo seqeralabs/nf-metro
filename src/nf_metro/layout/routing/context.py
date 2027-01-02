@@ -1036,10 +1036,23 @@ def _levelled_run_meets_a_box(graph: MetroGraph, src: Station, tgt: Station) -> 
     The pair shares one y (:func:`~nf_metro.layout.routing.grid_order.levelled`),
     so the connection is that one run, with no leg at either end's grid row.
     The y is carried by both ends' bands, so the run is read once from each
-    end: a box of that end's band in pixels, any other box by grid order.
+    end: a box whose first row is that end's is tested in pixels, any other
+    box by grid order.
+
+    The pair's own boxes count.  Each port stands on its box's edge, so the
+    run crosses that box exactly when the other end lies inward of the port:
+    the port's side and the grid order of the two ends decide it, and a port
+    rounded off its edge cannot make a run leaving through it read as
+    crossing.
     """
     from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
 
+    for port, other in ((src, tgt), (tgt, src)):
+        outward = (
+            Order.BEFORE if graph.ports[port.id].side is PortSide.LEFT else Order.AFTER
+        )
+        if order(graph, "x", port, other) is not outward:
+            return True
     exclude = frozenset(section_ids_of_stations(graph, src, tgt))
     return any(
         _h_segment_crosses_other_section(
