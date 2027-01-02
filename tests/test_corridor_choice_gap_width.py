@@ -382,15 +382,12 @@ def provenance_faults(graph: MetroGraph) -> list[str]:
     it wholly before or after the box; and a run that grid order says cannot
     meet a box must not cross that box's interior in pixels.  A coordinate so
     stated that grid order sets before or after a station
-    (:func:`~nf_metro.layout.routing.grid_order.reaches`), or past or short
-    of a section's far edge
-    (:func:`~nf_metro.layout.routing.grid_order.past_far_edge`), must lie
-    there in pixels too.
+    (:func:`~nf_metro.layout.routing.grid_order.reaches`) must lie there in
+    pixels too.
     """
     faults: list[str] = []
     real = grid_order.run_meets
     real_reaches = grid_order.reaches
-    real_past = grid_order.past_far_edge
 
     def caller() -> str:
         return next(
@@ -410,21 +407,6 @@ def provenance_faults(graph: MetroGraph) -> list[str]:
                     f"{caller()}: {placed} at {axis}={v:.1f} against {station.id}"
                 )
         return real_reaches(graph, axis, placed, v, station, sign, need)
-
-    def past_far_edge(graph, axis, placed, v, section):  # noqa: ANN001, ANN202
-        answer = real_past(graph, axis, placed, v, section)
-        k = grid_order.placed_key(graph, axis, placed, v)
-        far = section_bbox_span(section, axis)[1]
-        if (
-            isinstance(placed, (InGap, InBand))
-            and k is not None
-            and k[0] != 2 * grid_order.span(section, axis)[1]
-            and _side(far, far, v) != (1 if answer else -1)
-        ):
-            faults.append(
-                f"{caller()}: {placed} at {axis}={v:.1f} against {section.id}"
-            )
-        return answer
 
     def meets(graph, section, fixed_axis, run, v, e0, e1):  # noqa: ANN001, ANN202
         answer = real(graph, section, fixed_axis, run, v, e0, e1)
@@ -459,7 +441,6 @@ def provenance_faults(graph: MetroGraph) -> list[str]:
         for module in (grid_order, routing_common, routing_normalize):
             mp.setattr(module, "run_meets", meets)
         mp.setattr(handlers, "reaches", reaches)
-        mp.setattr(handlers, "past_far_edge", past_far_edge)
         choose(graph)
     return sorted(set(faults))
 

@@ -428,6 +428,7 @@ def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=(
         "#2094 7rp-8: at stroke_scale 3 the witness aborts on a bundle-curve "
         "check before its run-count refusal is reached"
