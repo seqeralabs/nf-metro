@@ -531,18 +531,46 @@ def test_the_hop_out_of_a_merge_travels_into_its_entry(
 def test_a_jog_between_overlapping_columns_is_named_by_the_boxes_it_passes() -> None:
     """Two columns whose boxes overlap leave no free gap between them: a jog
     there is drawn under one column's box and over the other's, and is named
-    by both strips.  The same jog drawn through a box is in no strip."""
-    path = TOPOLOGIES / "stacked_top_entry_flanked_riser.mmd"
-    edge = ("c__exit_right", "d__entry_left", "side")
-    assert _clean(path)
-    observed = corpus_observed_render(path)
-    assert observed is not None
-    dm = oracle.drawn_map(observed.plan.graph, observed.plan)
+    by both strips.  The same jog drawn through a box is in no strip.
+
+    The layout: column 0 stacks b over c, and c reaches 8 px past the left
+    edge of d, which stands in column 1 level with b.  A route leaves c's
+    right side, climbs, jogs left at a height below d and between b and c,
+    and climbs again into d's left side."""
+    box = {
+        "b": (0, 1, (156.0, 248.0, 220.0, 100.0)),
+        "c": (0, 2, (180.0, 426.0, 280.0, 100.0)),
+        "d": (1, 1, (452.0, 248.0, 160.0, 100.0)),
+    }
+    dm = oracle.DrawnMap(
+        sections={
+            sid: {
+                "dir": "LR",
+                "col": col,
+                "row": row,
+                "cs": 1,
+                "rs": 1,
+                "box": rect,
+                "drawn": True,
+            }
+            for sid, (col, row, rect) in box.items()
+        },
+        packs=(),
+        ports={"c__exit_right": ("c", "right"), "d__entry_left": ("d", "left")},
+        routes=(),
+    )
     grid = oracle.Grid(dm)
-    poly = next(points for key, points in dm.routes if key == edge)
+    poly = [
+        (460.0, 476.0),
+        (476.0, 476.0),
+        (476.0, 374.0),
+        (436.0, 374.0),
+        (436.0, 302.0),
+        (452.0, 302.0),
+    ]
     ends = [
         oracle._port_of(dm, grid, node, at)
-        for node, at in ((edge[0], poly[0]), (edge[1], poly[-1]))
+        for node, at in (("c__exit_right", poly[0]), ("d__entry_left", poly[-1]))
     ]
     jog = [run for run in oracle.edge_runs(grid, poly, *ends) if run.axis == _Y][1]
     assert [(leg.key, leg.span) for leg in jog.legs] == [
