@@ -890,7 +890,7 @@ def _merge_trunk_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], float]
     A merge junction whose entry sits in the bottommost grid row is fed by a
     trunk that crosses rows; rather than diving below the whole canvas, its
     bypass channel routes in the inter-row gap *above* the bottom row (see
-    ``bypass_bottom_y``).  That channel is a horizontal run spanning the
+    ``bypass_bottom``).  That channel is a horizontal run spanning the
     trunk's columns, so -- like an inter-row wrap bundle -- it needs
     ``inter_row_edge_clearance()`` below the upper row's bbox, the bundle span,
     and ``inter_row_header_clearance()`` above the bottom row's header.  Unlike a

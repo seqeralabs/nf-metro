@@ -32,7 +32,6 @@ from nf_metro.layout.routing.common import (
     GapSlot,
     HTrunkSeg,
     RoutedPath,
-    _h_segment_penetrates_section,
     apply_route_offsets,
     column_gap_edges,
     gap_lo_for_x,
@@ -70,6 +69,7 @@ from nf_metro.layout.routing.corners import (
     wholesale_corner_translation,
     widest_coincident_radius,
 )
+from nf_metro.layout.routing.grid_order import Off, Run, require, run_meets
 from nf_metro.layout.routing.orientation import (
     direction_vector,
     lateral_axis,
@@ -2121,6 +2121,8 @@ def _clear_channel_x_in_band(
     exclude_section_ids: AbstractSet[str],
     bound_left: float | None = None,
     bound_right: float | None = None,
+    *,
+    run: Run,
 ) -> float:
     """Nudge a vertical channel *x* clear of every section its Y-band pierces.
 
@@ -2143,10 +2145,14 @@ def _clear_channel_x_in_band(
                 continue
             sx_l = s.bbox_x
             sx_r = s.bbox_x + s.bbox_w
-            if not (sx_l - clearance < x < sx_r + clearance):
+            fixed, extent = run_meets(graph, s, "x", run, x, y_lo, y_hi)
+            if fixed is False or extent is False:
                 continue
-            if lo_y < s.bbox_y + s.bbox_h and s.bbox_y < hi_y:
+            if not fixed and not (sx_l - clearance < x < sx_r + clearance):
+                continue
+            if extent or (lo_y < s.bbox_y + s.bbox_h and s.bbox_y < hi_y):
                 blocker = (sx_l, sx_r)
+                run = Run(Off(s), run.start, run.end)
                 break
         if blocker is None:
             return x
@@ -2171,20 +2177,36 @@ def _h_segment_crosses_other_section(
     y: float,
     exclude_section_ids: AbstractSet[str],
     margin: float = 0.0,
+    *,
+    run: Run | None = None,
 ) -> bool:
     """Return True if a horizontal segment at *y* crosses any section interior.
 
     Sections listed in *exclude_section_ids* are skipped entirely.  All
-    other sections are tested against the segment's open interior via
-    :func:`_h_segment_penetrates_section`.  The horizontal segment runs from
-    ``min(x1, x2)`` to ``max(x1, x2)``.
+    other sections are tested against the segment's open interior, as
+    :func:`~nf_metro.layout.routing.common._h_segment_penetrates_section`
+    does.  The horizontal segment runs from ``min(x1, x2)`` to
+    ``max(x1, x2)``.  With *run* (where ``y``, ``x1`` and ``x2`` were placed
+    from), grid order decides each axis it can
+    (:func:`~nf_metro.layout.routing.grid_order.run_meets`).
     """
+    run = require(graph, run, "_h_segment_crosses_other_section")
     lo_x, hi_x = (x1, x2) if x1 <= x2 else (x2, x1)
     for s in graph.sections.values():
-        if s.id in exclude_section_ids:
+        if s.bbox_w <= 0 or s.id in exclude_section_ids:
             continue
-        if _h_segment_penetrates_section(lo_x, hi_x, y, s, margin):
-            return True
+        fixed, extent = (
+            (None, None) if run is None else run_meets(graph, s, "y", run, y, x1, x2)
+        )
+        if fixed is False or extent is False:
+            continue
+        if extent is None and (hi_x <= s.bbox_x or lo_x >= s.bbox_x + s.bbox_w):
+            continue
+        if fixed is None and not (
+            s.bbox_y - margin <= y <= s.bbox_y + s.bbox_h + margin
+        ):
+            continue
+        return True
     return False
 
 

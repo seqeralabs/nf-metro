@@ -2412,7 +2412,7 @@ They are design evidence, not part of this specification.
   than deriving one from the row or column edges, and a published band always
   holds a channel, so a claimed corridor cannot take the narrow-gap fallback.
   Where a handler sizes a channel from the boxes it has to
-  hand -- `bypass_bottom_y`'s trunk depth, the L-shape and wrap clearance
+  hand -- `bypass_bottom`'s trunk depth, the L-shape and wrap clearance
   floors -- that proxy is applied
   through the band (`held_in_reserved_band`) so the reservation's answer wins
   where the two disagree. A boundary whose claims intersect to nothing, and

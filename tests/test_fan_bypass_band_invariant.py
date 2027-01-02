@@ -5,7 +5,7 @@ span those branches share as ONE trunk, splitting only where each branch turns
 into its port, or as separate bands at least a bundle clearance apart; never as
 two parallel same-colour tracks just over an offset step apart.  The
 :class:`FanCorridor` pins one shared below-row bypass band per fanning junction
-(the deepest sibling's ``bypass_bottom_y``) for the bypass handler.
+(the deepest sibling's ``bypass_bottom``) for the bypass handler.
 
 Covers ``longread_variant_calling`` and ``convergent_offrow_exit_climb``, whose
 SV-VCF bypass fans each run two clear bands.

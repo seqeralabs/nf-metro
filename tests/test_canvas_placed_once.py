@@ -32,7 +32,7 @@ from nf_metro.layout.phases.guards import (
     assert_junctions_on_their_anchors,
 )
 from nf_metro.layout.port_order_plan import approach_source
-from nf_metro.layout.routing.inter_section_handlers import _gap_above_band_fits
+from nf_metro.layout.routing.common import section_lies_before
 from nf_metro.layout.routing.offsets import _recorded_approach
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
@@ -374,7 +374,7 @@ def test_the_band_above_the_topmost_row_is_never_a_gap(
     if not graph.sections:
         pytest.skip("a flat map has no rows")
     topmost = min(s.grid_row for s in graph.sections.values())
-    assert _gap_above_band_fits(graph, topmost) is False
+    assert section_lies_before(graph, "y", topmost) is False
 
 
 # Maps whose every run stays below the map top, or (map, a hop recorded below)

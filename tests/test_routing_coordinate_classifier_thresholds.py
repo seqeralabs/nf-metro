@@ -24,6 +24,7 @@ from nf_metro.layout.pass_metrics import inter_row_header_clearance
 from nf_metro.layout.routing.common import Direction, gap_above_row
 from nf_metro.layout.routing.context import _build_routing_context, _RoutingCtx
 from nf_metro.layout.routing.corners import outer_lane_radius
+from nf_metro.layout.routing.grid_order import InGap, Off
 from nf_metro.layout.routing.inter_section_handlers import (
     _gap_above_channel_y,
     _perp_entry_source_beyond_channel,
@@ -183,7 +184,8 @@ class TestSourceBeyondChannel:
     sits two runways out.  The riser is too short once the source is within two
     runways of the channel (depth below four runways), the box must leave a
     full runway for the turn (depth at least one runway), and the landing column
-    must lie a full runway along the lead.
+    must lie a full runway along the lead.  The source is carried by no band,
+    and the channel by the target's, so every limit is read in pixels.
     """
 
     @staticmethod
@@ -218,7 +220,16 @@ class TestSourceBeyondChannel:
             2 * runway if channel_depth is None else channel_depth
         )
         return _perp_entry_source_beyond_channel(
-            src, tgt, tgt_sec, final_x, channel_y, lead, n, ctx, is_top=is_top
+            src,
+            tgt,
+            tgt_sec,
+            final_x,
+            channel_y,
+            Off(tgt),
+            lead,
+            n,
+            ctx,
+            is_top=is_top,
         )
 
     @staticmethod
@@ -275,7 +286,36 @@ def test_source_beyond_channel_needs_a_target_section(stacked: MetroGraph) -> No
     tgt = stacked.stations["bottom__entry_top"]
     src = dataclasses.replace(tgt, id="src", is_port=False, section_id=None, x=0.0)
     assert not _perp_entry_source_beyond_channel(
-        src, tgt, None, tgt.x, tgt.y - 20, Direction.R, 1, ctx, is_top=True
+        src, tgt, None, tgt.x, tgt.y - 20, Off(tgt), Direction.R, 1, ctx, is_top=True
+    )
+
+
+def test_a_source_across_the_gap_is_never_short_of_its_channel(
+    stacked: MetroGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source carried by the row above and a channel in the gap between the
+    rows compare by grid order: the gap is widened to hold the riser, so the
+    source is not within two runways of the channel even one pixel apart."""
+    ctx = _context(stacked)
+    top, tgt_sec = stacked.sections["top"], stacked.sections["bottom"]
+    tgt = stacked.stations["bottom__entry_top"]
+    runway = outer_lane_radius(1, ctx.curve_radius, ctx.offset_step)
+    source_y = top.bbox_y + top.bbox_h - 1.0
+    src = dataclasses.replace(
+        stacked.stations["t2"], id="src", x=tgt.x - runway, y=source_y
+    )
+    monkeypatch.setitem(stacked.stations, "src", src)
+    assert not _perp_entry_source_beyond_channel(
+        src,
+        tgt,
+        tgt_sec,
+        tgt.x,
+        source_y + 1.0,
+        InGap(1),
+        Direction.R,
+        1,
+        ctx,
+        is_top=True,
     )
 
 

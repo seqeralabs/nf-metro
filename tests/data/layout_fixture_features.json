@@ -123,7 +123,11 @@
     "topologies/junction_left_exit_loop_round.mmd",
     "topologies/junction_left_exit_loop_round_below.mmd",
     "topologies/junction_left_exit_loop_round_hop.mmd",
+    "topologies/left_entry_feed_beside_spanning_box.mmd",
     "topologies/left_entry_from_above_far.mmd",
+    "topologies/left_entry_rising_wrap_past_tall_row.mmd",
+    "topologies/left_entry_wrap_blocked_below_past_stack.mmd",
+    "topologies/left_entry_wrap_blocked_gap_above.mmd",
     "topologies/left_exit_sink_below.mmd",
     "topologies/left_exit_wrap_under_own_section.mmd",
     "topologies/lr_perpendicular_ports_overflow.mmd",
@@ -148,6 +152,7 @@
     "topologies/reconverge_reversed_fold.mmd",
     "topologies/render_labelwrap_row_gap.mmd",
     "topologies/riboseq_fold_two_dir_entry_hintless.mmd",
+    "topologies/right_entry_drop_in_beside_wider_box.mmd",
     "topologies/right_entry_from_above.mmd",
     "topologies/right_entry_from_above_far.mmd",
     "topologies/right_entry_gap_above_empty_row.mmd",
@@ -425,7 +430,10 @@
     "topologies/junction_entry_reversed_fold.mmd",
     "topologies/junction_fanout_convergence.mmd",
     "topologies/left_entry_from_above_far.mmd",
+    "topologies/left_entry_rising_wrap_past_tall_row.mmd",
     "topologies/left_entry_up_wrap.mmd",
+    "topologies/left_entry_wrap_blocked_below_past_stack.mmd",
+    "topologies/left_entry_wrap_blocked_gap_above.mmd",
     "topologies/left_exit_fan_perp_entry_landing.mmd",
     "topologies/left_exit_sink_below.mmd",
     "topologies/left_exit_wrap_under_own_section.mmd",
@@ -499,6 +507,7 @@
     "topologies/render_labelwrap_row_gap.mmd",
     "topologies/return_trunk_over_member_run.mmd",
     "topologies/reversed_section_junction_reseat.mmd",
+    "topologies/right_entry_drop_in_beside_wider_box.mmd",
     "topologies/right_entry_from_above.mmd",
     "topologies/right_entry_from_above_far.mmd",
     "topologies/right_entry_gap_above_empty_row.mmd",
@@ -582,9 +591,11 @@
     "topologies/junction_left_exit_loop_round.mmd",
     "topologies/junction_left_exit_loop_round_below.mmd",
     "topologies/junction_left_exit_loop_round_hop.mmd",
+    "topologies/left_entry_feed_beside_spanning_box.mmd",
     "topologies/bt_side_entry_clamp.mmd",
     "topologies/own_return_wide_radius.mmd",
-    "topologies/held_behind_feeder_disjoint_lanes.mmd"
+    "topologies/held_behind_feeder_disjoint_lanes.mmd",
+    "topologies/tb_left_exit_to_left_entry_below_right.mmd"
   ],
   "vertical_passthrough": [
     "guide/04_directions.mmd",
@@ -636,6 +647,9 @@
     "topologies/header_nudge.mmd",
     "topologies/header_side_rotated.mmd",
     "topologies/junction_entry_reversed_fold.mmd",
+    "topologies/left_entry_rising_wrap_past_tall_row.mmd",
+    "topologies/left_entry_wrap_blocked_below_past_stack.mmd",
+    "topologies/left_entry_wrap_blocked_gap_above.mmd",
     "topologies/left_exit_sink_below.mmd",
     "topologies/lr_exit_into_tb_shared_carrier_row.mmd",
     "topologies/lr_to_tb_top_cross_col.mmd",
@@ -671,6 +685,7 @@
     "topologies/tb_two_line_vert_seam.mmd",
     "topologies/top_entry_header_clash.mmd",
     "topologies/u_turn_fold.mmd",
-    "topologies/bt_side_entry_clamp.mmd"
+    "topologies/bt_side_entry_clamp.mmd",
+    "topologies/tb_left_exit_to_left_entry_below_right.mmd"
   ]
 }

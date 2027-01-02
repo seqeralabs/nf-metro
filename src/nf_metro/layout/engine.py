@@ -1293,6 +1293,8 @@ def _layout_once(
 
     Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
     against the pass's final boxes after, so it holds only this pass's bridges.
+    Clears every port's levelled record too, so nothing read before the
+    pass's Stage 6.15a sees a level an earlier pass recorded.
     The pass closes with its second decision stage, the corridor stage: every
     inter-section connection's corridor path is decided from the finished
     placement, and only then does anything route.
@@ -1308,6 +1310,8 @@ def _layout_once(
     graph._diagonal_windows = None
     graph._co_row_groups = None
     graph.label_extents = {}
+    for port in graph.ports.values():
+        port.levelled_with = None
     withdraw_bypass_requests(graph)
     _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:

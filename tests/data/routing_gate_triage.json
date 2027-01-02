@@ -91,7 +91,11 @@
     "note": "Junction-as-source arm of the no-preference scan: fan-out junctions are emitted exit_port->junction before junction->entry_port, so graph.edges encounters the junction as a target (elif arm) first and returns; the source arm is a cheap structural guard whose deadness rests on emit order, not a hard type invariant.",
     "status": "defensive"
   },
-  "common.py::if endpoints:::#1": {
+  "common.py::if held == y:::#1": {
+    "note": "Owner #2094 7rp-8. In _claimed: the moved arm is taken when the trunk's own row claim holds it elsewhere than the section edges place it, and the trunk is then stated in the row gap the claim was reserved in. Main makes the same held_in_reserved_band call with the same claim. No committed map passes a claim here (the sibling arm of the claim lookup is never taken), so the arm is reachable in principle but has no witness, and its statement has not been checked against a render.",
+    "status": "needs-review"
+  },
+  "common.py::if not endpoints:::#1": {
     "note": "Non-cross_row bypass guard: the endpoints list always includes the source and target sections (both in src_row), so it is never empty; the default-clearance arm only guards a degenerate empty endpoint set.",
     "status": "defensive"
   },
@@ -363,6 +367,30 @@
     "note": "The second None check protects the manual or incomplete graph fallback after rebuilding a missing retained scaffold. Parsed render-path graphs publish one canonical scaffold during fan planning, so the fixture corpus never reaches a rebuild that can return None. Direct planner tests retain the fallback for graph construction without topology.",
     "status": "defensive"
   },
+  "grid_order.py::if k is None:::#1": {
+    "note": "A station no section carries: on a parsed graph every station has a section (a map without subgraphs gets an implicit one) and every junction a carrier, so only the section-less graph stubs of the dispatch unit tests take this arm, where grid order falls back to pixels.",
+    "status": "defensive"
+  },
+  "grid_order.py::if ka is None or kb is None:::#1": {
+    "note": "A station no section carries: on a parsed graph every station has a section (a map without subgraphs gets an implicit one) and every junction a carrier, so only the section-less graph stubs of the dispatch unit tests take this arm, where grid order falls back to pixels.",
+    "status": "defensive"
+  },
+  "grid_order.py::if run is None and scope is not None and scope.graph is graph:::#1": {
+    "note": "Raises MissingProvenance when a crossing test runs inside the corridor choice without stating where its coordinates were placed from. Every call site states a Run or runs only after the choice (tests/test_grid_order.py::test_every_crossing_test_call_states_a_run_or_is_named), so no render takes the raise; test_a_crossing_test_without_a_run_raises_while_choosing does.",
+    "status": "defensive"
+  },
+  "grid_order.py::if section is None:::#1": {
+    "note": "A station no section carries: on a parsed graph every station has a section (a map without subgraphs gets an implicit one) and every junction a carrier, so only the section-less graph stubs of the dispatch unit tests take this arm, where grid order falls back to pixels.",
+    "status": "defensive"
+  },
+  "grid_order.py::if section.bbox_w <= 0 or section.bbox_h <= 0:::#1": {
+    "note": "A section without a box adds no band edge. Empty sections are dropped at parse (parser/resolve.py _remove_empty_sections) and every other section is laid out with a positive box before the corridor choice reads band edges.",
+    "status": "defensive"
+  },
+  "grid_order.py::if sid is None:::#1": {
+    "note": "junction_carrier names no section only for a junction that is neither a divergence nor a convergence, or a graph without a route topology; parsing creates junctions only for those two and always records the topology, so the resolve_section fallback is never taken on a parsed graph.",
+    "status": "defensive"
+  },
   "inter_section_handlers.py::and f.src_row is not None::#1": {
     "note": "LEFT-entry inter-row L-shape guard. Every LEFT-entry inter-section edge reaching this condition has a resolved source grid row (f.src_col/f.tgt_col are asserted non-None just above and the row resolves alongside), so the `f.src_row is None` short-circuit out of the L-shape branch is never taken.",
     "status": "defensive"
@@ -424,7 +452,7 @@
     "status": "defensive"
   },
   "inter_section_handlers.py::if src_row is None or tgt_row is None or src_col is None or tgt_col is None:::#1": {
-    "note": "_is_row_level_bottom_row_climb's null guard; neither swept caller can pass a None coordinate. _bypass_geometry asserts src_col/tgt_col non-None and only calls it under cross_row, and cross_row is True only when both rows are set: merge_trunk_force_cross_row returns False unless src_row is not None and tgt_row == src_row, and the other disjunct requires both rows non-None. _fan_bypass_band passes non-None src_col/src_row and a checked tgt_col, and any placed target entry-port section resolves a non-negative grid_row. No fixture in the render corpus reaches the None arm.",
+    "note": "_is_row_level_bottom_row_climb's null guard. Its one caller, _bypass_runs_on_own_track, asserts src_col and tgt_col non-None and calls it only when cross_row is True, which _bypass_trunk_base_y sets only when src_row and tgt_row are both set and differ. No fixture in the render corpus reaches the None arm.",
     "status": "defensive"
   },
   "inter_section_handlers.py::if src_sec is None or tgt_sec is None:::#1": {
@@ -441,6 +469,10 @@
   },
   "inter_section_handlers.py::if trunk_v_up_pull_away:::#1": {
     "note": "Reachable only via a defective render (merge-junction tangle); see #721.",
+    "status": "needs-review"
+  },
+  "normalize.py::if extent or (lo_y < s.bbox_y + s.bbox_h and s.bbox_y < hi_y):::#1": {
+    "note": "Owner #2094 7rp-8. In _clear_channel_x_in_band: the skip arm needs a section in the run's end band that passes the x test but misses the run in y. The x test passes only within 16 px of a box edge, and default gaps (50 px or more) keep centred channels further away; the 0-clearance caller needs the corner inside a box in the source's own row. That argument is not a proof, no committed map reaches the arm, and two hand-built recipes missed it.",
     "status": "needs-review"
   },
   "perp.py::if feeder_sec is None:::#1": {
@@ -799,10 +831,6 @@
     "note": "Pair of context.py::if not indices: - the helper returns None only when no bundled feeder reaches the port, but a horizontal-flow section taking a perpendicular entry is always fed by a bundled inter-section edge, so crossing_x resolves.  The crossing_x-is-None fall-through is a defensive guard, never taken across the corpus.",
     "status": "defensive"
   },
-  "inter_section_handlers.py::if _v_segment_crosses_other_section(graph, corner_x, src.y, ey, exclude):::#1": {
-    "note": "Drop-in viability test in _right_entry_drop_in_is_clear (#889). The cross-row RIGHT-entry rule fires only when the earlier bypass / plough rules ceded the edge, i.e. no section sits between source and port, so the outward-side descent usually runs clear; the not-clear arm needs a descent blocked by a wide same-column sibling, which no gate-corpus map builds. The generated map f8403881 (8k sample, aborts later) takes it. needs-review because the arm is reachable, not because it is unreachable.",
-    "status": "needs-review"
-  },
   "offsets.py::if port is None:::#1": {
     "note": "Every caller (the U-turn classifiers in offsets.py and row_align.py) passes the station of an entry port it took from a port edge, so graph.ports always resolves it. Not reached by the corpus, the test fixtures, or 8000 generated maps.",
     "status": "defensive"
@@ -895,14 +923,6 @@
     "note": "In _takes_gap_above: a connector the approach record sends round below reaching a gap-above predicate. tests/data/canvas_placement/f8401267.mmd and tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd reach it (a RIGHT entry's bypass U-turn recorded below), but the sweep's corpus roots include neither.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::if not _gap_above_holds_run(graph, tgt_row):::#1": {
-    "note": "In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if not _gap_above_holds_run(graph, f.tgt_row):::#1": {
-    "note": "In _left_entry_gap_above_fits, mirror of the right-entry gate: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit; no fixture leaves it too narrow. Not proven unreachable.",
-    "status": "needs-review"
-  },
   "inter_section_handlers.py::if src_sec is None or tgt_sec is None:::#2": {
     "note": "_bypass_split_face reads the section of every branch of a bypass group or junction fan; a fan junction and the port or junction it feeds always resolve to a section, so the unresolved-section return never fires on the corpus.",
     "status": "defensive"
@@ -959,7 +979,11 @@
     "note": "_top_entry_side_fan_traverse_is_clear declines the branch that is itself the aligned drop. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 27 generated maps reach it, all abort; `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):::#1": {
+  "inter_section_handlers.py::if band0_bottom <= band0_top:::#1": {
+    "note": "Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found.",
+    "status": "needs-review"
+  },
+  "inter_section_handlers.py::if band1_bottom <= band1_top:::#1": {
     "note": "Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found.",
     "status": "needs-review"
   },
@@ -1108,7 +1132,7 @@
     "status": "needs-review"
   },
   "common.py::if any(::#5": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3638. The arm belongs to an inherited routing decision (corridor_runs), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3643. The arm belongs to an inherited routing decision (corridor_runs), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if any(abs(adjusted - px) <= port_tol for px in port_xs):::#1": {
@@ -1116,7 +1140,7 @@
     "status": "needs-review"
   },
   "common.py::if band is not None:::#2": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3508. The arm belongs to an inherited routing decision (centre_inter_column_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3513. The arm belongs to an inherited routing decision (centre_inter_column_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if clear:::#1": {
@@ -1136,7 +1160,7 @@
     "status": "needs-review"
   },
   "common.py::if len(junction_xs) < 2 or max(junction_xs) - min(junction_xs) <= tol:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3428. The arm belongs to an inherited routing decision (merge_fanout_pivot_reference), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3433. The arm belongs to an inherited routing decision (merge_fanout_pivot_reference), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if len(predecessors) != 1:::#1": {
@@ -1164,7 +1188,7 @@
     "status": "needs-review"
   },
   "common.py::if reserved is not None:::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3469. The arm belongs to an inherited routing decision (_center_inter_row_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3474. The arm belongs to an inherited routing decision (_center_inter_row_channel), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "common.py::if src_sec and tgt_sec and src_sec.grid_col != tgt_sec.grid_col:::#2": {
@@ -1229,10 +1253,6 @@
   },
   "convergences.py::if (::#13": {
     "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3273. The arm belongs to the convergence plan (validate_convergence_plans), and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "convergences.py::if (::#5": {
-    "note": "Owner 7go-3: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1842. The arm belongs to the convergence plan (_channels_share_source_carrier), and 7go-3 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "convergences.py::if (::#8": {
@@ -1431,10 +1451,6 @@
     "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1312. The arm belongs to the exit-turn plan (_continuation_lane_ownership), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::and base_y > sy + COORD_TOLERANCE::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L3095. The arm belongs to an inherited routing decision (_bypass_trunk_y), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
   "inter_section_handlers.py::and f.src_row is not None::#2": {
     "note": "Owner B2: No corpus fixture takes ->L3128 of this gate in _bypass_level. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
@@ -1443,8 +1459,8 @@
     "note": "Owner B2: No corpus fixture takes ->L3128 of this gate in _bypass_level. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::and source.bbox_y + source.bbox_h <= row_top_edge(f.graph, f.tgt_row)::#1": {
-    "note": "Owner B2: No corpus fixture takes ->L3128 of this gate in _bypass_level. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
+  "inter_section_handlers.py::and section_row_span(source)[1] < f.tgt_row::#1": {
+    "note": "Owner B2: No corpus fixture takes the arm of this gate in _bypass_level where a section ending above its target's row runs on to the trunk check. The arm belongs to an inherited routing decision (_bypass_level), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::elif approach is CorridorShape.SIDE_FAN_TRAVERSE:::#1": {
@@ -1549,14 +1565,6 @@
   },
   "inter_section_handlers.py::if f.src_row is None or f.tgt_row is None:::#1": {
     "note": "Owner B2: No corpus fixture takes ->L1163 of this gate in _left_entry_source_gap_row. The arm belongs to an inherited routing decision (_left_entry_source_gap_row), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if f.v_segment_crosses_other_section(corner_x, src.y, gy):::#1": {
-    "note": "Owner B2: On main the corpus reaches every arm of this gate; with each corridor run seated from the plan record it no longer takes ->L1193. The arm belongs to an inherited routing decision (_left_entry_source_gap_fits), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if f.v_segment_crosses_other_section(vx, gy, tgt.y):::#2": {
-    "note": "Owner B2: No corpus fixture takes ->L6623 of this gate in _left_entry_gap_above_fits. The arm belongs to an inherited routing decision (_left_entry_gap_above_fits), and B2 decides whether a fixture closes it or the arm goes with the code it guards.",
     "status": "needs-review"
   },
   "inter_section_handlers.py::if family is RouteFamilyId.MERGE_TRUNK:::#1": {

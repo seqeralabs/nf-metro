@@ -203,8 +203,9 @@ def _junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
             entry_port_obj = graph.ports.get(entry_port.id)
             if entry_port_obj and entry_port_obj.is_entry:
                 positions[jid] = _merge_junction_position(
-                    [at(pred)[0] for pred in predecessors],
-                    (entry_port.x, entry_port.y),
+                    graph,
+                    [(pred, at(pred)[0]) for pred in predecessors],
+                    entry_port,
                     entry_side=entry_port_obj.side,
                 )
                 continue
@@ -262,11 +263,12 @@ def junction_carrier(graph: MetroGraph, jid: str, axis: str) -> str | None:
         return graph.stations[divergence.exit_port_id].section_id
     entry = graph.stations[port.id]
     if axis == "x":
-        last = max(
-            (graph.station_for_edge_source(edge) for edge in graph.edges_to(jid)),
-            key=lambda station: station.x,
+        preds = [graph.station_for_edge_source(edge) for edge in graph.edges_to(jid)]
+        past = _merges_past_predecessors(
+            graph, entry, port.side, [(p, p.x) for p in preds]
         )
-        if _merges_past_predecessors(entry.x, port.side, last.x):
+        if past is not None:
+            last = past[0]
             if last.id in graph.junctions:
                 return junction_carrier(graph, last.id, axis)
             return last.section_id
@@ -274,11 +276,19 @@ def junction_carrier(graph: MetroGraph, jid: str, axis: str) -> str | None:
 
 
 def _merges_past_predecessors(
-    entry_x: float, entry_side: PortSide | None, max_pred_x: float
-) -> bool:
-    """Whether a merge junction stands a margin past its right-most
-    predecessor at *max_pred_x*, rather than a margin back from its entry port
-    at *entry_x*.
+    graph: MetroGraph,
+    entry: Station,
+    entry_side: PortSide | None,
+    preds: list[tuple[Station, float]],
+) -> tuple[Station, float] | None:
+    """The right-most predecessor a merge junction stands a margin past, with
+    its x, or ``None`` when it stands a margin back from its entry port.
+
+    Right-most and past are read in grid order
+    (:func:`~nf_metro.layout.routing.grid_order.key_at`): a predecessor
+    carried by a later column, or hanging off a gap's far band, lies right of
+    one carried by an earlier, whatever the gap's width; pixels decide only
+    within one slot.
 
     A TOP/BOTTOM port is approached down its own column, so its merge stands
     off the port.  A LEFT/RIGHT port merges past the predecessors on the way
@@ -286,14 +296,27 @@ def _merges_past_predecessors(
     from across the map) merges local to the target, so only the feeders make
     the long approach and the merged bundle does not backtrack the full width.
     """
+    from nf_metro.layout.routing.grid_order import key_at
+
     if entry_side in (PortSide.TOP, PortSide.BOTTOM):
-        return False
-    return not entry_x < max_pred_x - JUNCTION_MARGIN
+        return None
+    ranked = [(key_at(graph, "x", p, x), x, p) for p, x in preds]
+    keys = [k for k, _x, _p in ranked if k is not None]
+    if len(keys) < len(ranked):
+        _k, last_x, last = max(ranked, key=lambda t: t[1])
+    else:
+        _k, last_x, last = max(ranked, key=lambda t: (t[0], t[1]))
+        last_key = max(keys)
+        entry_key = key_at(graph, "x", entry, entry.x)
+        if entry_key is not None and entry_key != last_key:
+            return (last, last_x) if entry_key > last_key else None
+    return None if entry.x < last_x - JUNCTION_MARGIN else (last, last_x)
 
 
 def _merge_junction_position(
-    predecessor_xs: list[float],
-    entry_port: tuple[float, float],
+    graph: MetroGraph,
+    preds: list[tuple[Station, float]],
+    entry: Station,
     entry_side: PortSide | None = None,
 ) -> tuple[float, float]:
     """Where a merge junction stands on the lead-in its entry port receives.
@@ -308,12 +331,12 @@ def _merge_junction_position(
     gap the feeders reserve.
     """
     margin = JUNCTION_MARGIN
-    entry_x, entry_y = entry_port
+    entry_x, entry_y = entry.x, entry.y
     if entry_side in (PortSide.TOP, PortSide.BOTTOM):
         return entry_x, entry_y + (-margin if entry_side is PortSide.TOP else margin)
-    max_pred_x = max(predecessor_xs)
-    if _merges_past_predecessors(entry_x, entry_side, max_pred_x):
-        return max_pred_x + margin, entry_y
+    past = _merges_past_predecessors(graph, entry, entry_side, preds)
+    if past is not None:
+        return past[1] + margin, entry_y
     return entry_x - margin, entry_y
 
 

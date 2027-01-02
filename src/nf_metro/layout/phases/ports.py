@@ -38,6 +38,7 @@ from nf_metro.layout.phases._common import (
     exit_entry_ports_face,
     flow_axis_exit_ports,
     flow_exit_carrier_anchor,
+    iter_fold_lr_exit_straight_runs,
     iter_fold_lr_exits_short_of_target,
     perp_entry_lands_left,
 )
@@ -1637,10 +1638,13 @@ def _realign_fold_lr_exit_ports(graph: MetroGraph) -> None:
 
     The bbox-contained alignment target keeps the snapped exit inside its
     section; see :func:`iter_fold_lr_exits_short_of_target` for which exits
-    qualify.
+    qualify.  Each exit then level with the entry it feeds records that entry
+    (:attr:`~nf_metro.parser.model.Port.levelled_with`).
     """
     for port_id, tgt in iter_fold_lr_exits_short_of_target(graph, SAME_COORD_TOLERANCE):
         _set_port_y(graph, port_id, tgt.y)
+    for port_id, tgt in iter_fold_lr_exit_straight_runs(graph, SAME_COORD_TOLERANCE):
+        graph.ports[port_id].levelled_with = tgt.id
 
 
 def _exit_row_icon_reach(

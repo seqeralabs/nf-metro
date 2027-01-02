@@ -1,0 +1,32 @@
+%% A RIGHT-exit feed dropping into the RIGHT entry of the section below it in
+%% one column, where a wider box lower in that column widens the column's
+%% band.  The drop-in descent then lies inside that band, so whether it clears
+%% the target's far edge is read in pixels within the band.
+%%metro title: Right entry drop-in beside a wider box
+%%metro line: reads | Reads | #e63946
+%%metro line: align | Alignment | #1d3557
+%%metro grid: trim | 0,0
+%%metro grid: qc | 0,1
+%%metro grid: alignment | 0,2
+
+graph LR
+    subgraph trim [Trim]
+        %%metro exit: right | reads
+        trimmed[Trimmed]
+    end
+    subgraph qc [QC]
+        %%metro entry: right | reads
+        fastqc[FastQC]
+    end
+    subgraph alignment [Alignment]
+        align[Align]
+        sort[Sort]
+        dedup[Dedup]
+        index[Index]
+        stats[Stats]
+        align -->|align| sort
+        sort -->|align| dedup
+        dedup -->|align| index
+        index -->|align| stats
+    end
+    trimmed -->|reads| fastqc

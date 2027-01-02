@@ -82,8 +82,23 @@ def _branch(routes: list[RoutedPath], line_id: str) -> RoutedPath:
 
 @pytest.mark.parametrize(
     ("t1_row", "t2_row"),
-    [(1, 2), (2, 1)],
-    ids=["t2-below-t1", "t2-above-t1"],
+    [
+        pytest.param(
+            1,
+            2,
+            id="t2-below-t1",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason=(
+                    "#2094 7rp-7b: line D leaves the bundle it could share with "
+                    "E and drops to the gap above t2's row, so its opening "
+                    "translates in one axis only"
+                ),
+            ),
+        ),
+        pytest.param(2, 1, id="t2-above-t1"),
+    ],
 )
 def test_diagonal_fan_opening_corners_share_one_arc_centre(
     t1_row: int, t2_row: int

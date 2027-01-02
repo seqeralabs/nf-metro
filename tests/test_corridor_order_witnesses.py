@@ -246,6 +246,9 @@ def _sizes(inputs: OrderInputs) -> dict[str, int]:
             note(run.end, along)
             for leg in run.legs:
                 size[along] = max(size[along], *(b + 1 for b in leg.span))
+    for c0, r0, c1, r1 in inputs.bands.values():
+        size["X"] = max(size["X"], c0 + 1, c1 + 1)
+        size["Y"] = max(size["Y"], r0 + 1, r1 + 1)
     return size
 
 
@@ -325,6 +328,15 @@ class _GridTurn:
             turned, self.run_axis(box.axis), box.side * self.image[lateral][1]
         )
 
+    def band(self, cell: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """A section's grid cell ``(first column, first row, last column, last
+        row)`` turned: each axis's span lands on the axis it turns onto."""
+        turned: dict[str, tuple[int, int]] = {}
+        for axis, (lo, hi) in (("X", cell[0::2]), ("Y", cell[1::2])):
+            i, j = self.index(axis, lo, False), self.index(axis, hi, False)
+            turned[self.image[axis][0]] = (min(i, j), max(i, j))
+        return (turned["X"][0], turned["Y"][0], turned["X"][1], turned["Y"][1])
+
     def lanes(self, lanes: Mapping[PinLane, float]) -> dict[PinLane, float]:
         """A pinned lane is a coordinate on its run's lateral axis, so it turns
         as a point at its station's other coordinate; a station's own
@@ -345,6 +357,7 @@ class _GridTurn:
         return replace(
             inputs,
             boxes={sid: self.box(box) for sid, box in inputs.boxes.items()},
+            bands={sid: self.band(cell) for sid, cell in inputs.bands.items()},
             lanes=self.lanes(inputs.lanes),
             runs=tuple(
                 (

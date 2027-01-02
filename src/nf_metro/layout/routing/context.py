@@ -42,18 +42,19 @@ from nf_metro.layout.routing.common import (
     Direction,
     RoutedPath,
     _h_segment_penetrates_section,
-    bypass_bottom_y,
+    bypass_bottom,
     compute_bundle_info,
     fan_corridor_band,
     max_grid_row_with_content,
-    merge_trunk_force_cross_row,
     resolve_section,
     resolve_section_colrow,
     right_normal_axis_sign,
     row_bottom_edge,
     row_top_edge,
+    section_ids_of_stations,
     vertical_flow_sections,
 )
+from nf_metro.layout.routing.grid_order import At, Order, Placed, Run, levelled, order
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
@@ -172,6 +173,9 @@ class _MergeRouting:
     drop level matches the channel the trunk actually runs.
     """
 
+    trunk_placed: dict[str, Placed]
+    """merge_id -> where :func:`bypass_bottom` placed ``trunk_by``."""
+
     entry_port_for: dict[str, str]
     """merge_id -> entry port station ID (pre-resolved)."""
 
@@ -203,7 +207,7 @@ class FanCorridor:
 
     ``band_y`` is the inter-row-gap band (``None`` when the in-column gap below
     the junction is too narrow to hold the fan bundle).  ``bypass_band_y`` is the
-    below-row bypass band: the deepest ``bypass_bottom_y`` across the fan's
+    below-row bypass band: the deepest ``bypass_bottom`` across the fan's
     bypass branches, so a shallower sibling shares the deepest one's band rather
     than running a few px above it (``None`` when the fan has no bypass branch).
     A corridor exists whenever either band is available.  Co-descending branches
@@ -264,6 +268,7 @@ class _RoutingCtx:
             junctions=set(),
             trunk_source={},
             trunk_by={},
+            trunk_placed={},
             entry_port_for={},
             branch_edges=set(),
             skip_edges=set(),
@@ -293,6 +298,7 @@ def _classify_merge_edges(
 
     trunk_source: dict[str, str] = {}
     trunk_by: dict[str, float] = {}
+    trunk_placed: dict[str, Placed] = {}
 
     for mjid in entry_port_for:
         mst = graph.stations.get(mjid)
@@ -303,16 +309,17 @@ def _classify_merge_edges(
             continue
 
         # Find farthest bypass predecessor (trunk carrier).  Branches
-        # must land on the trunk's own bypass_bottom_y -- the value the
+        # must land on the trunk's own bypass_bottom -- the value the
         # trunk's route actually uses -- not the deepest across all
         # preds (which can disagree when the cap-at-midpoint guard in
-        # bypass_bottom_y fires for the trunk's span but not a closer
+        # bypass_bottom fires for the trunk's span but not a closer
         # branch's).  The branch drop level must use the trunk route's own
-        # ``cross_row`` decision (see ``merge_trunk_force_cross_row``) or it
-        # lands at a different Y from where the trunk actually runs.
+        # ``cross_row`` reading or it lands at a different Y from where the
+        # trunk actually runs.
         farthest_source: str | None = None
         farthest_span = 0
         trunk_pred_by = 0.0
+        trunk_pred_placed: Placed | None = None
         for edge in graph.edges_to(mjid):
             pred = graph.station_for_edge_source(edge)
             pred_col, pred_row = _resolve_section_colrow(graph, pred)
@@ -322,12 +329,10 @@ def _classify_merge_edges(
                 and _has_intervening_sections(graph, pred_col, tgt_col, pred_row)
             ):
                 span = abs(tgt_col - pred_col)
-                cross_row = merge_trunk_force_cross_row(
-                    graph, pred_col, tgt_col, pred_row, tgt_row
-                ) or (
+                cross_row = (
                     pred_row is not None and tgt_row is not None and pred_row != tgt_row
                 )
-                by = bypass_bottom_y(
+                by, placed = bypass_bottom(
                     graph,
                     pred_col,
                     tgt_col,
@@ -344,9 +349,12 @@ def _classify_merge_edges(
                     farthest_span = span
                     farthest_source = edge.source
                     trunk_pred_by = by
+                    trunk_pred_placed = placed
         if farthest_source and trunk_pred_by > 0:
+            assert trunk_pred_placed is not None
             trunk_source[mjid] = farthest_source
             trunk_by[mjid] = trunk_pred_by
+            trunk_placed[mjid] = trunk_pred_placed
 
     # Classify edges into branch (truncated descent onto the trunk's channel),
     # skip (not routed at all) and index_exclude (routed but off the bundle)
@@ -395,6 +403,7 @@ def _classify_merge_edges(
         junctions=junctions,
         trunk_source=trunk_source,
         trunk_by=trunk_by,
+        trunk_placed=trunk_placed,
         entry_port_for=entry_port_for,
         branch_edges=branch_edges,
         skip_edges=skip_edges,
@@ -1021,16 +1030,55 @@ class BypassNeed(NamedTuple):
     cellmate_blocks_target_row: bool
 
 
+def _levelled_run_meets_a_box(graph: MetroGraph, src: Station, tgt: Station) -> bool:
+    """Whether the straight run between a pair placement levelled meets a box.
+
+    The pair shares one y (:func:`~nf_metro.layout.routing.grid_order.levelled`),
+    so the connection is that one run, with no leg at either end's grid row.
+    The y is carried by both ends' bands, so the run is read once from each
+    end: a box whose first row is that end's is tested in pixels, any other
+    box by grid order.
+
+    The source's own box counts.  The exit stands on its box's edge, so the
+    run crosses that box exactly when the target lies inward of the exit:
+    the exit's side and the grid order of the two ends decide it, and a port
+    rounded off its edge cannot make a run leaving through it read as
+    crossing.  The target's own box is the dispatch's: an entry approached
+    from its far side already cedes the straight run to the far-side wraps
+    (``right_entry_from_left`` / ``left_entry_from_right``), which loop into
+    the port from outside.  Where the exit faces its target, counting that
+    box would send the connection to a bypass in their place.
+    """
+    from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
+
+    outward = Order.BEFORE if graph.ports[src.id].side is PortSide.LEFT else Order.AFTER
+    if order(graph, "x", src, tgt) is not outward:
+        return True
+    exclude = frozenset(section_ids_of_stations(graph, src, tgt))
+    return any(
+        _h_segment_crosses_other_section(
+            graph, src.x, tgt.x, end.y, exclude, run=Run(At(end), At(src), At(tgt))
+        )
+        for end in (src, tgt)
+    )
+
+
 def _hop_needs_bypass(graph: MetroGraph, src: HopEnd, tgt: HopEnd) -> BypassNeed:
     """Whether a straight run from *src* to *tgt* would plough through a box.
 
-    Two independent triggers force a bypass: a multi-column hop blocked by an
-    intervening section, or a packed cell-mate of either endpoint standing on
-    either endpoint's own Y, where the L-shape lays its horizontal legs.  The
-    latter is independent of the column gap - a cell-mate can obstruct even an
-    adjacent-column hop where it never registers as an intervening column, and
-    the two endpoints of a hop need not share a Y, so a mate standing across
-    the target's entry Y blocks a hop whose source Y runs below its box (see
+    Two independent triggers force a bypass: a box in the way of the run, or
+    a packed cell-mate of either endpoint standing on either endpoint's own Y,
+    where the L-shape lays its horizontal legs.
+
+    A multi-column hop is blocked by a section standing in a column between
+    the ends on either end's row (:func:`_intervening_section_obstructs`).  A
+    pair placement levelled has no L-shape: it joins by one run at its shared
+    y, so only a box that run meets is in its way
+    (:func:`_levelled_run_meets_a_box`).  The cell-mate trigger is independent
+    of the column gap - a cell-mate can obstruct even an adjacent-column hop
+    where it never registers as an intervening column, and the two endpoints
+    of a hop need not share a Y, so a mate standing across the target's entry
+    Y blocks a hop whose source Y runs below its box (see
     :func:`_packed_cell_mate_obstructs`).
 
     The merge classifier and the inter-section dispatch both decide whether a
@@ -1045,11 +1093,13 @@ def _hop_needs_bypass(graph: MetroGraph, src: HopEnd, tgt: HopEnd) -> BypassNeed
     blocks_source_row, blocks_target_row = _packed_cell_mate_obstructs(
         graph, src.station, tgt.station, src.row, tgt.row
     )
-    intervening = _intervening_section_obstructs(
-        graph, src.col, src.row, tgt.col, tgt.row
+    in_the_way = (
+        _levelled_run_meets_a_box(graph, src.station, tgt.station)
+        if levelled(graph, "y", src.station, tgt.station)
+        else _intervening_section_obstructs(graph, src.col, src.row, tgt.col, tgt.row)
     )
     return BypassNeed(
-        intervening or blocks_source_row or blocks_target_row,
+        in_the_way or blocks_source_row or blocks_target_row,
         blocks_source_row,
         blocks_target_row,
     )
@@ -1145,7 +1195,12 @@ def is_near_vertical_drop(dx: float, dy: float) -> bool:
     The hop is within ``JUNCTION_MARGIN`` horizontally and far steeper than it is
     wide.
     """
-    return abs(dx) <= JUNCTION_MARGIN + COORD_TOLERANCE and abs(dy) > abs(dx) * 3
+    return within_junction_column(dx) and abs(dy) > abs(dx) * 3
+
+
+def within_junction_column(dx: float) -> bool:
+    """Whether a hop *dx* wide stays within ``JUNCTION_MARGIN`` of its column."""
+    return abs(dx) <= JUNCTION_MARGIN + COORD_TOLERANCE
 
 
 def _compute_bypass_gap_indices(
@@ -1164,7 +1219,9 @@ def _compute_bypass_gap_indices(
     assigns per-gap indices so each route gets a unique X offset.
 
     Edges in *skip_edges* are excluded so truncated merge branches
-    don't create gaps in the bundle.
+    don't create gaps in the bundle.  A pair placement levelled is a bypass
+    route only when its one run meets a box, as the dispatch reads it
+    (:func:`_levelled_run_meets_a_box`).
 
     Returns
     -------
@@ -1194,8 +1251,12 @@ def _compute_bypass_gap_indices(
         if (
             src_col is None
             or tgt_col is None
-            or abs(tgt_col - src_col) <= 1
-            or not _has_intervening_sections(graph, src_col, tgt_col, src_row)
+            or not (
+                _levelled_run_meets_a_box(graph, src, tgt)
+                if levelled(graph, "y", src, tgt)
+                else abs(tgt_col - src_col) > 1
+                and _has_intervening_sections(graph, src_col, tgt_col, src_row)
+            )
         ):
             continue
 
@@ -1383,7 +1444,7 @@ def _compute_junction_fan_info(
                     and _has_intervening_sections(graph, src_col, tgt_col, tgt_row)
                 )
             )
-            dx_edge = tgt.x - jst.x
+            towards = order(graph, "x", jst, tgt)
             is_wrap = (
                 tgt_port is not None
                 and tgt_port.is_entry
@@ -1392,8 +1453,8 @@ def _compute_junction_fan_info(
                 and tgt_row is not None
                 and src_row != tgt_row
                 and (
-                    (tgt_port.side == PortSide.RIGHT and dx_edge > 0)
-                    or (tgt_port.side == PortSide.LEFT and dx_edge < 0)
+                    (tgt_port.side == PortSide.RIGHT and towards is Order.AFTER)
+                    or (tgt_port.side == PortSide.LEFT and towards is Order.BEFORE)
                 )
             )
             # A TOP/BOTTOM entry reached from a different row travels the same
@@ -1592,7 +1653,7 @@ def _fan_bypass_band(
     """Deepest below-row bypass band across a fanning junction's bypass branches.
 
     Each of a fan's bypass branches sizes its own traverse via
-    :func:`bypass_bottom_y` from the sections its U-shape clears; siblings that
+    :func:`bypass_bottom` from the sections its U-shape clears; siblings that
     span different columns can land a few px apart.  Return the deepest so the
     shallower ones share it rather than running above it -- ``max`` guarantees no
     branch is pulled shallower than the sections it must clear.  ``None`` when the
@@ -1637,7 +1698,7 @@ def _fan_bypass_band(
             max_content_row=max_content_row,
         ):
             continue
-        by = bypass_bottom_y(
+        by = bypass_bottom(
             graph,
             src_col,
             tgt_col,
@@ -1649,6 +1710,6 @@ def _fan_bypass_band(
             claim=reserved_bands.claimed_row_band(
                 edge.source, edge.target, edge.line_id
             ),
-        )
+        ).value
         deepest = by if deepest is None else max(deepest, by)
     return deepest

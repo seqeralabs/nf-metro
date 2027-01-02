@@ -97,10 +97,8 @@ EXPECTED_RESERVATION_CLAIMS = {
     "cross_row_gap_wrap.mmd": ((21, 1), (21, 2), (23, 1), (23, 2)),
     "merge_bottom_row_bypass.mmd": ((10, 1), (14, 1)),
     "corridor_narrow_gap_fallback.mmd": (
-        (12, 1),
         (12, 2),
         (12, 3),
-        (13, 1),
         (13, 2),
         (13, 3),
         (14, 1),

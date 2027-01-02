@@ -6265,19 +6265,17 @@ def test_merge_feeder_does_not_loop_below_target(fixture):
         )
 
 
-def test_corridor_viability_requires_full_clearance_band():
-    """The inter-row-gap corridor is not chosen for a gap narrower than its band.
+def test_a_narrow_row_gap_is_widened_to_hold_its_clearance_band():
+    """A row gap a bundle turns through is widened to hold its clearance band.
 
-    The corridor's leftward traverse runs in a clamp band
-    ``[gap_top + INTER_ROW_EDGE_CLEARANCE, gap_bottom - inter_row_header_clearance()]``;
-    a bundle of ``n`` lines needs ``(n - 1) * OFFSET_STEP`` of room inside
-    it.  When the gap is narrower than
-    ``INTER_ROW_EDGE_CLEARANCE + span + inter_row_header_clearance()`` the band
-    inverts and every line collapses onto one Y, producing a collinear
-    overlay and a route through the source section's bottom edge (#722).
-    Below that threshold the feeder must fall back to the around-below
-    route, so ``_corridor_is_viable`` must return ``False``: the grid topology
-    that decides viability refuses the corridor on such a map.
+    A leftward traverse in the gap below a row runs in the clamp band
+    ``[gap_top + INTER_ROW_EDGE_CLEARANCE, gap_bottom - inter_row_header_clearance()]``.
+    A gap narrower than that floor would invert the band and collapse every
+    line onto one Y (#722).  Placement widens the gap to fit rather than the
+    corridor choice detouring round it, so on the narrow-gap fixture (a
+    two-line bundle crossing into a left-entry target two rows below, laid
+    out with the default 50px gap) the gap below the source row ends at
+    least as wide as the floor.
     """
     from nf_metro.layout.constants import (
         CURVE_RADIUS,
@@ -6291,29 +6289,18 @@ def test_corridor_viability_requires_full_clearance_band():
     )
     from nf_metro.layout.routing.inter_section_handlers import _corridor_is_viable
 
-    # Narrow gap: a two-line bundle crossing into a left-entry target two
-    # rows below, with only the default 50px gap below its source row.
     graph = _layout("topologies/corridor_narrow_gap_fallback.mmd")
-    offsets = compute_station_offsets(graph)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
     src = graph.stations["source__exit_right"]
-    ep = graph.stations["target__entry_left"]
     src_col, src_row = _resolve_section_colrow(graph, src)
     gap_top = row_bottom_edge(graph, src_row, col=src_col)
     gap_bottom = row_top_edge(graph, src_row + 1, col=src_col, default=gap_top)
     gap = gap_bottom - gap_top
     floor = INTER_ROW_EDGE_CLEARANCE + inter_row_header_clearance()
-    assert gap < floor, (
-        f"fixture precondition: gap below source row is {gap:.1f}px, "
-        f"expected narrower than the {floor:.0f}px floor"
-    )
-    assert not _corridor_is_viable(ctx, src, ep), (
-        f"corridor chosen for a {gap:.1f}px gap that cannot hold its "
-        f"{floor:.0f}px+ clearance band"
+    assert gap >= floor, (
+        f"gap below the source row is {gap:.1f}px, narrower than the "
+        f"{floor:.0f}px floor its clearance band needs"
     )
 
-    # Positive control: genomic_pipeline's 84px corridor gap exactly fits a
-    # three-line bundle's band, so viability holds there.
     g2 = _layout("genomic_pipeline.mmd")
     off2 = compute_station_offsets(g2)
     ctx2 = _build_routing_context(g2, DIAGONAL_RUN, CURVE_RADIUS, off2)
@@ -6321,10 +6308,7 @@ def test_corridor_viability_requires_full_clearance_band():
         _corridor_is_viable(ctx2, s, ep2)
         for s in g2.stations.values()
         for ep2 in g2.stations.values()
-    ), (
-        "genomic_pipeline should still route at least one feeder through the "
-        "corridor; viability over-constrains it"
-    )
+    ), "genomic_pipeline routes no feeder through the inter-row corridor"
 
 
 @corpus_check(

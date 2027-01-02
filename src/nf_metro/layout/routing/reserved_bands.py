@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, TypeAlias
 
 from nf_metro.layout.constants import COORD_TOLERANCE
@@ -51,12 +51,14 @@ class ReservedBand:
     ``lo`` and ``hi`` bound every legal placement.  ``allocation`` is the exact
     lane chosen by gap materialisation, when the observed segment declared a gap
     slot.  Geometry guards consume the clearance; planner seating replays the
-    allocation.
+    allocation.  ``gap`` is the grid row under the row gap a row claim's band
+    was reserved in, when the band is one edge's own row claim.
     """
 
     lo: float
     hi: float
     allocation: float | None = None
+    gap: int | None = None
 
     def __post_init__(self) -> None:
         if self.hi < self.lo - COORD_TOLERANCE:
@@ -474,7 +476,7 @@ def _claim_views(
     allocations: dict[ClaimSegmentKey, tuple[float, float]] = {}
     # Keyed by the band quantised to the comparison tolerance, so two
     # reservations describing one corridor alike collapse to a single band.
-    row_by_edge: dict[EdgeKey, dict[tuple[int, int], tuple[float, float]]] = {}
+    row_by_edge: dict[EdgeKey, dict[tuple[int, int], tuple[float, float, int]]] = {}
     for reservation, lo, hi in measured:
         is_row = isinstance(reservation.region, RowGapRegion)
         allocation_axis = DemandAxis.Y if is_row else DemandAxis.X
@@ -483,7 +485,10 @@ def _claim_views(
             edge = edge_by_member[claim.member_id]
             edge_key = (edge.source, edge.target, edge.line_id)
             if is_row:
-                row_by_edge.setdefault(edge_key, {}).setdefault(band_key, (lo, hi))
+                assert isinstance(reservation.region, RowGapRegion)
+                row_by_edge.setdefault(edge_key, {}).setdefault(
+                    band_key, (lo, hi, reservation.region.lower_row)
+                )
             allocation = (
                 project_reservation_coordinate(
                     claim.allocation_coordinate,
@@ -528,8 +533,8 @@ def _claim_views(
         )
     row_bands = {
         edge_key: tuple(
-            band
-            for lo, hi in bands.values()
+            replace(band, gap=gap)
+            for lo, hi, gap in bands.values()
             if (band := resolved_band(lo, hi)) is not None
         )
         for edge_key, bands in row_by_edge.items()

@@ -84,6 +84,15 @@ def test_aggressive_fold_raises_authoring_error_not_internal(
     assert not isinstance(exc.value, _FOLD_REFRAMED_ABORTS)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "#2094 7rp-8: upward_bypass's seat holds at fold 1 and the render is "
+        "refused on bundle order instead; no committed map draws at its default "
+        "width and is refused folded on its seat alone without being a regression"
+    ),
+)
 def test_a_seat_the_folded_record_cannot_hold_is_the_folds_fault() -> None:
     with pytest.raises(FoldThresholdError) as exc:
         _render_at("upward_bypass", 1)

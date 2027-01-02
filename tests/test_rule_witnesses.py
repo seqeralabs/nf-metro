@@ -171,15 +171,21 @@ def test_every_unwitnessed_rule_has_a_verdict_and_an_owner() -> None:
         assert _OWNER.fullmatch(entry.owner), entry.owner
 
 
+_HELD_SOURCES = {
+    CorridorRule.PAST_EACH_OTHER: corridor_rule_witnesses._GAP_CROSSING_FAN,
+    CorridorRule.JOG: corridor_rule_witnesses.THREE_PACKED,
+}
+
+
 def test_every_witness_is_a_committed_map_read_as_its_rule_says() -> None:
-    """Every map is committed, save PAST_EACH_OTHER's, held as source text.  A
-    rule a committed map records is shown with that record, and a witness whose
-    ``kill_by`` is neither ``drawn`` nor ``refused`` carries a note."""
+    """Every map is committed, save PAST_EACH_OTHER's and JOG's, held as source
+    text.  A rule a committed map records is shown with that record, and a
+    witness whose ``kill_by`` is neither ``drawn`` nor ``refused`` carries a
+    note."""
     for witness in WITNESSES:
         for case in (witness, *witness.also):
             if isinstance(case.path, str):
-                assert witness.member is CorridorRule.PAST_EACH_OTHER
-                assert case.path is corridor_rule_witnesses._GAP_CROSSING_FAN
+                assert case.path is _HELD_SOURCES[witness.member]
             else:
                 assert case.path.relative_to(ROOT).parts[0] in {"examples", "tests"}
                 assert case.path.is_file(), case.path
