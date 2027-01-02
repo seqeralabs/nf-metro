@@ -129,11 +129,15 @@ const messages = (type) =>
   page.evaluate((t) => window.messages.filter((m) => m.type === t), type);
 const say = (message) => page.evaluate((m) => window.say(m), message);
 const clear = () => page.evaluate(() => void (window.messages.length = 0));
+const inEditor = (fn, arg) => page.frames()[1].evaluate(fn, arg);
+const count = async (type) => (await messages(type)).length;
+const sent = (type) => expect.poll(() => count(type)).toBe(1);
+const drawn = () => sent("drawing");
 
 async function open(source, options = {}) {
   await clear();
   await say({ type: "load", source, ...options });
-  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await drawn();
   return (await messages("drawing"))[0];
 }
 
@@ -141,7 +145,7 @@ async function open(source, options = {}) {
 async function edit(...edits) {
   await clear();
   await say({ type: "edit", edits });
-  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await drawn();
   const changes = await messages("change");
   const [drawing] = await messages("drawing");
   expect(changes).toHaveLength(1);
@@ -150,7 +154,7 @@ async function edit(...edits) {
 }
 
 test("it waits for a map, draws it, and changes nothing by opening it", async () => {
-  await expect.poll(async () => (await messages("ready")).length).toBe(1);
+  await sent("ready");
   const drawing = await open(MAP);
   expect(drawing.error).toBeNull();
   expect(drawing.source).toBe(MAP);
@@ -159,22 +163,21 @@ test("it waits for a map, draws it, and changes nothing by opening it", async ()
 });
 
 test("the page's own policy allows nothing from elsewhere", async () => {
-  const frame = page.frames()[1];
-  const meta = await frame.evaluate(
+  const meta = await inEditor(
     () =>
       document.querySelector('meta[http-equiv="Content-Security-Policy"]')
         ?.content,
   );
   expect(meta).toContain("default-src 'self'");
   expect(meta).not.toMatch(/https?:|unsafe-eval/);
-  expect(await frame.evaluate(() => window.violations)).toEqual([]);
+  expect(await inEditor(() => window.violations)).toEqual([]);
   const origin = new URL(page.url()).origin;
   expect(
     requests.filter((url) => /^https?:/.test(url) && !url.startsWith(origin)),
   ).toEqual([]);
-  await frame.evaluate(() => fetch("https://example.invalid/").catch(() => {}));
+  await inEditor(() => fetch("https://example.invalid/").catch(() => {}));
   await expect
-    .poll(() => frame.evaluate(() => window.violations))
+    .poll(() => inEditor(() => window.violations))
     .toEqual(["connect-src"]);
 });
 
@@ -243,14 +246,14 @@ test("the host links, unlinks and ignores processes in one change", async () => 
 test("hand edits travel in the file, and reopening it is not a change", async () => {
   await open(MAP);
   await clear();
-  await page.frames()[1].evaluate(() =>
+  await inEditor(() =>
     window.__nfMetro.gesture({
       op: "move_section",
       section: "map",
       after: [0, 40],
     }),
   );
-  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await drawn();
   const [{ source, svg }] = await messages("drawing");
   expect(source).toMatch(/\n%%metro edits: v1\.\S+\n$/);
   const again = await open(source);
@@ -273,8 +276,8 @@ test("undo and redo are the host's", async () => {
   await embed().locator("#btn-map-settings").focus();
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+Shift+z");
-  await expect.poll(async () => (await messages("undo")).length).toBe(1);
-  await expect.poll(async () => (await messages("redo")).length).toBe(1);
+  await sent("undo");
+  await sent("redo");
 });
 
 test("a change reaches the host before an undo, or leaving the map", async () => {
@@ -282,13 +285,13 @@ test("a change reaches the host before an undo, or leaving the map", async () =>
     await open(MAP);
     await clear();
     // Sent well within the pause that gathers quick changes into one.
-    await page.frames()[1].evaluate((next) => {
+    await inEditor((next) => {
       editor.replaceRange("%% note\n", { line: 0, ch: 0 });
       if (next === "undo") undoAny();
       else window.dispatchEvent(new Event("blur"));
       setTimeout(() => parent.postMessage({ type: "later" }, "*"), 60);
     }, then);
-    await expect.poll(async () => (await messages("later")).length).toBe(1);
+    await sent("later");
     const types = await page.evaluate(() => messages.map((m) => m.type));
     return types.filter((type) => !["drawing", "busy"].includes(type));
   };
@@ -300,7 +303,7 @@ test("a move still being drawn reaches the host before an undo, or leaving the m
   const order = async (then, gesture) => {
     await open(MAP);
     await clear();
-    await page.frames()[1].evaluate(
+    await inEditor(
       ([next, op]) => {
         sendGesture(op);
         if (next === "undo") undoAny();
@@ -311,15 +314,14 @@ test("a move still being drawn reaches the host before an undo, or leaving the m
     await expect
       .poll(async () => (await messages("busy")).map((m) => m.busy))
       .toEqual([true, false]);
-    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
-    if (then === "undo")
-      await expect.poll(async () => (await messages("undo")).length).toBe(1);
+    await drawn();
+    if (then === "undo") await sent("undo");
     const types = await page.evaluate(() => messages.map((m) => m.type));
     return types.filter((type) => type !== "drawing");
   };
-  const nudge = await page
-    .frames()[1]
-    .evaluate(() => moveGestures([{ kind: "station", id: "align" }], 0, 40));
+  const nudge = await inEditor(() =>
+    moveGestures([{ kind: "station", id: "align" }], 0, 40),
+  );
   expect(await order("undo", nudge.gestures)).toEqual([
     "busy",
     "change",
@@ -348,8 +350,8 @@ test("turning a section is one change, and loading another direction is none", a
     expect(await messages("change")).toEqual([]);
   }
   await clear();
-  await page.frames()[1].evaluate(() => setSectionDirection("prep", "TB"));
-  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await inEditor(() => setSectionDirection("prep", "TB"));
+  await drawn();
   await page.waitForTimeout(1500);
   const changes = await messages("change");
   expect(changes).toHaveLength(1);
@@ -402,7 +404,7 @@ test("a read-only map cannot be changed", async () => {
 // Drags a file over the map and lets go; true where the browser would be left
 // to open it itself.
 const dropFile = (text) =>
-  page.frames()[1].evaluate((content) => {
+  inEditor((content) => {
     const data = new DataTransfer();
     data.items.add(new File([content], "other.mmd"));
     return ["dragenter", "dragover", "drop"]
@@ -427,7 +429,7 @@ test("a file dropped on a read-only map is refused", async () => {
   await expect(embed().locator("#drop-invitation")).toBeHidden();
   await page.waitForTimeout(1500);
   expect(await page.evaluate(() => window.messages)).toEqual([]);
-  expect(await page.frames()[1].evaluate(() => editor.getValue())).toBe(MAP);
+  expect(await inEditor(() => editor.getValue())).toBe(MAP);
 });
 
 test("a read-only map asks for no undo or redo", async () => {
@@ -436,7 +438,7 @@ test("a read-only map asks for no undo or redo", async () => {
   await embed()
     .locator("#preview")
     .click({ position: { x: 5, y: 5 } });
-  expect(await page.frames()[1].evaluate(() => document.hasFocus())).toBe(true);
+  expect(await inEditor(() => document.hasFocus())).toBe(true);
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+Shift+z");
   await page.waitForTimeout(500);
@@ -470,11 +472,11 @@ test("a move being drawn does not follow the host to another map", async () => {
       },
       [slow ? `${other}\n%%metro edits: v1.delayed\n` : other, slow],
     );
-    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    await drawn();
     await page.waitForTimeout(1500);
     expect(await messages("change")).toEqual([]);
     expect((await messages("drawing"))[0].svg).toBe(clean.svg);
-    expect(await page.frames()[1].evaluate(() => freeEdits)).toEqual([]);
+    expect(await inEditor(() => freeEdits)).toEqual([]);
   }
 });
 
@@ -487,14 +489,14 @@ test("hand edits that can't be read stay in the file until new ones are made", a
     expect(editsLines(source)).toEqual([line]);
   }
   await clear();
-  await page.frames()[1].evaluate(() =>
+  await inEditor(() =>
     window.__nfMetro.gesture({
       op: "move_section",
       section: "map",
       after: [0, 40],
     }),
   );
-  await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+  await drawn();
   const [{ source }] = await messages("change");
   expect(editsLines(source)).toEqual([expect.stringMatching(/: v1\.H4sI/)]);
 
@@ -503,7 +505,7 @@ test("hand edits that can't be read stay in the file until new ones are made", a
     await open(`${MAP}\n%%metro edits: v2.earlier\n`);
     await clear();
     await dropFile(text);
-    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    await drawn();
     return editsLines((await messages("change"))[0].source);
   };
   const other = MAP.replace("title: Small", "title: Dropped");
@@ -517,7 +519,7 @@ test("a render the worker throws on answers with why", async () => {
   for (const fatal of [false, true]) {
     await open(MAP);
     await clear();
-    await page.frames()[1].evaluate((dead) => {
+    await inEditor((dead) => {
       const worker = renderWorker;
       const post = worker.postMessage.bind(worker);
       worker.postMessage = (message) => {
@@ -538,7 +540,7 @@ test("a render the worker throws on answers with why", async () => {
     }, fatal);
     const other = MAP.replace("title: Small", "title: Other");
     await say({ type: "load", source: other });
-    await expect.poll(async () => (await messages("drawing")).length).toBe(1);
+    await drawn();
     const [drawing] = await messages("drawing");
     expect(drawing).toMatchObject({
       source: other,
@@ -590,7 +592,7 @@ test("an edit list is applied whole or not at all", async () => {
     await say(message);
   await page.waitForTimeout(1500);
   expect(await page.evaluate(() => window.messages)).toEqual([]);
-  expect(await page.frames()[1].evaluate(() => editor.getValue())).toBe(MAP);
+  expect(await inEditor(() => editor.getValue())).toBe(MAP);
   expect(pageErrors).toEqual([]);
 });
 
@@ -650,7 +652,7 @@ test("the runtime folder may be named without its slash", async () => {
   const good = fs.readFileSync(runtime, "utf8");
   fs.writeFileSync(runtime, good.replace('"../pyodide/"', '"../pyodide"'));
   await page.reload();
-  await expect.poll(async () => (await messages("ready")).length).toBe(1);
+  await sent("ready");
   await say({ type: "load", source: MAP });
   await expect
     .poll(
@@ -667,7 +669,7 @@ test("a renderer that cannot start is reported", async () => {
   const good = fs.readFileSync(runtime);
   fs.writeFileSync(runtime, JSON.stringify({ pyodide: "none/", wheels: [] }));
   await page.reload();
-  await expect.poll(async () => (await messages("failed")).length).toBe(1);
+  await sent("failed");
   expect((await messages("failed"))[0].error).toContain("failed to start");
   fs.writeFileSync(runtime, good);
 });

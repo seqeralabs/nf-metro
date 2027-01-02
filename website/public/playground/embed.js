@@ -179,9 +179,7 @@
     eol = source.includes("\r\n") ? "\r\n" : "\n";
     loading = true;
     try {
-      discardFreeEdits();
-      freeEdits = edits;
-      editsAnchor = edits;
+      adoptFreeEdits(edits);
       if (unread) host.unreadableEdits(unread);
       // Another file is not a change to the map shown, whatever differs.
       settledLayout = null;
@@ -197,17 +195,6 @@
   }
 
   /* ------------------------------ host edits ------------------------------ */
-
-  // After the map's other directives, above its `graph` line.
-  const addDirective = (text) => {
-    const lines = docLines();
-    const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
-    const header = lines.slice(0, Math.max(graph, 0));
-    insertLineAt(
-      header.findLastIndex((l) => /^\s*%%metro\b/.test(l)) + 1,
-      text,
-    );
-  };
 
   const stationId = (label) => {
     const base = label.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
@@ -288,21 +275,21 @@
           const joined = parseEdges().some(
             (e) => e.src === a.src && e.tgt === b.tgt,
           );
-          if (shared.length && !joined && a.src !== b.tgt)
-            connect(a.src, b.tgt, shared.join(","));
+          if (!joined) connect(a.src, b.tgt, shared.join(","));
         }
     },
     link({ station, pattern }) {
       const wanted = pattern.trim();
       if (!processLinkLines(station, wanted).length)
-        addDirective(`%%metro process: ${station} | ${wanted}`);
+        insertDirective(`%%metro process: ${station} | ${wanted}`);
     },
     unlink({ station, pattern }) {
       removeLines(processLinkLines(station, pattern?.trim() ?? null));
     },
     ignore({ pattern }) {
       const wanted = pattern.trim();
-      if (!isIgnored(wanted)) addDirective(`%%metro process_ignore: ${wanted}`);
+      if (!isIgnored(wanted))
+        insertDirective(`%%metro process_ignore: ${wanted}`);
     },
   };
 

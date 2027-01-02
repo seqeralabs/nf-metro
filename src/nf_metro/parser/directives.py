@@ -266,6 +266,16 @@ def _dir_off_track(value: str, graph: MetroGraph) -> None:
     graph._pending_off_track.extend(station_ids)
 
 
+def _is_regex(key: str, pattern: str) -> bool:
+    """Whether *pattern* compiles, warning under directive *key* if not."""
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        _warn_directive(key, f"invalid regex {pattern!r}: {exc}")
+        return False
+    return True
+
+
 def _dir_process(value: str, graph: MetroGraph) -> None:
     """Parse ``%%metro process: station_id | regex``.
 
@@ -281,12 +291,8 @@ def _dir_process(value: str, graph: MetroGraph) -> None:
     if not sep or not station_id or not pattern:
         _warn_malformed("process", value, "'station_id | regex'")
         return
-    try:
-        re.compile(pattern)
-    except re.error as exc:
-        _warn_directive("process", f"invalid regex {pattern!r}: {exc}")
-        return
-    graph._pending_process.append((station_id, pattern))
+    if _is_regex("process", pattern):
+        graph._pending_process.append((station_id, pattern))
 
 
 def _dir_process_ignore(value: str, graph: MetroGraph) -> None:
@@ -300,12 +306,8 @@ def _dir_process_ignore(value: str, graph: MetroGraph) -> None:
     if not value:
         _warn_malformed("process_ignore", value, "'regex'")
         return
-    try:
-        re.compile(value)
-    except re.error as exc:
-        _warn_directive("process_ignore", f"invalid regex {value!r}: {exc}")
-        return
-    graph.process_ignore.append(value)
+    if _is_regex("process_ignore", value):
+        graph.process_ignore.append(value)
 
 
 _COLOR_FUNCTION = re.compile(r"[A-Za-z-]+\(.*\)\Z")

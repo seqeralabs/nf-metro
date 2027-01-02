@@ -89,6 +89,5 @@ if (isRun) {
     console.error("usage: build-embed.mjs <folder>");
     process.exit(1);
   }
-  mkdirSync(folder, { recursive: true });
   await buildEmbed(resolve(folder));
 }

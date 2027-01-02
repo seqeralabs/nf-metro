@@ -493,9 +493,7 @@ async function loadHashMap() {
   if (!map) return;
   const current = editor.getValue();
   if (current !== map.source) archiveSource();
-  discardFreeEdits();
-  freeEdits = map.edits;
-  editsAnchor = freeEdits;
+  adoptFreeEdits(map.edits);
   logoSizes = map.logoSizes;
   if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
   if (current === map.source) {
@@ -552,9 +550,7 @@ function loadRecent(id) {
   const entry = recentDocuments().find((item) => item.id === id);
   if (!entry) return;
   archiveSource();
-  discardFreeEdits();
-  freeEdits = Array.isArray(entry.edits) ? entry.edits : [];
-  editsAnchor = freeEdits;
+  adoptFreeEdits(Array.isArray(entry.edits) ? entry.edits : []);
   logoSizes = { ...logoSizes, ...acceptedLogoSizes(entry.logoSizes) };
   editor.setValue(entry.source);
   el("recent-select").value = "";
@@ -3755,6 +3751,13 @@ function discardFreeEdits() {
   lastPlanKey = null;
 }
 
+// A different document, arriving with hand edits of its own.
+function adoptFreeEdits(edits) {
+  discardFreeEdits();
+  freeEdits = edits;
+  editsAnchor = edits;
+}
+
 // The documentGeneration the render in flight was asked for.
 let renderGeneration = 0;
 
@@ -6669,14 +6672,16 @@ function writeTextLine(id, text, origin) {
   const n = textLineNo(id, lines);
   if (n >= 0 && text === null) removeLines([n], origin);
   else if (n >= 0) replaceLine(n, text, origin);
-  else if (text !== null) {
-    const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
-    const head = graph < 0 ? lines.length : graph;
-    let at = 0;
-    for (let i = 0; i < head; i++)
-      if (/^\s*%%metro\b/.test(lines[i])) at = i + 1;
-    insertLineAt(at, text, origin);
-  }
+  else if (text !== null) insertDirective(text, origin);
+}
+
+// A new directive goes after those at the top of the map, before the graph.
+function insertDirective(text, origin) {
+  const lines = docLines();
+  const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
+  const header = lines.slice(0, graph < 0 ? lines.length : graph);
+  const last = header.findLastIndex((l) => /^\s*%%metro\b/.test(l));
+  insertLineAt(last + 1, text, origin);
 }
 
 // One undoable change to a text box, however many writes it takes (a typing
