@@ -255,10 +255,6 @@
     "note": "mjid ranges over junctions, a subset of junction_ids all present in graph.stations; the missing-station continue never fires.",
     "status": "defensive"
   },
-  "context.py::if order(graph, \"x\", port, other) is not outward:::#1": {
-    "note": "A levelled pair's run meets its own end's box when it leaves that port inward: a fold side exit that placement levels with an entry it faces away from. Reachable: pinned by test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_its_box; no swept fixture presents a levelled exit facing away from its target. A committed witness parts its pair behind its wrap, which test_a_levelled_pair_stays_level_in_the_finished_layout reads as a fault, so it waits on #2094 7rp-8.",
-    "status": "needs-review"
-  },
   "context.py::if port_st is None:::#1": {
     "note": "Ports listed in a section's entry_ports/exit_ports always have a backing station; the missing-station continue never fires.",
     "status": "defensive"

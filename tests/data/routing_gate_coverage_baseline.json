@@ -151,7 +151,6 @@
   "context.py::if not jst:::#1",
   "context.py::if not mst:::#1",
   "context.py::if not station.is_port:::#1",
-  "context.py::if order(graph, \"x\", port, other) is not outward:::#1",
   "context.py::if port is not None:::#1",
   "context.py::if port.section_id is None:::#1",
   "context.py::if port_st is None:::#1",
