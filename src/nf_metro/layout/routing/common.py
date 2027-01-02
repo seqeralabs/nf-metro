@@ -3055,12 +3055,10 @@ def bypass_bottom(
 def _claimed(y: float, placed: Placed, claim: ReservedBand | None) -> PlacedCoord:
     """*y* held in the trunk's own *claim*, placed in the row gap the claim
     was reserved in when the claim moves it."""
-    if claim is None:
-        return PlacedCoord(y, placed)
-    held = claim.hold(y)
+    held = held_in_reserved_band(y, claim)
     if held == y:
         return PlacedCoord(y, placed)
-    assert claim.gap is not None
+    assert claim is not None and claim.gap is not None
     return PlacedCoord(held, InGap(claim.gap))
 
 

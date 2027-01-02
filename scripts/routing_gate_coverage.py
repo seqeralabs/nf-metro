@@ -191,11 +191,12 @@ def _collect_corpus() -> list[tuple[Path, bool]]:
     are walked too: each locks one decision of that pass, and no other corpus
     map reaches the arms those decisions sit on.
 
-    Two more committed fixtures each reach one routing arm nothing else in the
-    corpus does: ``run_patterns/`` :data:`_FORK_TOP_RIGHT_ENTRY_DROP` a
-    RIGHT-entry drop whose descent meets another section, and
+    Three more committed fixtures each reach one routing arm nothing else in
+    the corpus does: ``run_patterns/`` :data:`_FORK_TOP_RIGHT_ENTRY_DROP` a
+    RIGHT-entry drop whose descent meets another section,
     ``regressions/cohort_pinned_member_past_fixed_lane`` a bypass feeder that
-    rises to its trunk.
+    rises to its trunk, and ``run_patterns/bottom_entry_above_its_source`` a
+    channel rising past rows no section occupies.
 
     ``tests/data/gate_witnesses/`` holds generated maps that reach a routing arm
     no authored map does.  Several abort later in the render; the arms they
@@ -215,6 +216,7 @@ def _collect_corpus() -> list[tuple[Path, bool]]:
                 regressions / "entry_slot_overlay_tied_feeders.mmd",
                 regressions / "cohort_pinned_member_past_fixed_lane.mmd",
                 fixtures / "run_patterns" / _FORK_TOP_RIGHT_ENTRY_DROP,
+                fixtures / "run_patterns" / "bottom_entry_above_its_source.mmd",
             ],
             False,
         ),
