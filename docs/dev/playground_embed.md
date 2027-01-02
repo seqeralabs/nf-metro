@@ -53,7 +53,7 @@ The header of `website/public/playground/embed.js` lists every field.
 
 Messages take effect in the order they are sent: one sent after a `load` waits for that map, so an `edit` applies to it.
 A `load` drops whatever is unfinished on the map it replaces: a drag, typing, an open dialog, and any change not yet sent, an `edit`'s included.
-A selected station or section stays selected if the new map has it.
+In Select mode, a selected station or section that the new map has stays selected once that map is drawn.
 `change`, `drawing` and `busy` carry `load`, the number of the `load` they belong to, counting from 1.
 A message numbered lower than the latest `load` sent crossed it on the way: ignore it, or file it under the earlier map.
 Every `load` is answered by a `busy` carrying its number.

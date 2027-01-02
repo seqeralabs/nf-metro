@@ -336,7 +336,14 @@ function initEditor() {
   const renderAfterChange = debounce(() => {
     if (editor.getValue() !== requestedSource) doRender();
   }, 300);
-  editor.on("change", () => {
+  editor.on("change", (_, change) => {
+    // Another document: the panel shows it before it is first drawn.
+    if (change.origin === "setValue") {
+      refreshLineColors();
+      syncDirectiveControls();
+      refreshLineOrder();
+      renderPropPanel();
+    }
     dropMapHash();
     renderAfterChange();
     scheduleDraftSave();
@@ -3769,6 +3776,8 @@ function cancelInteractions() {
   const editing = "#prop-panel, #drop-target, .inline-text-edit";
   if (isTypingTarget(field) && field.closest(editing)) field.blur();
   cancelDrag();
+  // A picker's `change` need not come, so a write it has waiting is dropped.
+  for (const cancel of waitingThrottles) cancel();
   closeLinePicker();
   document
     .querySelectorAll("dialog.modal-dialog[open]")
@@ -7761,12 +7770,19 @@ function friendlyRenderError(msg) {
 
 /* -------------------------------- utils -------------------------------- */
 
+// Cancels each throttled call waiting its turn.
+const waitingThrottles = new Set();
+
 function throttle(fn, ms) {
   let last = 0;
   let timer = null;
-  const run = () => {
+  const cancel = () => {
     clearTimeout(timer);
     timer = null;
+    waitingThrottles.delete(cancel);
+  };
+  const run = () => {
+    cancel();
     last = Date.now();
     fn();
   };
@@ -7774,7 +7790,10 @@ function throttle(fn, ms) {
     if (timer) return;
     const wait = last + ms - Date.now();
     if (wait <= 0) run();
-    else timer = setTimeout(run, wait);
+    else {
+      timer = setTimeout(run, wait);
+      waitingThrottles.add(cancel);
+    }
   };
   throttled.flush = () => {
     if (timer) run();

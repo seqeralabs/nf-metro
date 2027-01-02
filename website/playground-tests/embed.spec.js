@@ -905,23 +905,105 @@ test("a host's undo keeps the selection and shows the earlier values", async () 
 });
 
 test("a colour being picked when another map loads stays off it", async () => {
-  await open(MAP);
-  await embed().locator("#btn-map-settings").click();
+  // A line with no colour of its own: any write that reaches it shows.
+  const plain = NEXT.replace(" | #4f7cff", "");
+  for (const swatch of ["#line-colors input", "#prop-body input[type=color]"]) {
+    await open(MAP);
+    if (swatch.startsWith("#prop"))
+      await inEditor(() => setSelection({ kind: "line", id: "main" }));
+    else await embed().locator("#btn-map-settings").click();
+    await clear();
+    await page.evaluate(
+      ([selector, source]) => {
+        const frame = document.querySelector("iframe").contentWindow;
+        const input = frame.document.querySelector(selector);
+        input.focus();
+        // The second move of the picker is written a moment after the first.
+        for (const colour of ["#ff0000", "#00ff00"]) {
+          input.value = colour;
+          input.dispatchEvent(new frame.Event("input"));
+        }
+        window.say({ type: "load", source });
+      },
+      [swatch, plain],
+    );
+    await expect.poll(drawnSource).toBe(plain);
+    await expectUntouched(plain);
+    if (swatch.startsWith("#line"))
+      await embed().locator("#btn-map-settings").click();
+  }
+});
+
+test("the panel shows the next map's values before it is drawn", async () => {
+  const at = (row) =>
+    MAP.replace(
+      "graph LR",
+      `%%metro grid: prep | 0,0\n%%metro grid: map | 1,${row}\n$&`,
+    );
+  await open(at(0));
+  await inEditor(() => setSelection({ kind: "section", id: "map" }));
+  await delayRenders(1);
   await clear();
-  await page.evaluate((source) => {
-    const frame = document.querySelector("iframe").contentWindow;
-    const input = frame.document.querySelector("#line-colors input");
-    input.focus();
-    // The second move of the picker is written a moment after the first.
-    for (const colour of ["#ff0000", "#00ff00"]) {
-      input.value = colour;
-      input.dispatchEvent(new frame.Event("input"));
-    }
-    window.say({ type: "load", source });
-  }, NEXT);
-  await expect.poll(drawnSource).toBe(NEXT);
-  await expectUntouched();
+  await say(load(at(1)));
+  await expect.poll(() => inEditor(() => editor.getValue())).toBe(at(1));
+  expect(
+    await inEditor(() =>
+      [...document.querySelectorAll("#prop-body .prop-grid input")].map(
+        (input) => input.value,
+      ),
+    ),
+  ).toEqual(["1", "1"]);
+  expect(await count("drawing")).toBe(0);
+  await drawn();
+});
+
+test("map settings show the next map's values before it is drawn", async () => {
+  const lines = (map, ids) =>
+    map.replace(
+      "%%metro line: main",
+      `${ids.map((id) => `%%metro line: ${id} | ${id} | #222222`).join("\n")}\n$&`,
+    );
+  await open(lines(MAP, ["old"]));
   await embed().locator("#btn-map-settings").click();
+  const next = `%%metro line_order: span\n${lines(NEXT, ["new"])}`;
+  await delayRenders(1);
+  await clear();
+  await say(load(next));
+  await expect.poll(() => inEditor(() => editor.getValue())).toBe(next);
+  expect(
+    await inEditor(() => [
+      el("opt-line-order").value,
+      ...["#line-order-list .lane-row", "#line-colors .swatch-item"].map(
+        (rows) =>
+          [...document.querySelectorAll(rows)].map(
+            (row) => row.dataset.line ?? row.dataset.lineId,
+          ),
+      ),
+    ]),
+  ).toEqual(["span", ["new", "main"], ["new", "main"]]);
+  expect(await count("drawing")).toBe(0);
+  await drawn();
+  await embed().locator("#btn-map-settings").click();
+});
+
+test("a hand edit's panel is gone before the next map is drawn", async () => {
+  await open(MAP);
+  await inEditor(() => {
+    setMode("free-edit");
+    setFreeSelection([{ kind: "section", id: "map" }]);
+  });
+  const panel = embed().locator("#prop-panel");
+  await expect(panel).toBeVisible();
+  await delayRenders(1);
+  await clear();
+  await say(load(NEXT));
+  await expect.poll(() => inEditor(() => editor.getValue())).toBe(NEXT);
+  expect(
+    await inEditor(() => el("prop-panel").classList.contains("hidden")),
+  ).toBe(true);
+  expect(await count("drawing")).toBe(0);
+  await drawn();
+  await inEditor(() => setMode("select"));
 });
 
 test("a logo dialog open when another map loads is closed", async () => {
