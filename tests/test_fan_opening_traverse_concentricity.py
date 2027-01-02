@@ -92,8 +92,8 @@ def _branch(routes: list[RoutedPath], line_id: str) -> RoutedPath:
                 raises=AssertionError,
                 reason=(
                     "#2094 7rp-7b: line D leaves the bundle it could share with "
-                    "E and drops to the gap above t3, so its opening translates "
-                    "in one axis only"
+                    "E and drops to the gap above t2's row, so its opening "
+                    "translates in one axis only"
                 ),
             ),
         ),

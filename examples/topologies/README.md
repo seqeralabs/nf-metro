@@ -303,9 +303,9 @@ These minimal fixtures each isolate one layout/routing mechanism that was fixed 
 
 Three sections in a row (Source, Middle, Target). The `skip` line runs Source to Target directly, skipping Middle. Tests that the inter-section edge detours _around_ Middle's box (dropping into the inter-row band below it) rather than slicing through its interior. Backs `test_no_route_passes_through_unrelated_section` and the `_guard_no_route_through_section` guard.
 
-### Self-Crossing Bridge
+### Same-Line Feeds Kept Apart
 
-A single line whose long vertical bus (Top to Bus Sink, descending one column through an intermediate row) crosses its own horizontal connector (Mid Source to Mid Sink) belonging to a separate, non-reconverging branch of the same colour. Because the two legs share a colour but never rejoin, a bridge gap is drawn where the horizontal passes under the bus. Backs `test_bridge_glyph` and `compute_bridges`.
+One colour carries two separate, non-reconverging branches: a feed from Top down to Bus Sink two rows below, and a connector from Mid Source to Mid Sink in the row between. The gap above the middle row widens so the feed turns there and runs down outside Mid Source's left side to Bus Sink's left entry, never crossing the connector, so no same-colour bridge is drawn. Backs `test_left_entry_from_above_avoids_canvas_bottom_dive` and `test_explicit_grid_keeps_shared_grid`.
 
 ### Convergence Stacked Sink
 

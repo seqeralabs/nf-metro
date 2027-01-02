@@ -186,6 +186,13 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         PhaseInvariantError,
         "after final: exit port 'psite_id__exit_right' at y=555.6 is off its carrier",
     ),
+    # #2094 7rp-8: the fold target's row is lowered after the pair is levelled;
+    # its box should grow instead.
+    "run_patterns/left_exit_to_right_entry_below_left": (
+        PhaseInvariantError,
+        "after final: fold exit port 's__exit_left' at y=320.0 sits a sub-row short "
+        "of its target entry 't__entry_right' at y=368.0",
+    ),
 }
 
 Seal = tuple[frozenset[str], str]
