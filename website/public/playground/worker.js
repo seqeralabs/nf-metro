@@ -310,8 +310,19 @@ async function resolveRequirements() {
   return ["nf-metro"];
 }
 
-async function boot() {
-  progress("Loading the browser runtime", "runtime");
+// An embedding page serves the runtime itself: a folder holding Pyodide's
+// module build, and every wheel to install, as URLs relative to this worker.
+// Nothing is resolved or fetched from elsewhere.
+async function loadHostedRuntime({ pyodide: folder, wheels }) {
+  const here = (path) => new URL(path, self.location.href).href;
+  const indexURL = here(folder).replace(/\/?$/, "/");
+  const { loadPyodide: load } = await import(`${indexURL}pyodide.mjs`);
+  pyodide = await load({ indexURL });
+  progress("Installing nf-metro", "package");
+  await pyodide.loadPackage(wheels.map(here));
+}
+
+async function loadCdnRuntime() {
   importScripts(
     `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/pyodide.js`,
   );
@@ -332,6 +343,11 @@ async function boot() {
   // as resvg-py above.
   micropip.add_mock_package("av", "13.0.0");
   await micropip.install(await resolveRequirements());
+}
+
+async function boot(runtime) {
+  progress("Loading the browser runtime", "runtime");
+  await (runtime ? loadHostedRuntime(runtime) : loadCdnRuntime());
   pyodide.runPython(PY_GLUE);
   pyRender = pyodide.globals.get("nfm_render");
   pyConvert = pyodide.globals.get("nfm_convert");
@@ -345,7 +361,7 @@ self.onmessage = async ({ data }) => {
   const { type, id } = data;
   try {
     if (type === "boot") {
-      await boot();
+      await boot(data.runtime);
       return;
     }
     if (type === "render") {

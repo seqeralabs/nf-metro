@@ -2497,7 +2497,10 @@ def serve_multi_cmd(
 @click.option(
     "--ignore",
     multiple=True,
-    help="Regex for processes deliberately left unmapped. Repeatable.",
+    help=(
+        "Regex for processes deliberately left unmapped, on top of the map's "
+        "own [code]%%metro process_ignore[/] lines. Repeatable."
+    ),
 )
 def check_mapping_cmd(
     input_file: Path,
@@ -2529,7 +2532,10 @@ def check_mapping_cmd(
         ]
 
     report = check_mapping(
-        graph.process_mapping, station_ids, process_names, ignore=list(ignore)
+        graph.process_mapping,
+        station_ids,
+        process_names,
+        ignore=[*graph.process_ignore, *ignore],
     )
 
     if report.unmapped_processes:

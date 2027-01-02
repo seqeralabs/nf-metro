@@ -49,6 +49,23 @@ def test_process_directive_pattern_keeps_commas():
     assert graph.process_mapping == {"trim": ["TRIM_.{1,3}"]}
 
 
+def test_process_ignore_collects_patterns_outside_the_scope():
+    text = (
+        "%%metro process_scope: NFCORE_X:X\n"
+        "%%metro process_ignore: .*:DUMPSOFTWAREVERSIONS\n"
+        "%%metro process_ignore: ^SETUP$\n" + BASE
+    )
+    graph = parse_metro_mermaid(text)
+    assert graph.process_ignore == [".*:DUMPSOFTWAREVERSIONS", "^SETUP$"]
+    assert graph.process_mapping == {}
+
+
+def test_process_ignore_invalid_regex_warns_and_drops():
+    with pytest.warns(UserWarning, match="process_ignore.*invalid regex"):
+        graph = parse_metro_mermaid("%%metro process_ignore: (unclosed\n" + BASE)
+    assert graph.process_ignore == []
+
+
 def test_process_directive_unknown_station_warns_and_drops():
     with pytest.warns(UserWarning, match="unknown station id 'ghost'"):
         graph = parse_metro_mermaid("%%metro process: ghost | NOPE\n" + BASE)

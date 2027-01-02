@@ -266,6 +266,16 @@ def _dir_off_track(value: str, graph: MetroGraph) -> None:
     graph._pending_off_track.extend(station_ids)
 
 
+def _is_regex(key: str, pattern: str) -> bool:
+    """Whether *pattern* compiles, warning under directive *key* if not."""
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        _warn_directive(key, f"invalid regex {pattern!r}: {exc}")
+        return False
+    return True
+
+
 def _dir_process(value: str, graph: MetroGraph) -> None:
     """Parse ``%%metro process: station_id | regex``.
 
@@ -281,12 +291,23 @@ def _dir_process(value: str, graph: MetroGraph) -> None:
     if not sep or not station_id or not pattern:
         _warn_malformed("process", value, "'station_id | regex'")
         return
-    try:
-        re.compile(pattern)
-    except re.error as exc:
-        _warn_directive("process", f"invalid regex {pattern!r}: {exc}")
+    if _is_regex("process", pattern):
+        graph._pending_process.append((station_id, pattern))
+
+
+def _dir_process_ignore(value: str, graph: MetroGraph) -> None:
+    """Parse ``%%metro process_ignore: regex``.
+
+    Names processes the map leaves out on purpose, so check-mapping does not
+    report them. The whole value is one regular expression matched against the
+    fully-qualified process name, whether or not ``process_scope`` is set;
+    repeat the directive for more.
+    """
+    if not value:
+        _warn_malformed("process_ignore", value, "'regex'")
         return
-    graph._pending_process.append((station_id, pattern))
+    if _is_regex("process_ignore", value):
+        graph.process_ignore.append(value)
 
 
 _COLOR_FUNCTION = re.compile(r"[A-Za-z-]+\(.*\)\Z")
@@ -898,6 +919,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "line": _dir_line,
         "off_track": _dir_off_track,
         "process": _dir_process,
+        "process_ignore": _dir_process_ignore,
         "grid": _parse_grid_directive,
         "line_spread": _parse_line_spread_directive,
         "legend_combo": _parse_legend_combo_directive,

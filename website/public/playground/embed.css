@@ -1,0 +1,34 @@
+/* The playground inside another site's page (embed.js): the map and its edit
+   tools only. Opening, saving, sharing, the source and its history belong to
+   the page around the iframe. */
+html[data-nfm-embed],
+html[data-nfm-embed] body {
+  margin: 0;
+  height: 100%;
+}
+html[data-nfm-embed] body {
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-nfm-embed]
+  :is(
+    .app-command-bar,
+    .mobile-view-switch,
+    .status-bar,
+    #editor-pane,
+    #btn-show-source,
+    #btn-free-undo,
+    #btn-free-redo,
+    #btn-full-window,
+    #btn-screen,
+    #btn-edit-help,
+    #hand-edit-settings
+  ) {
+  display: none;
+}
+
+/* Only the map, to look at. */
+html[data-nfm-readonly] :is(.preview-control-rail, .prop-panel) {
+  display: none;
+}

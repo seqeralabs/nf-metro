@@ -17,6 +17,14 @@ history.
 
 ### Added
 
+- `%%metro process_ignore: <regex>` names processes a map leaves out on
+  purpose; `check-mapping` skips them as it does `--ignore`.
+- The playground as an embeddable page: `website/scripts/build-embed.mjs`
+  writes a self-contained folder that another site serves and shows in an
+  iframe, loading, changing and saving the map over messages.
+- Playground: deleting a station also removes its `%%metro process:` lines.
+- Playground: opening a map drops the hand move, drag or typing under way on
+  the one shown, rather than applying it to the new map.
 - `nf-metro explain` lists the lane plan's decisions after the inferred
   ones: every lane, perpendicular port offset, forced crossing and port
   order, each with the rule that decided it and what that rule read. A map

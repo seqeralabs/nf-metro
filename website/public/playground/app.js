@@ -1,6 +1,26 @@
 "use strict";
 
 const REPO = "seqeralabs/nf-metro";
+// Set on <html> by the embeddable page (scripts/build-embed.mjs), where the
+// page around the iframe owns the map: it loads it, saves it and keeps its
+// history, over the messages embed.js handles. Nothing is stored here then.
+const EMBED = document.documentElement.hasAttribute("data-nfm-embed");
+// What the page around an embedded playground is told; embed.js fills it in.
+const host = {
+  edited() {},
+  gesture() {},
+  drawn() {},
+  unreadableEdits() {},
+  undo() {},
+  redo() {},
+  failed() {},
+};
+const storage = EMBED
+  ? { getItem: () => null, setItem: () => {} }
+  : {
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+    };
 const DRAFT_KEY = "nf-metro-playground-draft-v2";
 // Uploaded logo images (data URIs) by the repo path a %%metro logo: names,
 // stored apart from the draft and sent to the worker only when they change.
@@ -131,7 +151,7 @@ function setLogoFiles(next) {
   logoFiles = next;
   logoFilesVersion += 1;
   try {
-    localStorage.setItem(LOGO_KEY, JSON.stringify(logoFiles));
+    storage.setItem(LOGO_KEY, JSON.stringify(logoFiles));
   } catch (_) {
     // Too large to keep locally; the logos still work for this session.
   }
@@ -218,6 +238,8 @@ let bootTimeout = null;
 // follow-up render of whatever the state is when the first one returns.
 let renderInFlight = 0;
 let renderQueued = false;
+// An embedded playground has no map until the page around it sends one.
+let hasDocument = !EMBED;
 // The source the latest render request was made for, so the editor's
 // debounced change render can skip a source an explicit render already sent.
 let requestedSource = null;
@@ -307,17 +329,27 @@ function initEditor() {
   editor.setValue(loadInitialSource());
   sourceBeforeTweaks = storedJson(DRAFT_KEY, null)?.sourceBeforeTweaks ?? null;
   lastSavedSource = editor.getValue();
-  loadHashMap();
-  window.addEventListener("hashchange", loadHashMap);
+  if (!EMBED) {
+    loadHashMap();
+    window.addEventListener("hashchange", loadHashMap);
+  }
   const renderAfterChange = debounce(() => {
     if (editor.getValue() !== requestedSource) doRender();
   }, 300);
-  editor.on("change", () => {
+  editor.on("change", (_, change) => {
+    // Another document: the panel shows it before it is first drawn.
+    if (change.origin === "setValue") {
+      refreshLineColors();
+      syncDirectiveControls();
+      refreshLineOrder();
+      renderPropPanel();
+    }
     dropMapHash();
     renderAfterChange();
     scheduleDraftSave();
     updateDocumentState();
     refreshEditsLine();
+    host.edited();
   });
 
   // CodeMirror measures gutter and line geometry once at creation and never
@@ -388,7 +420,7 @@ function showSourceCompletions(instance = editor) {
 
 function storedJson(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(key)) || fallback;
+    return JSON.parse(storage.getItem(key)) || fallback;
   } catch (_) {
     return fallback;
   }
@@ -423,7 +455,7 @@ function updateDocumentState() {
 function saveDraft() {
   const source = editor.getValue();
   try {
-    localStorage.setItem(
+    storage.setItem(
       DRAFT_KEY,
       JSON.stringify({
         source,
@@ -468,9 +500,7 @@ async function loadHashMap() {
   if (!map) return;
   const current = editor.getValue();
   if (current !== map.source) archiveSource();
-  discardFreeEdits();
-  freeEdits = map.edits;
-  editsAnchor = freeEdits;
+  adoptFreeEdits(map.edits);
   logoSizes = map.logoSizes;
   if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
   if (current === map.source) {
@@ -507,7 +537,7 @@ function archiveSource() {
     updatedAt: Date.now(),
   });
   try {
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, 8)));
+    storage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, 8)));
   } catch (_) {}
   refreshRecents();
 }
@@ -527,9 +557,7 @@ function loadRecent(id) {
   const entry = recentDocuments().find((item) => item.id === id);
   if (!entry) return;
   archiveSource();
-  discardFreeEdits();
-  freeEdits = Array.isArray(entry.edits) ? entry.edits : [];
-  editsAnchor = freeEdits;
+  adoptFreeEdits(Array.isArray(entry.edits) ? entry.edits : []);
   logoSizes = { ...logoSizes, ...acceptedLogoSizes(entry.logoSizes) };
   editor.setValue(entry.source);
   el("recent-select").value = "";
@@ -557,7 +585,10 @@ function newDocument() {
 
 async function openSourceFile(file) {
   if (!file) return;
+  // A document opened while this one is being read takes its place.
+  const asked = documentGeneration;
   const source = await file.text();
+  if (asked !== documentGeneration) return;
   const edits = parseEditsFile(source);
   if (edits) {
     openEditsDocument(edits, file.name);
@@ -578,6 +609,7 @@ async function openSourceFile(file) {
     } catch (err) {
       result = { ok: false, error: err.message };
     }
+    if (asked !== documentGeneration) return;
     if (!result.ok) {
       setRenderStatus("Conversion failed", "error");
       showError(`Conversion failed: ${result.error}`);
@@ -648,6 +680,7 @@ function setBootMsg(msg) {
 }
 
 function showBootFailure(message) {
+  host.failed(message);
   clearTimeout(bootTimeout);
   setBootMsg(message);
   setRenderStatus("Renderer unavailable", "error");
@@ -668,6 +701,14 @@ function rejectWorkerRequests(reason) {
   workerRequests.clear();
 }
 
+// Where an embedding site serves the runtime, or undefined for the CDN's.
+async function hostedRuntime() {
+  if (!EMBED) return undefined;
+  const response = await fetch("runtime.json");
+  if (!response.ok) throw new Error(`runtime.json: ${response.status}`);
+  return response.json();
+}
+
 function boot() {
   clearTimeout(bootTimeout);
   if (renderWorker) {
@@ -680,7 +721,10 @@ function boot() {
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
   setBootMsg("Loading the browser runtime");
-  renderWorker = new Worker(`worker.js${ASSET_QUERY}`);
+  // A hosted runtime is Pyodide's module build, which needs a module worker.
+  renderWorker = new Worker(`worker.js${ASSET_QUERY}`, {
+    type: EMBED ? "module" : "classic",
+  });
   logoFilesSent = -1;
   renderWorker.onmessage = ({ data }) => {
     if (data.type === "progress") {
@@ -736,7 +780,11 @@ function boot() {
       ),
     90000,
   );
-  renderWorker.postMessage({ type: "boot" });
+  const worker = renderWorker;
+  hostedRuntime().then(
+    (runtime) => worker.postMessage({ type: "boot", runtime }),
+    (error) => showBootFailure(`Renderer failed to start: ${error.message}`),
+  );
 }
 
 /* -------------------------------- render ------------------------------- */
@@ -854,6 +902,7 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
 }
 
 function doRender() {
+  if (!hasDocument) return;
   requestedSource = editor.getValue();
   if (!workerReady || renderInFlight) {
     renderQueued = true;
@@ -895,7 +944,8 @@ function settleRenderQueue() {
 function handleRenderFailure({ id, error, fatal }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
-  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  const sent =
+    id === gestureRenderId && !renderReplaced() ? gesturesInFlight : 0;
   if (sent) {
     pendingGestures.splice(0, sent);
     if (!pendingGestures.length) releaseGestureWaiters();
@@ -909,6 +959,7 @@ function handleRenderFailure({ id, error, fatal }) {
       title: "Renderer error",
       action: retry,
     });
+    host.drawn({ ok: false, error });
     boot();
     return;
   }
@@ -918,6 +969,7 @@ function handleRenderFailure({ id, error, fatal }) {
   showStalePreview(true, error);
   setRenderStatus("Render failed", "error");
   showError(error, "error", { title: "Renderer error", action: retry });
+  host.drawn({ ok: false, error });
 }
 
 // The source whose render crashed the runtime, held back from the automatic
@@ -989,10 +1041,14 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineColors();
   syncDirectiveControls();
   refreshLineOrder();
-  reapplySelection();
-  onFreeEditRender(id, res);
+  // A replaced document's drawing says nothing of what this one holds.
+  if (!renderReplaced()) {
+    reapplySelection();
+    onFreeEditRender(id, res);
+  }
   refreshEditsLine();
   settleRenderQueue();
+  host.drawn(res);
 }
 
 /* ------------------------- keyboard selection ------------------------- */
@@ -1208,6 +1264,8 @@ function declaredMode() {
 }
 
 function modeFromSource() {
+  // The host saves the drawing, which must not depend on its theme.
+  if (EMBED) return declaredMode() || null;
   return (
     declaredMode() ||
     (document.documentElement.dataset.theme === "light" ? "light" : "dark")
@@ -2188,10 +2246,23 @@ const deleteStation = asOneEdit(function deleteStation(id) {
   parseEdges().forEach((e) => {
     if (e.src === id || e.tgt === id) remove.add(e.lineNo);
   });
+  processLinkLines(id).forEach((n) => remove.add(n));
   removeLines([...remove]);
   doRender();
   clearSelection();
 });
+
+// The `%%metro process:` lines that tie a station to a process: every one,
+// or those with one pattern.
+function processLinkLines(id, pattern = null) {
+  const re = /^\s*%%metro\s+process:\s*([^|]*?)\s*\|\s*(.*?)\s*$/;
+  return docLines().flatMap((line, n) => {
+    const m = line.match(re);
+    return m && m[1] === id && (pattern === null || m[2] === pattern)
+      ? [n]
+      : [];
+  });
+}
 
 const deleteEdge = asOneEdit(function deleteEdge(lineNo) {
   removeLines([lineNo]);
@@ -3361,7 +3432,14 @@ function sendGesture(gesture) {
   dropMapHash();
   if (engineView) setEngineView(false);
   pendingGestures.push(...gestures);
+  host.gesture();
   doRender();
+  return gesturesDrawn();
+}
+
+// Resolves once no gesture is waiting on its render, drawn or dropped.
+function gesturesDrawn() {
+  if (!pendingGestures.length) return Promise.resolve(freeEdits);
   return new Promise((resolve) => gestureWaiters.push(resolve));
 }
 
@@ -3421,6 +3499,7 @@ function pushUndo(stack, edits) {
 
 function setFreeEdits(edits, { record = true } = {}) {
   dropMapHash();
+  if (record) host.edited();
   if (engineView) setEngineView(false);
   if (record) {
     pushUndo(editUndo, freeEdits);
@@ -3490,11 +3569,13 @@ const redoFreeEdit = () => stepFreeEdit(editRedo, editUndo, "after");
 
 // Undo follows the mode: hand edits in free edit, the source everywhere else.
 function undoAny() {
+  if (EMBED) return host.undo();
   if (editMode === "free-edit") undoFreeEdit();
   else editor.undo();
 }
 
 function redoAny() {
+  if (EMBED) return host.redo();
   if (editMode === "free-edit") redoFreeEdit();
   else editor.redo();
 }
@@ -3556,6 +3637,7 @@ function splitEmbeddedEdits(source) {
   return {
     source: source.replace(embeddedEditsLine(), "").trimEnd() + "\n",
     payload: last.slice(last.indexOf(":") + 1).trim(),
+    line: last.replace(/\n$/, ""),
   };
 }
 
@@ -3653,7 +3735,7 @@ function placeEditsLine() {
 // Text entering the editor with an edits line (an opened file, a paste)
 // lands without it, and its changeset replaces the current hand edits.
 function takeEmbeddedEdits(change) {
-  const { source, payload } = splitEmbeddedEdits(change.text.join("\n"));
+  const { source, payload, line } = splitEmbeddedEdits(change.text.join("\n"));
   if (payload === null) return;
   change.update(undefined, undefined, source.replace(/\n$/, "").split("\n"));
   const generation = documentGeneration;
@@ -3662,13 +3744,17 @@ function takeEmbeddedEdits(change) {
       if (generation === documentGeneration)
         setFreeEdits(edits, { record: false });
     },
-    () => toast("This map's hand edits couldn't be read"),
+    () => {
+      if (generation === documentGeneration) host.unreadableEdits(line);
+      toast("This map's hand edits couldn't be read");
+    },
   );
 }
 
 // Edits target one map; a different document starts with none.
 let documentGeneration = 0;
 function discardFreeEdits() {
+  cancelInteractions();
   documentGeneration += 1;
   freeEdits = [];
   editsAnchor = null;
@@ -3677,12 +3763,51 @@ function discardFreeEdits() {
   editUndo = [];
   editRedo = [];
   freeSelected = [];
+  settledLayout = null;
   lastPlanKey = null;
 }
+
+// Drops what is half done on the document being replaced, so that none of it
+// reaches the next one. It runs while the editor holds the replaced source:
+// typing that commits as it loses focus lands there. A station or section
+// stays selected, for the next document to keep or drop.
+function cancelInteractions() {
+  const field = document.activeElement;
+  const editing = "#prop-panel, #drop-target, .inline-text-edit";
+  if (isTypingTarget(field) && field.closest(editing)) field.blur();
+  cancelDrag();
+  // A picker's `change` need not come, so a write it has waiting is dropped.
+  for (const cancel of waitingThrottles) cancel();
+  closeLinePicker();
+  document
+    .querySelectorAll("dialog.modal-dialog[open]")
+    .forEach((dialog) => dialog.close());
+  inlineTextPending = null;
+  // A line list's rows remember which of them is being dragged.
+  el("line-order-list").replaceChildren();
+  // Text box ids repeat from map to map, and a selected one takes keys.
+  selectedText = null;
+  pendingSource = null;
+}
+
+// A different document, arriving with hand edits of its own.
+function adoptFreeEdits(edits) {
+  discardFreeEdits();
+  freeEdits = edits;
+  editsAnchor = edits;
+}
+
+// The documentGeneration the render in flight was asked for.
+let renderGeneration = 0;
 
 function noteRenderGestures(id) {
   gestureRenderId = id;
   gesturesInFlight = pendingGestures.length;
+  renderGeneration = documentGeneration;
+}
+
+function renderReplaced() {
+  return renderGeneration !== documentGeneration;
 }
 
 function onFreeEditRender(id, res) {
@@ -3692,6 +3817,7 @@ function onFreeEditRender(id, res) {
     if (sent && JSON.stringify(edits) !== JSON.stringify(freeEdits)) {
       pushUndo(editUndo, freeEdits);
       editRedo = [];
+      host.edited();
     }
     freeEdits = edits;
     if (sent) editsAnchor = edits;
@@ -4748,13 +4874,22 @@ function onOverlayPointerMove(e) {
   });
 }
 
+function cancelDrag() {
+  if (!dragState) return;
+  const { pointerId, frame } = dragState;
+  dragState = null;
+  if (frame) cancelAnimationFrame(frame);
+  previewSvg()?.querySelector("#nfm-ghost")?.remove();
+  const preview = el("preview");
+  if (preview.hasPointerCapture(pointerId))
+    preview.releasePointerCapture(pointerId);
+}
+
 function onOverlayPointerUp(e) {
   if (!dragState || e.pointerId !== dragState.pointerId) return;
   const drag = dragState;
-  dragState = null;
-  if (drag.frame) cancelAnimationFrame(drag.frame);
+  cancelDrag();
   const svg = previewSvg();
-  svg?.querySelector("#nfm-ghost")?.remove();
   if (!drag.moved) return;
   suppressNextClick = true;
   drag.free = e.altKey;
@@ -6445,10 +6580,7 @@ function wireFreeEdit() {
   preview.addEventListener("pointerdown", onOverlayPointerDown);
   preview.addEventListener("pointermove", onOverlayPointerMove);
   preview.addEventListener("pointerup", onOverlayPointerUp);
-  preview.addEventListener("pointercancel", () => {
-    previewSvg()?.querySelector("#nfm-ghost")?.remove();
-    dragState = null;
-  });
+  preview.addEventListener("pointercancel", cancelDrag);
   el("btn-free-undo").addEventListener("click", undoFreeEdit);
   el("btn-free-redo").addEventListener("click", redoFreeEdit);
   el("btn-free-reset").addEventListener("click", resetFreeEdits);
@@ -6584,14 +6716,16 @@ function writeTextLine(id, text, origin) {
   const n = textLineNo(id, lines);
   if (n >= 0 && text === null) removeLines([n], origin);
   else if (n >= 0) replaceLine(n, text, origin);
-  else if (text !== null) {
-    const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
-    const head = graph < 0 ? lines.length : graph;
-    let at = 0;
-    for (let i = 0; i < head; i++)
-      if (/^\s*%%metro\b/.test(lines[i])) at = i + 1;
-    insertLineAt(at, text, origin);
-  }
+  else if (text !== null) insertDirective(text, origin);
+}
+
+// A new directive goes after those at the top of the map, before the graph.
+function insertDirective(text, origin) {
+  const lines = docLines();
+  const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
+  const header = lines.slice(0, graph < 0 ? lines.length : graph);
+  const last = header.findLastIndex((l) => /^\s*%%metro\b/.test(l));
+  insertLineAt(last + 1, text, origin);
 }
 
 // One undoable change to a text box, however many writes it takes (a typing
@@ -7474,6 +7608,7 @@ async function submitConvert() {
   el("convert-submit").disabled = true;
   el("convert-submit").textContent = "Converting…";
   let res;
+  const asked = documentGeneration;
   try {
     res = await workerCall("convert", { source: dag });
   } catch (err) {
@@ -7482,6 +7617,7 @@ async function submitConvert() {
     el("convert-submit").disabled = false;
     el("convert-submit").textContent = "Convert";
   }
+  if (asked !== documentGeneration) return;
   if (!res.ok) {
     const box = el("convert-error");
     box.textContent = "Conversion failed: " + res.error;
@@ -7490,7 +7626,6 @@ async function submitConvert() {
   }
   discardFreeEdits();
   editor.setValue(res.mmd);
-  closeConvert();
 }
 
 /* ----------------------------- logo upload ------------------------------ */
@@ -7635,12 +7770,19 @@ function friendlyRenderError(msg) {
 
 /* -------------------------------- utils -------------------------------- */
 
+// Cancels each throttled call waiting its turn.
+const waitingThrottles = new Set();
+
 function throttle(fn, ms) {
   let last = 0;
   let timer = null;
-  const run = () => {
+  const cancel = () => {
     clearTimeout(timer);
     timer = null;
+    waitingThrottles.delete(cancel);
+  };
+  const run = () => {
+    cancel();
     last = Date.now();
     fn();
   };
@@ -7648,7 +7790,10 @@ function throttle(fn, ms) {
     if (timer) return;
     const wait = last + ms - Date.now();
     if (wait <= 0) run();
-    else timer = setTimeout(run, wait);
+    else {
+      timer = setTimeout(run, wait);
+      waitingThrottles.add(cancel);
+    }
   };
   throttled.flush = () => {
     if (timer) run();
@@ -7779,15 +7924,15 @@ function closeWelcome() {
 
 function markWelcomeSeen() {
   try {
-    localStorage.setItem(WELCOME_KEY, "seen");
+    storage.setItem(WELCOME_KEY, "seen");
   } catch (_) {}
 }
 
 function showWelcomeIfNeeded() {
-  if (new URLSearchParams(location.search).has("skip-welcome")) return;
+  if (EMBED || new URLSearchParams(location.search).has("skip-welcome")) return;
   let seen = false;
   try {
-    seen = localStorage.getItem(WELCOME_KEY) === "seen";
+    seen = storage.getItem(WELCOME_KEY) === "seen";
   } catch (_) {}
   if (!seen && !location.hash) {
     const draft = storedJson(DRAFT_KEY, null);
@@ -7807,7 +7952,7 @@ let mapSettingsOpen = storedJson(MAP_SETTINGS_KEY, false) === true;
 function setMapSettingsOpen(open, { layout = false } = {}) {
   mapSettingsOpen = open;
   try {
-    localStorage.setItem(MAP_SETTINGS_KEY, JSON.stringify(open));
+    storage.setItem(MAP_SETTINGS_KEY, JSON.stringify(open));
   } catch (_) {
     // Per-viewer convenience only.
   }
@@ -7821,6 +7966,7 @@ function setMapSettingsOpen(open, { layout = false } = {}) {
 }
 
 function showMobileView(view) {
+  if (EMBED) view = "preview";
   document.querySelectorAll(".mobile-view").forEach((button) => {
     const active = button.dataset.view === view;
     button.classList.toggle("active", active);
@@ -8147,12 +8293,13 @@ function wireControls() {
         editEscape();
       return;
     }
-    if (e.key === "?" && !isTypingTarget(e.target)) {
+    if (e.key === "?" && !EMBED && !isTypingTarget(e.target)) {
       e.preventDefault();
       openHelp();
       return;
     }
     if (!(e.metaKey || e.ctrlKey)) return;
+    if (EMBED && ["k", "s", "o"].includes(e.key.toLowerCase())) return;
     if (e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommands();
@@ -8187,7 +8334,7 @@ function wireTheme() {
   const KEY = "starlight-theme";
   let stored = null;
   try {
-    stored = localStorage.getItem(KEY);
+    stored = storage.getItem(KEY);
   } catch {}
   const btn = el("btn-theme");
   const apply = (theme) => {
@@ -8206,7 +8353,7 @@ function wireTheme() {
       const next =
         document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       try {
-        localStorage.setItem(KEY, next);
+        storage.setItem(KEY, next);
       } catch {}
       apply(next);
     });
@@ -8222,12 +8369,14 @@ function wireTheme() {
 wireTheme();
 initEditor();
 wireControls();
-loadExamples();
-loadBuildInfo();
+if (!EMBED) {
+  loadExamples();
+  loadBuildInfo();
+}
 window.addEventListener("pagehide", () => {
   if (editor) saveDraft();
 });
 boot();
-if ("serviceWorker" in navigator) {
+if (!EMBED && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }

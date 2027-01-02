@@ -873,6 +873,9 @@ class MetroGraph:
     # station represents. Pure metadata: never read by layout or render, used
     # only by the live-progress server and the check-mapping linter.
     process_mapping: dict[str, list[str]] = field(default_factory=dict)
+    # Regexes for processes deliberately left off the map (%%metro
+    # process_ignore:), read only by the check-mapping linter.
+    process_ignore: list[str] = field(default_factory=list)
     # Lazy caches keyed off the edge list; invalidated on edge mutation.
     _station_lines_cache: dict[str, list[str]] | None = field(default=None, repr=False)
     _edges_from_cache: dict[str, list[Edge]] | None = field(default=None, repr=False)
