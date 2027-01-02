@@ -61,7 +61,6 @@ from nf_metro.layout.routing import grid_order
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.context import build_active_routing_context
-from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.model import MetroGraph
@@ -479,6 +478,26 @@ def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
     assert recorded == straight
 
 
+@corpus_check(SOURCES, path_of=lambda source: source.path)
+def test_a_levelled_pair_stays_level_in_the_finished_layout(source: Source) -> None:
+    """The choice reads a pair placement levelled as one straight run, so
+    the finished layout keeps it level.  A levelled pair whose run meets a
+    box takes a bypass, and the widening that bypass asks for parts it; no
+    committed map holds one.  Owner: #2094 7rp-8."""
+    stage = corridor_stage(source)
+    if stage.final is None:
+        pytest.skip("the layout does not finish")
+    graph = stage.final
+    parted = {
+        port_id: graph.stations[port.levelled_with].y - graph.stations[port_id].y
+        for port_id, port in graph.ports.items()
+        if port.levelled_with is not None
+        and abs(graph.stations[port.levelled_with].y - graph.stations[port_id].y)
+        > SAME_COORD_TOLERANCE
+    }
+    assert parted == {}
+
+
 def test_only_stage_6_15a_writes_a_levelled_record() -> None:
     writes = set()
     for path in sorted((ROOT / "src" / "nf_metro").rglob("*.py")):
@@ -493,28 +512,3 @@ def test_only_stage_6_15a_writes_a_levelled_record() -> None:
                 ):
                     writes.add((path.name, fn.name))
     assert writes == {("ports.py", "_realign_fold_lr_exit_ports")}
-
-
-def test_a_widening_that_parts_a_levelled_pair_leaves_a_family_reading_no_level() -> (
-    None
-):
-    """The one committed map whose levelled pair a later widening parts keeps
-    the record, and its connection's family does not read the level."""
-    source = Source(
-        FIXTURES / "run_patterns" / "left_exit_to_right_entry_below_left.mmd"
-    )
-    stage = corridor_stage.__wrapped__(source)  # type: ignore[attr-defined]
-    assert stage.final is not None
-    graph = stage.final
-    pairs = [
-        (port_id, port.levelled_with)
-        for port_id, port in graph.ports.items()
-        if port.levelled_with is not None
-    ]
-    assert len(pairs) == 1
-    exit_id, entry_id = pairs[0]
-    assert abs(graph.stations[exit_id].y - graph.stations[entry_id].y) > 1.0
-    plan = graph._corridor_plan
-    assert plan is not None
-    families = {path.family for key, path in plan.paths.items() if key[0] == exit_id}
-    assert families == {RouteFamilyId.BYPASS_FAMILY}

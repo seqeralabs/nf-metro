@@ -43,6 +43,7 @@ from nf_metro.layout.routing.common import (
     section_header_top,
 )
 from nf_metro.layout.routing.families import RouteFamilyId
+from nf_metro.layout.routing.grid_order import levelled
 from nf_metro.layout.routing.inter_section_handlers import _build_inter_facts
 from nf_metro.layout.routing.offsets import _recorded_approach
 from nf_metro.parser.model import (
@@ -450,6 +451,10 @@ class EdgeInput:
     turn: int | None = None
     """For an arm of a fork that turns off the fork's lead beside its source,
     the gap its fan turns in (:func:`fan_turns`)."""
+    levelled: bool = False
+    """Placement levelled the source port with the target's
+    (:attr:`~nf_metro.parser.model.Port.levelled_with`): the source follows
+    the target, so a straight run between them lies in the target's band."""
 
 
 class _Runs:
@@ -1122,7 +1127,7 @@ def _perp_entry(r: _Runs) -> str:
 
 
 def _straight(r: _Runs) -> str:
-    return f"{_NORMAL_AXIS[r.e.src.side]}#S"
+    return f"{_NORMAL_AXIS[r.e.src.side]}#{'T' if r.e.levelled else 'S'}"
 
 
 def _top_exit_to_left_entry(r: _Runs) -> str:
@@ -1864,6 +1869,7 @@ def _port_inputs(
             _trunk_section(graph, trunks.get(edge.target)),
             landing=facts.stacked or _landing(graph, a, b),
             entered=entered,
+            levelled=levelled(graph, "y", src, tgt),
         )
 
 

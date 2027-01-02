@@ -51,9 +51,10 @@ from nf_metro.layout.routing.common import (
     right_normal_axis_sign,
     row_bottom_edge,
     row_top_edge,
+    section_ids_of_stations,
     vertical_flow_sections,
 )
-from nf_metro.layout.routing.grid_order import Order, Placed, order
+from nf_metro.layout.routing.grid_order import At, Order, Placed, Run, levelled, order
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
@@ -1029,16 +1030,41 @@ class BypassNeed(NamedTuple):
     cellmate_blocks_target_row: bool
 
 
+def _levelled_run_meets_a_box(graph: MetroGraph, src: Station, tgt: Station) -> bool:
+    """Whether the straight run between a pair placement levelled meets a box.
+
+    The pair shares one y (:func:`~nf_metro.layout.routing.grid_order.levelled`),
+    so the connection is that one run, with no leg at either end's grid row.
+    The y is carried by both ends' bands, so the run is read once from each
+    end: a box of that end's band in pixels, any other box by grid order.
+    """
+    from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
+
+    exclude = frozenset(section_ids_of_stations(graph, src, tgt))
+    return any(
+        _h_segment_crosses_other_section(
+            graph, src.x, tgt.x, end.y, exclude, run=Run(At(end), At(src), At(tgt))
+        )
+        for end in (src, tgt)
+    )
+
+
 def _hop_needs_bypass(graph: MetroGraph, src: HopEnd, tgt: HopEnd) -> BypassNeed:
     """Whether a straight run from *src* to *tgt* would plough through a box.
 
-    Two independent triggers force a bypass: a multi-column hop blocked by an
-    intervening section, or a packed cell-mate of either endpoint standing on
-    either endpoint's own Y, where the L-shape lays its horizontal legs.  The
-    latter is independent of the column gap - a cell-mate can obstruct even an
-    adjacent-column hop where it never registers as an intervening column, and
-    the two endpoints of a hop need not share a Y, so a mate standing across
-    the target's entry Y blocks a hop whose source Y runs below its box (see
+    Two independent triggers force a bypass: a box in the way of the run, or
+    a packed cell-mate of either endpoint standing on either endpoint's own Y,
+    where the L-shape lays its horizontal legs.
+
+    A multi-column hop is blocked by a section standing in a column between
+    the ends on either end's row (:func:`_intervening_section_obstructs`).  A
+    pair placement levelled has no L-shape: it joins by one run at its shared
+    y, so only a box that run meets is in its way
+    (:func:`_levelled_run_meets_a_box`).  The cell-mate trigger is independent
+    of the column gap - a cell-mate can obstruct even an adjacent-column hop
+    where it never registers as an intervening column, and the two endpoints
+    of a hop need not share a Y, so a mate standing across the target's entry
+    Y blocks a hop whose source Y runs below its box (see
     :func:`_packed_cell_mate_obstructs`).
 
     The merge classifier and the inter-section dispatch both decide whether a
@@ -1053,11 +1079,13 @@ def _hop_needs_bypass(graph: MetroGraph, src: HopEnd, tgt: HopEnd) -> BypassNeed
     blocks_source_row, blocks_target_row = _packed_cell_mate_obstructs(
         graph, src.station, tgt.station, src.row, tgt.row
     )
-    intervening = _intervening_section_obstructs(
-        graph, src.col, src.row, tgt.col, tgt.row
+    in_the_way = (
+        _levelled_run_meets_a_box(graph, src.station, tgt.station)
+        if levelled(graph, "y", src.station, tgt.station)
+        else _intervening_section_obstructs(graph, src.col, src.row, tgt.col, tgt.row)
     )
     return BypassNeed(
-        intervening or blocks_source_row or blocks_target_row,
+        in_the_way or blocks_source_row or blocks_target_row,
         blocks_source_row,
         blocks_target_row,
     )
