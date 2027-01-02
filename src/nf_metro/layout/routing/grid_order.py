@@ -290,18 +290,18 @@ def _meets_axis(
 ) -> bool | None:
     """Whether coordinate *v* (placed as *placed* states) lies in *section*'s
     span along *axis*: ``False`` outside it, ``True`` in a gap or band the
-    section spans, ``None`` inside the section's first or last band when a
-    station of that band carries *v* (pixels inside that band decide, since a
-    spanning box need not reach that band's far edge).  A channel placed in a
-    gap or band (:class:`InGap`, :class:`InBand`) is carried by no band's
-    boxes, so it meets every box of the band it lies in."""
+    section spans, ``None`` inside the section's first band when a station of
+    that band carries *v* (pixels inside that band decide; the box's near edge
+    stands at that band whatever the gaps it spans widen to).  A channel
+    placed in a gap or band (:class:`InGap`, :class:`InBand`) is carried by no
+    band's boxes, so it meets every box of the band it lies in."""
     k = placed_key(graph, axis, placed, v)
     if k is None:
         return None
     c0, c1 = span(section, axis)
     if k[0] < 2 * c0 or k[0] > 2 * c1:
         return False
-    if k[0] in (2 * c0, 2 * c1) and isinstance(placed, (At, Off)):
+    if k[0] == 2 * c0 and isinstance(placed, (At, Off)):
         return None
     return True
 
