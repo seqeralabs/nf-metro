@@ -578,7 +578,10 @@ function newDocument() {
 
 async function openSourceFile(file) {
   if (!file) return;
+  // A document opened while this one is being read takes its place.
+  const asked = documentGeneration;
   const source = await file.text();
+  if (asked !== documentGeneration) return;
   const edits = parseEditsFile(source);
   if (edits) {
     openEditsDocument(edits, file.name);
@@ -599,6 +602,7 @@ async function openSourceFile(file) {
     } catch (err) {
       result = { ok: false, error: err.message };
     }
+    if (asked !== documentGeneration) return;
     if (!result.ok) {
       setRenderStatus("Conversion failed", "error");
       showError(`Conversion failed: ${result.error}`);
@@ -3743,6 +3747,7 @@ function takeEmbeddedEdits(change) {
 // Edits target one map; a different document starts with none.
 let documentGeneration = 0;
 function discardFreeEdits() {
+  cancelInteractions();
   documentGeneration += 1;
   freeEdits = [];
   editsAnchor = null;
@@ -3750,8 +3755,26 @@ function discardFreeEdits() {
   releaseGestureWaiters();
   editUndo = [];
   editRedo = [];
-  freeSelected = [];
+  settledLayout = null;
   lastPlanKey = null;
+}
+
+// Drops what is half done on the document being replaced, so that none of it
+// reaches the next one. It runs while the editor holds the replaced source:
+// typing that commits as it loses focus lands there.
+function cancelInteractions() {
+  const field = document.activeElement;
+  if (isTypingTarget(field) && !field.closest(".CodeMirror")) field.blur();
+  cancelDrag();
+  closeLinePicker();
+  document
+    .querySelectorAll("dialog.modal-dialog[open]")
+    .forEach((dialog) => dialog.close());
+  inlineTextPending = null;
+  // A line list's rows remember which of them is being dragged.
+  el("line-order-list").replaceChildren();
+  freeSelected = [];
+  clearSelection();
 }
 
 // A different document, arriving with hand edits of its own.
@@ -4836,6 +4859,17 @@ function onOverlayPointerMove(e) {
     const live = previewSvg();
     if (live) drawGhost(live, dragState.pointer);
   });
+}
+
+function cancelDrag() {
+  if (!dragState) return;
+  const { pointerId, frame } = dragState;
+  dragState = null;
+  if (frame) cancelAnimationFrame(frame);
+  previewSvg()?.querySelector("#nfm-ghost")?.remove();
+  const preview = el("preview");
+  if (preview.hasPointerCapture(pointerId))
+    preview.releasePointerCapture(pointerId);
 }
 
 function onOverlayPointerUp(e) {
@@ -6535,10 +6569,7 @@ function wireFreeEdit() {
   preview.addEventListener("pointerdown", onOverlayPointerDown);
   preview.addEventListener("pointermove", onOverlayPointerMove);
   preview.addEventListener("pointerup", onOverlayPointerUp);
-  preview.addEventListener("pointercancel", () => {
-    previewSvg()?.querySelector("#nfm-ghost")?.remove();
-    dragState = null;
-  });
+  preview.addEventListener("pointercancel", cancelDrag);
   el("btn-free-undo").addEventListener("click", undoFreeEdit);
   el("btn-free-redo").addEventListener("click", redoFreeEdit);
   el("btn-free-reset").addEventListener("click", resetFreeEdits);
@@ -7566,6 +7597,7 @@ async function submitConvert() {
   el("convert-submit").disabled = true;
   el("convert-submit").textContent = "Converting…";
   let res;
+  const asked = documentGeneration;
   try {
     res = await workerCall("convert", { source: dag });
   } catch (err) {
@@ -7574,6 +7606,7 @@ async function submitConvert() {
     el("convert-submit").disabled = false;
     el("convert-submit").textContent = "Convert";
   }
+  if (asked !== documentGeneration) return;
   if (!res.ok) {
     const box = el("convert-error");
     box.textContent = "Conversion failed: " + res.error;

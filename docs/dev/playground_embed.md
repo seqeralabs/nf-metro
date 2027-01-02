@@ -47,17 +47,18 @@ The header of `website/public/playground/embed.js` lists every field.
 | `ready`        | The editor can take messages                                                            |
 | `busy`         | `true` while a change is being made, `false` once its `change` is sent or there is none |
 | `change`       | The user or an `edit` changed the map. `source` is the whole file, hand edits included  |
-| `drawing`      | What a source draws as SVG, or the error. It follows each `load` and each `change`      |
+| `drawing`      | What a source draws as SVG, or the error                                                |
 | `undo`, `redo` | The user pressed the keys in the editor. Any change made before comes first             |
 | `failed`       | The renderer could not start, and why                                                   |
 
-Messages take effect in the order they are sent.
-One sent after a `load` waits for that map to load, so an `edit` applies to it, and `busy` is `true` while the `edit` waits.
-A `load` sent after an `edit` waits for the edit's `change`, unless a move made by hand is being drawn, which the `load` discards along with the change.
+Messages take effect in the order they are sent: one sent after a `load` waits for that map, so an `edit` applies to it.
+A `load` drops whatever is unfinished on the map it replaces: a drag, typing, an open panel, and any change not yet sent, an `edit`'s included.
+`change`, `drawing` and `busy` carry `load`, the number of the `load` they belong to, counting from 1.
+A message numbered lower than the latest `load` sent crossed it on the way: ignore it, or file it under the earlier map.
 
+A `drawing` follows a `load`, a `change`, and an `edit` that changes nothing; messages in quick succession can share one.
 Opening a map never sends a `change`.
 Removing the iframe while it is busy loses the change being made, so wait for `busy` to be `false` first.
-`busy` can end with no `change`, for example when a `load` discards the change being made.
 When the host undoes a change, it sends the earlier file with `load`, along with the `files` it needs.
 
 ## What changes a map

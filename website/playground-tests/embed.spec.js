@@ -156,6 +156,7 @@ async function edit(...edits) {
 test("it waits for a map, draws it, and changes nothing by opening it", async () => {
   await sent("ready");
   const drawing = await open(MAP);
+  expect(drawing.load).toBe(1);
   expect(drawing.error).toBeNull();
   expect(drawing.source).toBe(MAP);
   expect(drawing.svg).toContain('data-station-id="align"');
@@ -569,11 +570,25 @@ test("an edit sent with a load applies to that load's map", async () => {
 test("an edit waits for every load ahead of it", async () => {
   const edited = await handEdited();
   const second = edited.replace("title: Small", "title: Second");
-  await open(MAP.replace("title: Small", "title: Old"));
+  const old = await open(MAP.replace("title: Small", "title: Old"));
   await readSlowly();
   await sendAtOnce(load(edited), load(second), ignoreLate);
   expect(await onlyChange()).toContain("title: Second");
   expect(await busyStates()).toEqual([true, false]);
+  const numbers = (await page.evaluate(() => window.messages)).map(
+    (m) => m.load,
+  );
+  expect(new Set(numbers)).toEqual(new Set([old.load + 2]));
+
+  // A change already being made when a later load arrives is numbered again
+  // for an edit waiting on that load.
+  await sendAtOnce(load(edited), ignoreLate, load(second), ignoreLate);
+  const busy = await messages("busy");
+  expect(busy.map((m) => [m.busy, m.load - old.load])).toEqual([
+    [true, 3],
+    [true, 4],
+    [false, 4],
+  ]);
   await readNormally();
 });
 
@@ -592,9 +607,13 @@ test("a load that fails holds nothing up", async () => {
       throw new Error("injected");
     };
   });
-  const next = MAP.replace("title: Small", "title: Next");
-  await sendAtOnce(load(MAP), load(next), ignoreLate);
+  await sendAtOnce(load(MAP), load(NEXT), ignoreLate);
   expect(await onlyChange()).toContain("title: Next");
+
+  // A load that is no map at all is counted like any other.
+  const before = await open(MAP);
+  await say({ type: "load" });
+  expect((await open(NEXT)).load).toBe(before.load + 2);
 });
 
 test("whether a map is read-only is settled before the edit behind it", async () => {
@@ -614,25 +633,18 @@ test("whether a map is read-only is settled before the edit behind it", async ()
   await readNormally();
 });
 
-test("an edit's change is sent before a load behind it", async () => {
+test("a load discards an edit's change that has not been sent", async () => {
+  // With hand edits, writing the change takes a round trip to the renderer.
   const edited = await handEdited();
   await open(edited);
-  const next = MAP.replace("title: Small", "title: Next");
   await clear();
   await page.evaluate(
     (queued) => queued.forEach((m) => window.say(m)),
-    [ignoreLate, load(next)],
+    [ignoreLate, load(NEXT)],
   );
-  await expect
-    .poll(async () => (await messages("drawing")).at(-1)?.source)
-    .toBe(next);
-  await page.waitForTimeout(1000);
-  const types = await page.evaluate(() => messages.map((m) => m.type));
-  expect(types.indexOf("change")).toBeLessThan(types.indexOf("drawing"));
-  const changes = await messages("change");
-  expect(changes).toHaveLength(1);
-  expect(changes[0].source).toContain("title: Small");
-  expect(changes[0].source).toContain("%%metro process_ignore: ^LATE$");
+  await expect.poll(drawnSource).toBe(NEXT);
+  await page.waitForTimeout(1500);
+  expect(await messages("change")).toEqual([]);
   expect((await busyStates()).at(-1)).toBe(false);
 });
 
@@ -661,6 +673,323 @@ test("a selection sent with a load is of that load's map", async () => {
     id: "sort",
   });
   await expect(embed().locator("#prop-panel")).toBeVisible();
+});
+
+const NEXT = MAP.replace("title: Small", "title: Next");
+const drawnSource = async () => (await messages("drawing")).at(-1)?.source;
+
+// Loads another map over something half done on the one shown.
+async function loadOver(next = NEXT) {
+  await clear();
+  await say(load(next));
+  await expect.poll(drawnSource).toBe(next);
+}
+
+// Nothing reached the map loaded over it.
+async function expectUntouched(next = NEXT) {
+  await page.waitForTimeout(1500);
+  expect(await inEditor(() => [editor.getValue(), freeEdits])).toEqual([
+    next,
+    [],
+  ]);
+  expect(await messages("change")).toEqual([]);
+}
+
+const node = (id) => embed().locator(`#preview [data-station-id="${id}"]`);
+
+// Presses on an element and drags down from it, without letting go.
+async function startDragging(locator, position) {
+  const box = await locator.first().boundingBox();
+  const x = box.x + (position?.x ?? box.width / 2);
+  const y = box.y + (position?.y ?? box.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 4 });
+  await page.mouse.move(x, y + 160, { steps: 4 });
+}
+
+for (const [what, mode, grab] of [
+  ["station", "free-edit", () => [node("align")]],
+  [
+    "section",
+    "select",
+    () => [
+      embed().locator('#preview rect[data-section-id="map"]'),
+      { x: 8, y: 8 },
+    ],
+  ],
+]) {
+  test(`a ${what} being dragged when another map loads is let go`, async () => {
+    await open(MAP);
+    await inEditor((next) => setMode(next), mode);
+    await startDragging(...grab());
+    expect(await inEditor(() => dragState?.moved)).toBe(true);
+    await loadOver();
+    expect(
+      await inEditor(() => [
+        dragState,
+        document.querySelector("#nfm-ghost"),
+        document.getElementById("preview").hasPointerCapture(1),
+      ]),
+    ).toEqual([null, null, false]);
+    await page.mouse.up();
+    await expectUntouched();
+    await inEditor(() => setMode("select"));
+  });
+}
+
+test("the old picture takes no edits while the next map is drawn", async () => {
+  await open(MAP);
+  await inEditor(() => setMode("free-edit"));
+  await inEditor(() => {
+    const worker = renderWorker;
+    const post = worker.postMessage.bind(worker);
+    worker.postMessage = (message) => {
+      if (message.type !== "render") return post(message);
+      worker.postMessage = post;
+      setTimeout(() => post(message), 2000);
+    };
+  });
+  await clear();
+  await say(load(NEXT));
+  await page.waitForTimeout(200);
+  await startDragging(node("align"));
+  await page.mouse.up();
+  await expect.poll(drawnSource).toBe(NEXT);
+  await expectUntouched();
+  await inEditor(() => setMode("select"));
+});
+
+test("a rename under way when another map loads is dropped", async () => {
+  await open(MAP);
+  await embed().locator('#preview text[data-station-id="align"]').dblclick();
+  await embed().locator(".inline-text-edit").fill("RENAMED");
+  await loadOver();
+  await expect(embed().locator(".inline-text-edit")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expectUntouched();
+});
+
+test("text being typed on the map when another loads stays off it", async () => {
+  const noted = (id, map) =>
+    map.replace("\n%%metro line", `\n%%metro text: ${id} | 20,20 | hello$&`);
+  await open(noted("note", MAP));
+  await embed().locator('#preview [data-text-id="note"]').first().dblclick();
+  await embed().locator("textarea.nfm-inline-text").pressSequentially("typed");
+  await loadOver(noted("note", NEXT));
+  await expectUntouched(noted("note", NEXT));
+
+  // A box just placed opens its editor once it is drawn.
+  await open(MAP);
+  await clear();
+  const next = noted("text1", NEXT);
+  await page.evaluate((source) => {
+    document.querySelector("iframe").contentWindow.addText(20, 20, 100);
+    window.say({ type: "load", source });
+  }, next);
+  await expect.poll(drawnSource).toBe(next);
+  await expect(embed().locator("textarea.nfm-inline-text")).toHaveCount(0);
+});
+
+test("a connection half made when another map loads is dropped", async () => {
+  for (const picked of [false, true]) {
+    await open(MAP);
+    await inEditor(() => setMode("add-edge"));
+    await node("fastqc").first().click();
+    if (picked) await node("align").first().click();
+    await loadOver();
+    await expect(embed().locator("#line-picker")).toBeHidden();
+    expect(await inEditor(() => pendingSource)).toBeNull();
+    await node("align").first().click();
+    await expect(embed().locator("#line-picker")).toBeHidden();
+    await expectUntouched();
+    await inEditor(() => setMode("select"));
+  }
+});
+
+test("a text box selected when another map loads is not acted on", async () => {
+  const noted = (map) =>
+    map.replace("\n%%metro line", "\n%%metro text: note | 20,20 | hello$&");
+  await open(noted(MAP));
+  // A press on a text box alone leaves the keyboard with the page around.
+  await embed()
+    .locator("#preview")
+    .click({ position: { x: 5, y: 5 } });
+  await embed().locator('#preview [data-text-id="note"]').first().click();
+  expect(await inEditor(() => [document.hasFocus(), selectedText])).toEqual([
+    true,
+    "note",
+  ]);
+  await loadOver(noted(NEXT));
+  await page.keyboard.press("Delete");
+  await expectUntouched(noted(NEXT));
+});
+
+test("a half-typed property when another map loads is dropped", async () => {
+  await open(MAP);
+  await node("align").first().click();
+  const label = embed().locator("#prop-body input[type=text]").first();
+  await label.focus();
+  await page.keyboard.type("XYZ");
+  await loadOver();
+  await page.keyboard.press("Enter");
+  await expectUntouched();
+  await expect(embed().locator("#prop-panel")).toBeHidden();
+});
+
+test("a colour being picked when another map loads stays off it", async () => {
+  await open(MAP);
+  await embed().locator("#btn-map-settings").click();
+  await clear();
+  await page.evaluate((source) => {
+    const frame = document.querySelector("iframe").contentWindow;
+    const input = frame.document.querySelector("#line-colors input");
+    input.focus();
+    // The second move of the picker is written a moment after the first.
+    for (const colour of ["#ff0000", "#00ff00"]) {
+      input.value = colour;
+      input.dispatchEvent(new frame.Event("input"));
+    }
+    window.say({ type: "load", source });
+  }, NEXT);
+  await expect.poll(drawnSource).toBe(NEXT);
+  await expectUntouched();
+  await embed().locator("#btn-map-settings").click();
+});
+
+test("a logo dialog open when another map loads is closed", async () => {
+  await open(MAP);
+  await inEditor(() => openLogo());
+  await embed().locator("#logo-path").fill("logo.png");
+  await loadOver();
+  await expect(embed().locator("#logo-modal")).toBeHidden();
+  await expectUntouched();
+});
+
+test("a line being reordered when another map loads stays put", async () => {
+  const two = (map) =>
+    map
+      .replace("%%metro process", "%%metro line: alt | Alt | #ff7c4f\n$&")
+      .replace("fastqc -->|main| trim", "fastqc -->|main,alt| trim");
+  await open(two(MAP));
+  await embed().locator("#btn-map-settings").click();
+  const drag = (row, ...types) =>
+    inEditor(
+      ([index, events]) => {
+        const target = document.querySelectorAll("#line-order-list .lane-row")[
+          index
+        ];
+        for (const type of events)
+          target.dispatchEvent(
+            new DragEvent(type, {
+              dataTransfer: new DataTransfer(),
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+      },
+      [row, types],
+    );
+  await drag(0, "dragstart");
+  await loadOver(two(NEXT));
+  await drag(1, "dragover", "drop");
+  await expectUntouched(two(NEXT));
+  await embed().locator("#btn-map-settings").click();
+});
+
+test("a file still being read when another map loads is not opened over it", async () => {
+  await open(MAP);
+  await inEditor(() => {
+    const call = window.workerCall;
+    window.workerCall = async (...args) => {
+      window.workerCall = call;
+      await new Promise((done) => setTimeout(done, 1500));
+      return call(...args);
+    };
+  });
+  await dropFile("flowchart TD\n    A[FASTQC] --> B[TRIM]\n");
+  await loadOver();
+  await page.waitForTimeout(1500);
+  await expectUntouched();
+
+  // A map file goes to no renderer, so only reading it takes time.
+  await open(MAP);
+  await inEditor(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      File.prototype.text = read;
+      await new Promise((done) => setTimeout(done, 1500));
+      return read.call(this);
+    };
+  });
+  await dropFile(MAP.replace("title: Small", "title: Dropped"));
+  await loadOver();
+  await page.waitForTimeout(1500);
+  await expectUntouched();
+});
+
+test("a conversion still running when another map loads is not opened over it", async () => {
+  await open(MAP);
+  await inEditor(() => {
+    const call = window.workerCall;
+    window.workerCall = async (...args) => {
+      window.workerCall = call;
+      await new Promise((done) => setTimeout(done, 1500));
+      return call(...args);
+    };
+    openConvert();
+  });
+  await embed().locator("#convert-submit").click();
+  await loadOver();
+  await page.waitForTimeout(1500);
+  await expect(embed().locator("#convert-modal")).toBeHidden();
+  await expectUntouched();
+});
+
+test("an undo asked for on one map is not sent once another loads", async () => {
+  await open(MAP);
+  await clear();
+  await page.evaluate((next) => {
+    const frame = document.querySelector("iframe").contentWindow;
+    frame.sendGesture(
+      frame.moveGestures([{ kind: "station", id: "align" }], 0, 40).gestures,
+    );
+    frame.undoAny();
+    window.say({ type: "load", source: next });
+  }, NEXT);
+  await expect.poll(drawnSource).toBe(NEXT);
+  await page.waitForTimeout(1000);
+  expect(await messages("undo")).toEqual([]);
+});
+
+test("a change that crosses a load on the way names the map it came from", async () => {
+  // Typed just before leaving the frame for a control that loads another map.
+  const shown = (await open(MAP)).load;
+  await clear();
+  await page.evaluate((next) => {
+    const frame = document.querySelector("iframe").contentWindow;
+    const { CodeMirror } = frame.document.querySelector(".CodeMirror");
+    CodeMirror.replaceRange("%% typed\n", { line: 0, ch: 0 });
+    window.say({ type: "load", source: next });
+    frame.dispatchEvent(new frame.Event("blur"));
+  }, NEXT);
+  await expect.poll(drawnSource).toBe(NEXT);
+  const [change] = await messages("change");
+  expect(change.source).toContain("%% typed");
+  expect(change.load).toBe(shown);
+  expect((await messages("drawing")).at(-1).load).toBe(shown + 1);
+
+  // An edit the host asks for just before loading another map.
+  const again = (await open(MAP)).load;
+  await clear();
+  await page.evaluate(
+    (queued) => queued.forEach((m) => window.say(m)),
+    [ignoreLate, load(NEXT)],
+  );
+  await expect.poll(drawnSource).toBe(NEXT);
+  const sentFirst = await messages("change");
+  expect(sentFirst.map((m) => m.load)).toEqual([again]);
+  expect((await messages("drawing")).at(-1).load).toBe(again + 1);
 });
 
 test("hand edits that can't be read stay in the file until new ones are made", async () => {

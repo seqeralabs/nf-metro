@@ -23,6 +23,8 @@
 //
 // To the host:
 //   ready                               messages can be sent
+// `change`, `drawing` and `busy` carry `load`, the number of the load they
+// belong to, counting from 1.
 //   busy    {busy}                      true from a change being made here until
 //            its `change` is sent, or there turns out to be none; removing the
 //            iframe before then loses it
@@ -40,18 +42,21 @@
   const PUBLISH_DELAY = 3000;
   const send = (message) => parent.postMessage(message, location.origin);
 
-  // The file's text as the host last sent or was sent it.
+  // The file's text as the host last sent or was sent it; null while a map
+  // loads.
   let hostText = null;
   let eol = "\n";
   let readOnly = false;
-  let loading = false;
-  // Which load the state belongs to; async work of an earlier one is dropped.
+  // Loads received, and loads begun: the second is the number of the map
+  // shown, and async work of an earlier one is dropped.
+  let loads = 0;
   let generation = 0;
   // An edits line this renderer can't read, and the documentGeneration of the
   // map it came in.
   let unreadable = null;
   let edited = false;
   let busy = false;
+  let busyLoad = 0;
   let timer = null;
   let publishing = Promise.resolve();
   // Edits waiting their turn, which are changes being made.
@@ -59,9 +64,11 @@
 
   function setBusy(next) {
     const state = next || queuedEdits > 0;
-    if (busy === state) return;
+    // A busy editor says so again when a later load arrives.
+    if (busy === state && (!state || busyLoad === loads)) return;
     busy = state;
-    send({ type: "busy", busy });
+    busyLoad = loads;
+    send({ type: "busy", busy, load: loads });
   }
 
   function settleBusy() {
@@ -89,7 +96,7 @@
     const source = eol === "\n" ? text : text.replace(/\n/g, eol);
     if (source === hostText) return;
     hostText = source;
-    send({ type: "change", source });
+    send({ type: "change", source, load: generation });
   }
 
   // One at a time, so changes and drawings reach the host in order.
@@ -101,7 +108,7 @@
   };
 
   host.edited = () => {
-    if (loading || readOnly || hostText === null) return;
+    if (readOnly || hostText === null) return;
     edited = true;
     setBusy(true);
     clearTimeout(timer);
@@ -109,6 +116,7 @@
   };
 
   host.drawn = (result) => {
+    if (result.svg && !renderReplaced()) el("preview").inert = false;
     // A newer render is on its way, and it reports instead.
     if (renderInFlight || hostText === null) return;
     const drawn = inFlightSource;
@@ -124,6 +132,7 @@
       if (mine !== generation || edited || editor.getValue() !== drawn) return;
       send({
         type: "drawing",
+        load: mine,
         source: hostText,
         svg,
         error: result.ok ? null : result.error,
@@ -142,8 +151,13 @@
     setBusy(true);
     publishNow();
   };
+  // An undo or redo belongs to the map the keys were pressed on.
   const askHost = (type) => () => {
-    if (!readOnly) publishNow().then(() => send({ type }));
+    if (readOnly || hostText === null) return;
+    const mine = generation;
+    publishNow().then(() => {
+      if (mine === generation) send({ type });
+    });
   };
   host.undo = askHost("undo");
   host.redo = askHost("redo");
@@ -156,15 +170,17 @@
   window.addEventListener("blur", publishNow);
 
   async function load({ source, files, readOnly: locked = false }) {
-    if (typeof source !== "string") return;
     generation += 1;
-    edited = false;
-    setBusy(false);
-    clearTimeout(timer);
+    if (typeof source !== "string") return;
     // Nothing of the map shown is a change from here on, including what is
     // drawn while the next one's hand edits are read.
     hostText = null;
+    edited = false;
+    clearTimeout(timer);
     discardFreeEdits();
+    // The picture is of the replaced map until the next one is drawn.
+    el("preview").inert = true;
+    setBusy(false);
     const first = !hasDocument;
     const text = source.replace(/\r\n?/g, "\n");
     const { source: body, payload, line } = splitEmbeddedEdits(text);
@@ -181,21 +197,14 @@
     readOnly = locked;
     document.documentElement.toggleAttribute("data-nfm-readonly", readOnly);
     if (readOnly) setMode("select");
-    hostText = source;
     eol = source.includes("\r\n") ? "\r\n" : "\n";
-    loading = true;
-    try {
-      adoptFreeEdits(edits);
-      if (unread) host.unreadableEdits(unread);
-      // Another file is not a change to the map shown, whatever differs.
-      settledLayout = null;
-      setLogoFiles(acceptedLogoFiles(files));
-      editor.setValue(body);
-      editor.clearHistory();
-      hasDocument = true;
-    } finally {
-      loading = false;
-    }
+    adoptFreeEdits(edits);
+    if (unread) host.unreadableEdits(unread);
+    setLogoFiles(acceptedLogoFiles(files));
+    editor.setValue(body);
+    editor.clearHistory();
+    hasDocument = true;
+    hostText = source;
     if (first) setSourceHidden(true);
     doRender();
   }
@@ -309,12 +318,9 @@
     editor.operation(() => {
       for (const edit of edits) added = OPS[edit.op](edit) ?? added;
     });
-    const published = publishNow();
+    publishNow();
     doRender();
     if (added) setSelection({ kind: "station", id: added });
-    // A load behind this edit waits for its change. It discards a move being
-    // drawn, whose render may never come, so does not wait for one.
-    return pendingGestures.length ? undefined : published;
   }
 
   const HANDLERS = {
@@ -334,13 +340,13 @@
 
   // Each message is handled once those before it are done.
   let handled = Promise.resolve();
-  let unhandled = 0;
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.origin !== location.origin) return;
     const type = event.data?.type;
     if (!Object.hasOwn(HANDLERS, type)) return;
-    const queued = type === "edit" && unhandled > 0;
-    unhandled += 1;
+    if (type === "load") loads += 1;
+    // An edit arriving while a map loads waits for it.
+    const queued = type === "edit" && loads > 0 && hostText === null;
     if (queued) {
       queuedEdits += 1;
       setBusy(true);
@@ -352,7 +358,6 @@
       })
       .catch((error) => console.error(error))
       .finally(() => {
-        unhandled -= 1;
         if (queued) settleBusy();
       });
   });
