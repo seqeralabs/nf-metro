@@ -14,11 +14,15 @@ from pathlib import Path
 
 import pytest
 
-from nf_metro.layout.routing.grid_order import MissingProvenance, deciding
+from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.geometry import section_row_span
+from nf_metro.layout.routing.common import inter_row_channel
+from nf_metro.layout.routing.grid_order import InGap, MissingProvenance, deciding
 from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
-SRC = Path(__file__).resolve().parent.parent / "src" / "nf_metro"
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src" / "nf_metro"
 
 CROSSING_TESTS = frozenset(
     {
@@ -85,3 +89,21 @@ def test_only_the_counter_flow_guard_reads_a_row_gaps_width() -> None:
         if "_inter_row_band_fits" in path.read_text()
     }
     assert readers == {"layout/routing/common.py", "layout/phases/guards.py"}
+
+
+def test_a_channel_beside_a_spanning_box_runs_in_the_gap_after_its_span() -> None:
+    """Rows two apart by first row are adjacent when the upper section spans
+    the row between, so each feed's channel lies in the one gap between its
+    two boxes: after every box ending before that gap and before every box
+    starting after it."""
+    path = ROOT / "examples" / "topologies" / "left_entry_feed_beside_spanning_box.mmd"
+    graph = parse_metro_mermaid(path.read_text())
+    compute_layout(graph)
+    boxes = list(graph.sections.values())
+    for source, target, gap in (("trim", "collect", 2), ("filter", "vep", 5)):
+        src, tgt = graph.stations[source], graph.stations[target]
+        channel = inter_row_channel(graph, src, tgt, src.y, tgt.y, tgt.y - src.y, 10.0)
+        assert channel.placed == InGap(gap)
+        before = max(s.bbox_y + s.bbox_h for s in boxes if section_row_span(s)[1] < gap)
+        after = min(s.bbox_y for s in boxes if s.grid_row >= gap)
+        assert before < channel.value < after

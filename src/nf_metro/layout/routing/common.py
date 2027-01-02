@@ -3332,39 +3332,44 @@ def inter_row_channel(
                 InGap(max(src_row, tgt_row)),
             )
 
-        # Multi-row crossing: an intervening row sits between source and
-        # target.  The run stands in the occupied row between them nearest
-        # their middle, so the around-section-below route still detects the
-        # sections of that row in its path rather than the run being lifted
-        # into a gap it can't reach.
-        lo, hi = sorted((src_row, tgt_row))
+        # Multi-row crossing.  The rows between the two sections are those
+        # after the upper one's span and before the lower one's first row: a
+        # row an endpoint's own box spans is not between them.  The run
+        # stands in the occupied row between them nearest their middle, so the
+        # around-section-below route still detects the sections of that row in
+        # its path rather than the run being lifted into a gap it can't reach;
+        # with no occupied row between, it lies in the gap before the lower
+        # section.  Each bound is every box wholly before or after that slot,
+        # which include the endpoints unless their rows overlap.
+        upper, lower = sorted((src_sec, tgt_sec), key=lambda s: s.grid_row)
+        above, below = section_row_span(upper)[1], lower.grid_row
         boxes = [s for s in graph.sections.values() if s.bbox_w > 0 and s.bbox_h > 0]
         nearest = min(
             (
                 k
                 for section in boxes
                 for k in range(section.grid_row, section_row_span(section)[1] + 1)
-                if lo < k < hi
+                if above < k < below
             ),
-            key=lambda k: (abs(2 * k - lo - hi), k),
+            key=lambda k: (abs(2 * k - above - below), k),
             default=None,
         )
         if nearest is not None:
-            # Between every box wholly before that row and every box wholly
-            # after it: inside the row whatever width the gaps widen to.
             before = max(
                 s.bbox_y + s.bbox_h for s in boxes if section_row_span(s)[1] < nearest
             )
             after = min(s.bbox_y for s in boxes if s.grid_row > nearest)
             return PlacedCoord((before + after) / 2 + offset, InBand(nearest))
-        gap = InGap(hi)
+        before = max(
+            (s.bbox_y + s.bbox_h for s in boxes if section_row_span(s)[1] < below),
+            default=upper.bbox_y + upper.bbox_h,
+        )
+        after = min(s.bbox_y for s in boxes if s.grid_row >= below)
         if dy > 0:
-            bottom = row_bottom_edge(graph, src_row, default=sy)
-            top = row_top_edge(graph, tgt_row, default=ty)
-            return PlacedCoord((bottom + (top - HEADER_CLEARANCE)) / 2 + offset, gap)
-        top = row_top_edge(graph, src_row, default=sy)
-        bottom = row_bottom_edge(graph, tgt_row, default=ty)
-        return PlacedCoord((top + (bottom + HEADER_CLEARANCE)) / 2 + offset, gap)
+            after -= HEADER_CLEARANCE
+        else:
+            before += HEADER_CLEARANCE
+        return PlacedCoord((before + after) / 2 + offset, InGap(below))
 
     # Fallback: place near target, clearing the header zone
     if dy > 0:

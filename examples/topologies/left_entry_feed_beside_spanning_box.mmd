@@ -1,0 +1,38 @@
+%% Two LEFT-entry feeds whose rows lie two apart, where the row between is
+%% spanned only by one endpoint's own box: Reads spans the first two rows and
+%% feeds Report below them, and Variants feeds Annotate, which spans the two
+%% rows above it.  Neither feed passes a row of its own, so each runs in the
+%% one gap between its two boxes.
+%%metro title: Left entry feed beside a spanning box
+%%metro line: reads | Reads | #1f77b4
+%%metro line: calls | Calls | #d62728
+%%metro grid: reads | 1,0,2
+%%metro grid: report | 0,2
+%%metro grid: annotate | 0,3,2
+%%metro grid: variants | 1,5
+
+graph LR
+    subgraph reads [Reads]
+        fastq[FastQ]
+        trim[Trim]
+        fastq -->|reads| trim
+    end
+    subgraph report [Report]
+        %%metro entry: left | reads
+        collect[Collect]
+        summary[Summary]
+        collect -->|reads| summary
+    end
+    subgraph annotate [Annotate]
+        %%metro entry: left | calls
+        vep[VEP]
+        table[Table]
+        vep -->|calls| table
+    end
+    subgraph variants [Variants]
+        call[Call]
+        filter[Filter]
+        call -->|calls| filter
+    end
+    trim -->|reads| collect
+    filter -->|calls| vep

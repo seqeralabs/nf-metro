@@ -207,6 +207,7 @@ examples/topologies/junction_fanout_convergence.mmd 0
 examples/topologies/junction_left_exit_loop_round.mmd 1
 examples/topologies/junction_left_exit_loop_round_below.mmd 1
 examples/topologies/junction_left_exit_loop_round_hop.mmd 1
+examples/topologies/left_entry_feed_beside_spanning_box.mmd 0
 examples/topologies/left_entry_from_above_far.mmd 0
 examples/topologies/left_entry_rising_wrap_past_tall_row.mmd 0
 examples/topologies/left_entry_up_wrap.mmd 0
