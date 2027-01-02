@@ -216,7 +216,7 @@
       },
       {
         "name": "self_crossing_bridge",
-        "mmd": "%%metro title: Self-Crossing Bridge\n%%metro line: bus | Bus\n\n%%metro grid: top | 0,0\n%%metro grid: bus_sink | 0,2\n%%metro grid: mid_src | 0,1\n%%metro grid: mid_sink | 1,1\n\ngraph LR\n    subgraph top [Top]\n        t1[Top In]\n        t2[Top Out]\n        t1 -->|bus| t2\n    end\n\n    subgraph mid_src [Mid Source]\n        m1[Mid In]\n        m2[Mid Out]\n        m1 -->|bus| m2\n    end\n\n    subgraph mid_sink [Mid Sink]\n        ms1[Mid Collect]\n        ms2[Mid Report]\n        ms1 -->|bus| ms2\n    end\n\n    subgraph bus_sink [Bus Sink]\n        b1[Bus Collect]\n        b2[Bus Report]\n        b1 -->|bus| b2\n    end\n\n    t2 -->|bus| b1\n    m2 -->|bus| ms1\n"
+        "mmd": "%%metro title: Same-Line Feeds Kept Apart\n%%metro line: bus | Bus\n\n%%metro grid: top | 0,0\n%%metro grid: bus_sink | 0,2\n%%metro grid: mid_src | 0,1\n%%metro grid: mid_sink | 1,1\n\ngraph LR\n    subgraph top [Top]\n        t1[Top In]\n        t2[Top Out]\n        t1 -->|bus| t2\n    end\n\n    subgraph mid_src [Mid Source]\n        m1[Mid In]\n        m2[Mid Out]\n        m1 -->|bus| m2\n    end\n\n    subgraph mid_sink [Mid Sink]\n        ms1[Mid Collect]\n        ms2[Mid Report]\n        ms1 -->|bus| ms2\n    end\n\n    subgraph bus_sink [Bus Sink]\n        b1[Bus Collect]\n        b2[Bus Report]\n        b1 -->|bus| b2\n    end\n\n    t2 -->|bus| b1\n    m2 -->|bus| ms1\n"
       },
       {
         "name": "out_of_section_retag_fan",
