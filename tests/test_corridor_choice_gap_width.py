@@ -61,7 +61,10 @@ from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import grid_order
 from nf_metro.layout.routing import inter_section_handlers as handlers
 from nf_metro.layout.routing import normalize as routing_normalize
-from nf_metro.layout.routing.context import build_active_routing_context
+from nf_metro.layout.routing.context import (
+    _compute_bypass_gap_indices,
+    build_active_routing_context,
+)
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
@@ -784,6 +787,34 @@ def test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_i
     assert len(families) == 1
     assert RouteFamilyId.SAME_Y_STRAIGHT not in next(iter(families.values()))
     assert _drawn_faults(plan) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "slotted"),
+    [
+        pytest.param(
+            (
+                FIXTURES / "run_patterns" / "left_exit_to_right_entry_below_left.mmd"
+            ).read_text(),
+            False,
+            id="clear-run",
+        ),
+        pytest.param(
+            _fold_facing_away("0,1", "2,2", "left", "LR", bystander=True),
+            True,
+            id="run-through-own-box",
+        ),
+    ],
+)
+def test_a_levelled_pair_takes_bypass_gap_slots_only_when_its_run_meets_a_box(
+    text: str, *, slotted: bool
+) -> None:
+    stage, _ = _laid_out(text)
+    graph = stage.final
+    assert graph is not None
+    pairs = set(_levelled_pairs(graph).items())
+    slots = _compute_bypass_gap_indices(graph, set(graph.junction_ids))
+    assert any(key[:2] in pairs for key in slots) is slotted
 
 
 def test_only_stage_6_15a_writes_a_levelled_record() -> None:

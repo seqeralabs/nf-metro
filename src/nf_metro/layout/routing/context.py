@@ -1218,7 +1218,9 @@ def _compute_bypass_gap_indices(
     assigns per-gap indices so each route gets a unique X offset.
 
     Edges in *skip_edges* are excluded so truncated merge branches
-    don't create gaps in the bundle.
+    don't create gaps in the bundle.  A pair placement levelled is a bypass
+    route only when its one run meets a box, as the dispatch reads it
+    (:func:`_levelled_run_meets_a_box`).
 
     Returns
     -------
@@ -1245,12 +1247,15 @@ def _compute_bypass_gap_indices(
 
         src_col, src_row = _resolve_section_colrow(graph, src)
         tgt_col = _resolve_section_col(graph, tgt)
-        if (
-            src_col is None
-            or tgt_col is None
-            or abs(tgt_col - src_col) <= 1
-            or not _has_intervening_sections(graph, src_col, tgt_col, src_row)
-        ):
+        if src_col is None or tgt_col is None:
+            continue
+        if levelled(graph, "y", src, tgt):
+            blocked = _levelled_run_meets_a_box(graph, src, tgt)
+        else:
+            blocked = abs(tgt_col - src_col) > 1 and _has_intervening_sections(
+                graph, src_col, tgt_col, src_row
+            )
+        if not blocked:
             continue
 
         dx = tgt.x - src.x
