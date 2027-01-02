@@ -38,7 +38,7 @@ from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.convert import convert_dag
-from nf_metro.layout import envelope_settlement
+from nf_metro.layout import engine, envelope_settlement
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     SAME_COORD_TOLERANCE,
@@ -68,7 +68,7 @@ from nf_metro.layout.routing.context import (
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.grid_order import InBand, InGap, deciding
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, Port
 from nf_metro.render.plan import RenderPlan
 from nf_metro.render.svg import build_render_plan
 
@@ -838,8 +838,52 @@ def test_a_levelled_pair_takes_bypass_gap_slots_only_when_its_run_meets_a_box(
     assert any(key[:2] in pairs for key in slots) is slotted
 
 
-def test_only_stage_6_15a_writes_a_levelled_record() -> None:
-    writes = set()
+def test_no_layout_pass_reads_a_levelled_record_before_its_stage_6_15a() -> None:
+    """A layout pass holds no levelled record until its own Stage 6.15a
+    writes one, so nothing read before that stage sees the level an earlier
+    pass recorded.  The witness is laid out in several passes and levels its
+    fold exit in each."""
+    passes = 0
+    written = False
+    stale: list[tuple[int, str, str]] = []
+    layout_once = engine._layout_once
+    realign = engine._realign_fold_lr_exit_ports
+
+    def each_pass(graph: MetroGraph, **kwargs: object) -> None:
+        nonlocal passes, written
+        passes += 1
+        written = False
+        layout_once(graph, **kwargs)  # type: ignore[arg-type]
+
+    def stage_6_15a(graph: MetroGraph) -> None:
+        nonlocal written
+        realign(graph)
+        written = True
+
+    def read(port: Port) -> str | None:
+        value = port.__dict__.get("levelled_with")
+        if value is not None and not written:
+            stale.append((passes, port.id, value))
+        return value
+
+    def write(port: Port, value: str | None) -> None:
+        port.__dict__["levelled_with"] = value
+
+    text = (TOPOLOGIES / "fold_left_exit_right_entry.mmd").read_text()
+    with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mp.setattr(engine, "_layout_once", each_pass)
+        mp.setattr(engine, "_realign_fold_lr_exit_ports", stage_6_15a)
+        mp.setattr(Port, "levelled_with", property(read, write))
+        graph = prepare_graph(text)
+        build_render_plan(graph, resolve_theme(graph))
+    assert passes > 1
+    assert _levelled_pairs(graph)
+    assert stale == []
+
+
+def test_stage_6_15a_records_a_level_and_only_a_pass_start_clears_one() -> None:
+    records, clears = set(), set()
     for path in sorted((ROOT / "src" / "nf_metro").rglob("*.py")):
         tree = ast.parse(path.read_text())
         for fn in ast.walk(tree):
@@ -850,5 +894,10 @@ def test_only_stage_6_15a_writes_a_levelled_record() -> None:
                     isinstance(t, ast.Attribute) and t.attr == "levelled_with"
                     for t in node.targets
                 ):
-                    writes.add((path.name, fn.name))
-    assert writes == {("ports.py", "_realign_fold_lr_exit_ports")}
+                    clear = (
+                        isinstance(node.value, ast.Constant)
+                        and node.value.value is None
+                    )
+                    (clears if clear else records).add((path.name, fn.name))
+    assert records == {("ports.py", "_realign_fold_lr_exit_ports")}
+    assert clears == {("engine.py", "_layout_once")}
