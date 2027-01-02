@@ -36,6 +36,7 @@ from rule_witnesses import (
     _swap,
 )
 from test_fan_plans import _GAP_CROSSING_FAN
+from test_packed_cell_same_line_handoff import THREE_PACKED
 
 import nf_metro.layout.corridor_order as co
 from nf_metro.layout.constants import (
@@ -1182,16 +1183,16 @@ _row(
 
 _row(
     CorridorRule.JOG,
-    TOPOLOGIES / "stacked_top_entry_flanked_riser.mmd",
+    THREE_PACKED,
     records=_says(
-        "order side<side",
-        "JOG read(c__exit_right -> d__entry_left (side))",
-        "SPAN_MIDDLE",
+        "order ref<ref",
+        "CHANNEL_ORDER read(ref, ref) by[VISIT read(ref visit 0, ref visit 1)]",
+        "JOG read(J:input__exit_right -> third__entry_left (ref))",
     ),
     plant=_seat_order_reversed(CorridorRule.JOG),
     kill_by="refused",
     guard="travels against its record's sign",
-    subject=("c__exit_right", "d__entry_left", "side"),
+    subject=("__junction_input__exit_right", "third__entry_left", "ref"),
 )
 
 _row(
