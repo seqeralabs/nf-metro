@@ -74,6 +74,7 @@ from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+TOPOLOGIES = ROOT / "examples" / "topologies"
 
 WIDENINGS = (40.0, 200.0)
 AXIS_WIDENING = 100.0
@@ -499,18 +500,22 @@ def test_a_levelled_fold_exit_is_recorded_exactly_at_the_choice(
 
 
 @corpus_check(SOURCES, path_of=lambda source: source.path)
-def test_a_levelled_pair_stays_level_in_the_finished_layout(source: Source) -> None:
-    """The choice reads a pair placement levelled as one straight run, so
-    the finished layout must keep it level.  A levelled pair whose run meets a
-    box takes a bypass, and the widening that bypass asks for parts it; no
-    committed map holds one.  Owner: #2094 7rp-8."""
+def test_a_levelled_pair_chosen_straight_stays_level_in_the_finished_layout(
+    source: Source,
+) -> None:
+    """A levelled pair whose connection the choice takes as one straight run
+    at the shared y must be level in the finished layout, or that run is
+    drawn as a step.  A pair chosen to go round a box or take a bypass does
+    not run at that level, so it need not stay level."""
     stage = corridor_stage(source)
-    if stage.final is None:
+    if stage.graph is None or stage.final is None:
         pytest.skip("the layout does not finish")
     graph = stage.final
+    families = _levelled_families(stage)
     steps = {
-        port_id: graph.stations[entry].y - graph.stations[port_id].y
-        for port_id, entry in _levelled_pairs(graph).items()
+        exit_id: graph.stations[entry_id].y - graph.stations[exit_id].y
+        for exit_id, entry_id in _levelled_pairs(stage.graph).items()
+        if RouteFamilyId.SAME_Y_STRAIGHT in families[exit_id]
     }
     assert {k: dy for k, dy in steps.items() if abs(dy) > SAME_COORD_TOLERANCE} == {}
 
@@ -688,16 +693,22 @@ def _levelled_families(stage: _Stage) -> dict[str, set[RouteFamilyId]]:
 )
 def test_a_levelled_run_passing_under_a_bystander_goes_straight(text: str) -> None:
     """The bystander stands between the two ends on the fold's grid row, but
-    its box ends above the levelled run, so the pair joins straight and no
-    gap widens for it."""
+    its box ends above the levelled run, so the pair joins straight: no gap
+    widens for it, and Target stays where the choice placed it, level with
+    the exit."""
     stage, plan = _laid_out(text)
     families = _levelled_families(stage)
     (exit_id,) = families
-    assert stage.graph is not None
+    assert stage.graph is not None and stage.final is not None
     bystander = stage.graph.sections["m"]
     assert bystander.bbox_y + bystander.bbox_h < stage.graph.stations[exit_id].y
     assert families[exit_id] == {RouteFamilyId.SAME_Y_STRAIGHT}
     assert stage.translations == []
+    chosen, final = stage.graph.sections["t"], stage.final.sections["t"]
+    assert (final.bbox_x, final.bbox_y) == (chosen.bbox_x, chosen.bbox_y)
+    entry_id = _levelled_pairs(stage.graph)[exit_id]
+    level = stage.final.stations[entry_id].y - stage.final.stations[exit_id].y
+    assert abs(level) <= SAME_COORD_TOLERANCE
     assert _drawn_faults(plan) == []
 
 
@@ -766,23 +777,33 @@ def _fold_facing_away(
 
 
 @pytest.mark.parametrize(
-    ("source", "target", "exit_side", "flow", "bystander"),
+    "text",
     [
-        pytest.param("0,1", "2,2", "left", "LR", True, id="left-exit-past-bystander"),
-        pytest.param("2,1", "0,2", "right", "RL", True, id="right-exit-past-bystander"),
-        pytest.param("0,1", "1,2", "left", "LR", False, id="left-exit-adjacent"),
-        pytest.param("1,1", "0,2", "right", "RL", False, id="right-exit-adjacent"),
+        pytest.param(
+            _fold_facing_away("0,1", "2,2", "left", "LR", bystander=True),
+            id="left-exit-past-bystander",
+        ),
+        pytest.param(
+            _fold_facing_away("2,1", "0,2", "right", "RL", bystander=True),
+            id="right-exit-past-bystander",
+        ),
+        pytest.param(
+            (TOPOLOGIES / "tb_left_exit_to_left_entry_below_right.mmd").read_text(),
+            id="left-exit-adjacent",
+        ),
+        pytest.param(
+            _fold_facing_away("1,1", "0,2", "right", "RL", bystander=False),
+            id="right-exit-adjacent",
+        ),
     ],
 )
 def test_a_levelled_exit_facing_away_from_its_target_does_not_run_back_through_its_box(
-    source: str, target: str, exit_side: str, flow: str, *, bystander: bool
+    text: str,
 ) -> None:
     """A straight run out of an exit facing away from the target would
     cross the fold's own box, so the pair's own boxes meet the run: it
     goes round, and every drawn run keeps out of every box but its own."""
-    stage, plan = _laid_out(
-        _fold_facing_away(source, target, exit_side, flow, bystander=bystander)
-    )
+    stage, plan = _laid_out(text)
     families = _levelled_families(stage)
     assert len(families) == 1
     assert RouteFamilyId.SAME_Y_STRAIGHT not in next(iter(families.values()))
